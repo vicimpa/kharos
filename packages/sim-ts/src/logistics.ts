@@ -383,7 +383,7 @@ export function requestsOf(sim: Sim, player: number, flows = flowsOf(sim)): Requ
   }
   // Продажа: товар заявки.
   for (const [entity, order] of world.query(Trade, Inventory)) {
-    if (order.total > 0 || !isReady(sim, player, entity)) continue
+    if (order.total > 0 || order.buy || !isReady(sim, player, entity) || world.has(entity, Off)) continue
     // Недостачу заказывают целыми единицами, как стройка: хранилище отдало дробный остаток — и заявке не хватает
     // меньше MIN_JOB, а такое не привёз бы никто: корабль ждал бы последнюю единицу вечно. Лишнее вернётся в хранилища.
     need(entity, order.resource, Math.ceil(order.wanted - deliveredTo(sim, entity) - 1e-6), PRIORITY.trade, 'zone', false, true)
@@ -488,7 +488,7 @@ export function acceptsDelivery(sim: Sim, player: number, to: Entity, resource: 
   // Станция запроса — только заказанное и не сверх заказа.
   if (isRequester(sim, to)) return amountOf(inventory, resource) < wantedOf(sim, to, resource) - 1e-9
   const order = world.get(to, Trade)
-  if (order) return order.total <= 0 && order.resource === resource
+  if (order) return order.total <= 0 && !order.buy && !world.has(to, Off) && order.resource === resource
   if (materialsFor(sim, to)?.[resource]) return true
   // Цех — сырьё своего рецепта.
   if (inputsOf(sim, to).includes(resource as Resource)) return true
@@ -575,18 +575,20 @@ export function dispatch(sim: Sim) {
     return found
   }
 
+  // Готовое и руду ищем один раз по всему миру, дальше каждый диспетчер перебирает только своих поставщиков.
+  const suppliers = new Map<number, { outlets: Entity[]; mines: Entity[] }>()
+  for (const [entity, building, , owner] of world.query(Building, Inventory, Owner)) {
+    const player = owner.player
+    if (!idle.has(player) || !isReady(sim, player, entity) || world.has(entity, Converting)) continue
+    const spec = buildingSpec(building.type)
+    let lists = suppliers.get(player)
+    if (!lists) suppliers.set(player, (lists = { outlets: [], mines: [] }))
+    if (spec.refines || spec.assembles || spec.trades || spec.requester) lists.outlets.push(entity)
+    else if (spec.extract) lists.mines.push(entity)
+  }
   for (const [player, trucks] of idle) {
     const requests = requestsOf(sim, player, flows)
-    // Откуда брать: переработка и цеха отдают готовое, шахты — руду. Хранилища груз только принимают: возить из
-    // одного хранилища в другое незачем, а руду в них не кладут.
-    const outlets: Entity[] = []
-    const mines: Entity[] = []
-    for (const [entity, building] of world.query(Building, Inventory)) {
-      if (!isReady(sim, player, entity) || world.has(entity, Converting)) continue
-      const spec = buildingSpec(building.type)
-      if (spec.refines || spec.assembles || spec.trades || spec.requester) outlets.push(entity)
-      else if (spec.extract) mines.push(entity)
-    }
+    const { outlets, mines } = suppliers.get(player) ?? { outlets: [], mines: [] }
     // Дропы ничьи: их подбирает любой, но сам — только в своих зонах. За дропом на другом краю карты грузовик
     // без приказа не едет. С дропа везут и по заявкам — как со склада зоны; руду с него — на переработку.
     const zones = zonesOf(sim, player)

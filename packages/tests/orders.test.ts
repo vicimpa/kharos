@@ -5,6 +5,8 @@ import { Terrain, isCliffFoot, terrainAt } from '@kharos/shared/terrain'
 import { Building, Builds, CORE, Orders, Owner, Path, Position, Producer, Site, Tactics, Unit, createSim, siteAt, spawnStartingUnits, type Sim } from '@kharos/sim-ts'
 import { saveDeposits } from '@kharos/sim-ts/deposits'
 import { ORDERS_LIMIT } from '@kharos/sim-ts/orders'
+import { apply } from '@kharos/sim-ts/commands'
+import { spawnUnit } from '@kharos/sim-ts/units'
 import { addBuilders } from './builders'
 
 const options = { generator: DEFAULT_SETTINGS.generator, size: 1024, rules: { techTree: false } }
@@ -18,6 +20,22 @@ function unitsOf(sim: Sim, type: string) {
   for (const [entity, unit] of sim.world.query(Unit)) if (unit.type === type) found.push(entity)
   return found
 }
+
+test('остановка снимает путь и очередь только у своих юнитов', () => {
+  const sim = createSim(options)
+  const own = spawnUnit(sim, 'infantry', 1, 0, 0)
+  const foe = spawnUnit(sim, 'infantry', 2, 5, 5)
+  for (const [player, unit] of [[1, own], [2, foe]] as const) {
+    expect(apply(sim, player, { type: 'move', units: [unit], x: 30, y: 30 })).toBe(true)
+    expect(apply(sim, player, { type: 'move', units: [unit], x: 40, y: 40, queue: true })).toBe(true)
+  }
+  expect(apply(sim, 1, { type: 'stop', units: [foe] })).toBe(false)
+  expect(apply(sim, 1, { type: 'stop', units: [own, foe, own] })).toBe(true)
+  expect(sim.world.has(own, Path)).toBe(false)
+  expect(sim.world.get(own, Orders)?.list).toEqual([])
+  expect(sim.world.has(foe, Path)).toBe(true)
+  expect(sim.world.get(foe, Orders)?.list).toHaveLength(1)
+})
 
 function coreOf(sim: Sim) {
   for (const [entity, building, owner] of sim.world.query(Building, Owner)) {

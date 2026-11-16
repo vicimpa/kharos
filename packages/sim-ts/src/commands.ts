@@ -4,7 +4,7 @@ import { ping } from './pings'
 import { BUILDINGS, type BuildingType } from './buildings'
 import { orderAttack, stopAttack } from './combat'
 import { isOwn } from './common'
-import { Builds, Building, Converting, Deploys, Fetch, Producer, Unit } from './components'
+import { Builds, Building, Converting, Deploys, Fetch, Path, Producer, Unit } from './components'
 import { assignBuilders, cancelBuild, demolish, orderBuild, orderWalls, workIn } from './construction'
 import { DEPLOY_SECONDS, PACK_SECONDS, canDeploy, canPack, cancelDeploy, orderDeploy, startConverting } from './conversion'
 import { assignHaulers, assignPickup, assignSupply, releaseHauler } from './hauling'
@@ -45,6 +45,8 @@ export type Command = (
   | { type: 'order'; units: number[]; x: number; y: number }
   /** Отправить своих юнитов к тайлу (x, y). */
   | { type: 'move'; units: number[]; x: number; y: number }
+  /** Остановить своих юнитов и забыть текущую работу и очередь приказов. */
+  | { type: 'stop'; units: number[] }
   /** Точка сбора своего производящего здания: готовые юниты едут к тайлу (x, y). */
   | { type: 'rally'; building: number; x: number; y: number }
   /**
@@ -243,6 +245,21 @@ function dig(sim: Sim, player: number, kind: DigKind, tiles: number[], builders:
 
 function run(sim: Sim, player: number, command: Command): boolean {
   switch (command.type) {
+    case 'stop': {
+      if (!Array.isArray(command.units)) return false
+      const { world } = sim
+      const units = [...new Set(command.units as Entity[])].filter((entity) => world.has(entity, Unit) && isOwn(sim, player, entity))
+      for (const entity of units) {
+        world.remove(entity, Path)
+        world.remove(entity, Builds)
+        world.remove(entity, Fetch)
+        releaseHauler(sim, entity)
+        stopAttack(sim, entity)
+        clearTactics(sim, entity)
+        if (world.has(entity, Deploys) || world.has(entity, Converting)) cancelDeploy(sim, player, entity)
+      }
+      return units.length > 0
+    }
     case 'move': {
       if (!isTile(command.x, command.y) || !Array.isArray(command.units)) return false
       // Чужие, мёртвые и повторяющиеся юниты из списка выбрасываются.

@@ -1,6 +1,6 @@
 import type { Entity } from '@kharos/ecs'
 import { buildingSpec, isReady, levelFactor, levelOf } from './buildings'
-import { Building, Inventory, Owner, Trade, Transfer } from './components'
+import { Building, Inventory, Off, Owner, Trade, Transfer } from './components'
 import { addCredits, pay, reward } from './economy'
 import { amountOf, put, roomFor, take } from './inventory'
 import { incomingTo } from './logistics'
@@ -82,7 +82,7 @@ function isPort(sim: Sim, player: number, port: Entity) {
  * Может ли игрок продавать и покупать через это здание: это его готовый космопорт, и он не занят — ни прошлым
  * рейсом, ни кораблём с подарком союзнику (см. ferry.ts): корабль у космопорта один.
  */
-export const canSell = (sim: Sim, player: number, port: Entity) => isPort(sim, player, port) && !sim.world.has(port, Trade) && !sim.world.has(port, Transfer)
+export const canSell = (sim: Sim, player: number, port: Entity) => isPort(sim, player, port) && !sim.world.has(port, Off) && !sim.world.has(port, Trade) && !sim.world.has(port, Transfer)
 
 /**
  * Закупка с орбиты: amount единиц ресурса за buyPrice каждая, кредиты списываются сразу. Корабль прилетает через
@@ -123,7 +123,7 @@ export function deliveredTo(sim: Sim, port: Entity) {
 /** Сколько товара заявке космопорта ещё не хватает и никто не везёт. */
 export function neededBy(sim: Sim, port: Entity) {
   const order = sim.world.get(port, Trade)
-  if (!order || order.total > 0) return 0
+  if (!order || order.total > 0 || sim.world.has(port, Off)) return 0
   return Math.max(0, order.wanted - deliveredTo(sim, port) - incomingTo(sim, port, order.resource))
 }
 
@@ -167,7 +167,7 @@ export function trade(sim: Sim) {
   for (const [entity, order, owner] of world.query(Trade, Owner)) {
     if (order.total > 0) {
       if (--order.left <= 0) done.push({ port: entity, player: owner.player })
-    } else if (deliveredTo(sim, entity) >= order.wanted - 1e-9) {
+    } else if (!world.has(entity, Off) && deliveredTo(sim, entity) >= order.wanted - 1e-9) {
       order.left = order.total = flightTicks(sim, entity, SELL_SECONDS)
     }
   }

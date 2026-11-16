@@ -188,7 +188,7 @@ export function createAudio(): Audio {
     flight = createFlight(context, world, noises)
     ambience = createAmbience(context, world, noises, soundBuffer(REVERB_KEY, context.sampleRate), distant)
   }
-  const events = ['pointerdown', 'keydown'] as const
+  const events = ['pointerdown', 'pointerup', 'keydown'] as const
   for (const event of events) window.addEventListener(event, start)
   if (wasActivated()) start()
   // Звук идёт и в скрытой вкладке: кадры игры там идут по таймеру (см. frames.ts). Если браузер или система всё же

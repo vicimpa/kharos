@@ -6,16 +6,16 @@ export interface Noises {
 }
 
 /** Громкость ветра на полной скорости. */
-const LEVEL = 0.9
+const LEVEL = 0.45
 /** Как быстро ветер нарастает при разгоне и стихает при торможении: за столько секунд — на две трети. */
-const RISE = 0.08
+const RISE = 0.25
 const FALL = 0.35
 /** Полоса свиста: на месте глухая, на полной скорости светлая. В герцах. */
 const BAND_LOW = 450
-const BAND_HIGH = 4200
+const BAND_HIGH = 1800
 /** Трепет: так часто дрожит поток, в герцах, — на месте и на полной скорости. */
 const FLUTTER_LOW = 5
-const FLUTTER_HIGH = 13
+const FLUTTER_HIGH = 8
 
 /** Крутит петлю buffer без конца, начиная с offset секунд: один шум с разных мест не звучит одинаково. */
 export function loop(context: BaseAudioContext, buffer: AudioBuffer, offset: number) {
@@ -89,7 +89,7 @@ export function createFlight(context: BaseAudioContext, output: AudioNode, noise
       band.frequency.setTargetAtTime(BAND_LOW * Math.pow(BAND_HIGH / BAND_LOW, level), now, 0.05)
       rush.playbackRate.setTargetAtTime(0.8 + 0.5 * level, now, 0.05)
       flutter.frequency.setTargetAtTime(FLUTTER_LOW + (FLUTTER_HIGH - FLUTTER_LOW) * level, now, 0.05)
-      flutterDepth.gain.setTargetAtTime(0.3 * level, now, 0.05)
+      flutterDepth.gain.setTargetAtTime(0.15 * level, now, 0.05)
     },
   }
 }

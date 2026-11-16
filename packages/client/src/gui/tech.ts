@@ -1,4 +1,4 @@
-// Окно исследований на холсте, как в Factorio: сверху очередь, ниже все темы плитками по порядку зависимостей —
+// Окно исследований: сверху очередь, ниже все темы плитками по порядку зависимостей —
 // сначала то, что нужно раньше. Зелёные можно исследовать сейчас, жёлтые станут можно, когда очередь дойдёт до нужного
 // им, красные — пока нельзя. Щелчок ставит тему в конец очереди вместе с недостающими предшественниками, Shift — в
 // начало; щелчок по теме в очереди убирает её. Наведение показывает карточку: что тема даёт и что от неё зависит.
@@ -53,16 +53,16 @@ const lackName = (lack: LabLack) =>
 function line(ui: Ui, view: TopicView) {
   ui.box({ direction: 'row', align: 'center', gap: 4 }, () => {
     ui.image(iconOf(view, SMALL), SMALL, SMALL)
-    ui.text(t(`research.${view.topic}`), { color: TEXT_COLORS[view.status] })
+    ui.text(t(`research.${view.topic}`), { color: TEXT_COLORS[view.status], ellipsis: true })
   })
 }
 
 /** Подсказка темы: что она даёт и открывает, цена или условие, что нужно раньше и что откроется дальше — деревом. */
-function card(ui: Ui, view: TopicView, byTopic: Map<Topic, TopicView>, children: Map<Topic, Topic[]>) {
-  const inner = CARD_WIDTH - 20
+function card(ui: Ui, view: TopicView, byTopic: Map<Topic, TopicView>, children: Map<Topic, Topic[]>, width: number) {
+  const inner = width - 20
   ui.box({ direction: 'column', gap: 6, width: inner }, () => {
     ui.text(t(`research.${view.topic}`), { font: 'title', color: COLORS.bright, wrap: inner })
-    ui.text(view.trigger && view.status !== 'done' ? t('tech.triggerTopic') : t(`tech.status.${view.status}`), { color: TEXT_COLORS[view.status] })
+    ui.text(view.trigger && view.status !== 'done' ? t('tech.triggerTopic') : t(`tech.status.${view.status}`), { color: TEXT_COLORS[view.status], wrap: inner })
     ui.text(t(`researchInfo.${view.topic}`), { wrap: inner })
     const opens = [
       ...view.buildings.map((type) => ({ image: buildingCanvas(type, SMALL), name: t(`buildings.${type}`) })),
@@ -72,13 +72,13 @@ function card(ui: Ui, view: TopicView, byTopic: Map<Topic, TopicView>, children:
     for (const { image, name } of opens) {
       ui.box({ direction: 'row', align: 'center', gap: 4 }, () => {
         ui.image(image, SMALL, SMALL)
-        ui.text(name)
+        ui.text(name, { ellipsis: true })
       })
     }
     if (view.trigger) {
       if (view.status !== 'done') ui.text(t(`tech.triggers.${view.trigger}`), { color: COLORS.power, wrap: inner })
     } else if (view.status !== 'done') {
-      ui.box({ direction: 'row', align: 'center', gap: 6 }, () => {
+      ui.box({ direction: 'row', align: 'center', gap: 6, wrap: true }, () => {
         ui.box({ direction: 'row', align: 'center', gap: 3 }, () => {
           coin(ui)
           ui.text(String(view.cost), { color: COLORS.gold })
@@ -146,14 +146,15 @@ function tile(ui: Ui, view: TopicView, width: number, send: (command: Command) =
   // Карточка — справа от плитки, а у правого края экрана — слева; в нижней половине — вровень с низом плитки.
   const at = ui.rect(id)
   if (at) {
-    const right = at.x + at.width + 8 + CARD_WIDTH > ui.width
+    const cardWidth = Math.min(CARD_WIDTH, ui.width - 16)
+    const right = at.x + at.width + 8 + cardWidth > ui.width
     const low = at.y > ui.height / 2
-    ui.tip(id, () => card(ui, view, byTopic, children), {
+    ui.tip(id, () => card(ui, view, byTopic, children, cardWidth), {
       ...(right ? { right: ui.width - at.x + 8 } : { left: at.x + at.width + 8 }),
       ...(low ? { bottom: Math.max(8, ui.height - at.y - at.height) } : { top: at.y }),
     })
   }
-  if (click && !idle) send({ type: 'research', topic: view.topic, front: click.shift })
+  if (click?.button === 0 && !idle) send({ type: 'research', topic: view.topic, front: click.shift })
 }
 
 /** Окно исследований поверх игры: под верхней полосой, во всю высоту экрана. Возвращает true, если его закрыли. */
@@ -170,6 +171,7 @@ export function techWindow(ui: Ui, tech: TechState, top: number, send: (command:
   const width = Math.min(1180, ui.width - 16)
   const height = ui.height - top - 16
   const inner = width - 40
+  const narrow = width < 550
   const columns = Math.max(1, Math.floor((inner - 4 + GAP) / (TILE_MIN + GAP)))
   const tileWidth = Math.floor((inner - 4 - GAP * (columns - 1)) / columns)
   let closed = false
@@ -184,28 +186,32 @@ export function techWindow(ui: Ui, tech: TechState, top: number, send: (command:
     })
   }
 
-  ui.box({ id: 'tech', anchor: { centerX: 0, top: top + 8 }, width, height, skin: 'panel', padding: [16, 20], direction: 'column', align: 'stretch', gap: 8 }, () => {
+  const status = labs.count === 0 ? t('tech.noLabs') : t('tech.labs', { count: labs.count, working: labs.working, speed: labs.speed })
+  ui.box({ id: 'tech:window', role: 'dialog', label: t('tech.title'), anchor: { centerX: 0, top: top + 8 }, width, height, skin: 'panel', padding: [12, 20], direction: 'column', align: 'stretch', gap: 8 }, () => {
     ui.box({ direction: 'row', align: 'center', gap: 16 }, () => {
       ui.text(t('tech.title'), { font: 'title', color: COLORS.bright, shadow: COLORS.ink, lift: 2 })
-      ui.text(labs.count === 0 ? t('tech.noLabs') : t('tech.labs', { count: labs.count, working: labs.working, speed: labs.speed }), { color: COLORS.dim })
+      if (!narrow) ui.text(status, { color: COLORS.dim, ellipsis: true })
       ui.space(0, 0, 1)
-      if (ui.button('tech:close', { padding: [2, 8] }, () => ui.text('✕', SHADOW))) closed = true
+      if (ui.button('tech:close', { width: 36, height: 36, padding: 0, label: t('tech.closeTip') }, () => ui.text('✕', SHADOW))) closed = true
       ui.tip('tech:close', t('tech.closeTip'))
     })
+    if (narrow) ui.text(status, { font: 'small', color: COLORS.dim, ellipsis: true })
 
-    ui.box({ direction: 'row', align: 'center', gap: 6, minHeight: 36, clip: true }, () => {
+    ui.box({ id: 'tech:queue', direction: 'row', align: 'center', gap: 6, minHeight: 36, maxHeight: Math.min(112, Math.floor(height / 4)), wrap: true, scroll: true, padding: [0, 8, 0, 0] }, () => {
       ui.text(t('tech.queue'), { color: COLORS.dim })
       if (!plan.length) ui.text(t('tech.queueEmpty'), { color: COLORS.dim })
       plan.forEach((topic, i) => {
         const view = byTopic.get(topic)!
         const id = `tech:queued:${topic}`
-        const click = ui.button(id, { padding: [2, 6, 2, 2], gap: 4, active: topic === current }, () => {
+        const caption = t(`research.${topic}`)
+        const progress = i === 0 ? `${Math.round(view.progress * 100)}%${left ? ` · ${left}` : ''}` : ''
+        const click = ui.button(id, { padding: [2, 6, 2, 2], gap: 4, active: topic === current, label: progress ? `${caption} · ${progress}` : caption }, () => {
           ui.image(iconOf(view, SMALL), SMALL, SMALL)
-          ui.text(t(`research.${topic}`), SHADOW)
-          if (i === 0) ui.text(`${Math.round(view.progress * 100)}%${left ? ` · ${left}` : ''}`, { color: COLORS.team })
+          ui.text(caption, { ...SHADOW, ellipsis: true })
+          if (progress) ui.text(progress, { color: COLORS.team })
         })
         ui.tip(id, t('tech.dequeueTip'))
-        if (click) send({ type: 'dequeue', topic })
+        if (click?.button === 0) send({ type: 'dequeue', topic })
       })
       if (plan.length) {
         ui.space(0, 0, 1)
@@ -214,7 +220,7 @@ export function techWindow(ui: Ui, tech: TechState, top: number, send: (command:
       }
     })
     if (current && labs.lacks.length) {
-      ui.box({ direction: 'row', align: 'center', gap: 12 }, () => {
+      ui.box({ id: 'tech:lacks', direction: 'row', align: 'center', gap: 8, wrap: true, scroll: true, maxHeight: Math.min(60, Math.floor(height / 6)), padding: [0, 8, 0, 0] }, () => {
         ui.text(t('tech.lacks'), { color: COLORS.warn })
         for (const { lack, count } of labs.lacks) {
           ui.box({ direction: 'row', align: 'center', gap: 2 }, () => {
@@ -226,7 +232,7 @@ export function techWindow(ui: Ui, tech: TechState, top: number, send: (command:
       })
     }
 
-    ui.box({ id: 'tech:list', grow: 1, direction: 'column', gap: 6, scroll: true, padding: 2 }, () => {
+    ui.box({ id: 'tech:list', grow: 1, minHeight: 56, direction: 'column', gap: 6, scroll: true, padding: 2 }, () => {
       grid(open)
       if (later.length) {
         ui.box({ padding: [6, 0, 0, 0] }, () => ui.text(t('tech.later'), { color: COLORS.muted }))
@@ -237,7 +243,7 @@ export function techWindow(ui: Ui, tech: TechState, top: number, send: (command:
         grid(done)
       }
     })
-    ui.text(t('tech.hint'), { color: COLORS.muted, wrap: inner })
+    if (!narrow && height >= 320) ui.text(t('tech.hint'), { color: COLORS.muted, wrap: inner })
   })
   return closed
 }

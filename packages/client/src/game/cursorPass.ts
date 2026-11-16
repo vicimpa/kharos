@@ -230,7 +230,7 @@ export function createCursorPass(gl: WebGL2RenderingContext, scene: Scene): Pass
       const aim = scene.aiming !== null && scene.sim.world.get(scene.aiming, Silo)?.ready ? scene.camera.pointerTile : null
       const guards = guardsOf(scene, placement)
       // Все зоны — пока ставят, тянут, держат Alt или смотрят кнопку здания; иначе — только сеть выбранного.
-      const zones = !!placement || !!stroke || scene.zonesHeld || scene.zonesHover
+      const zones = !!placement || !!stroke || scene.zonesHeld || scene.zonesHover || (scene.touch && scene.touchZones)
       const grids = zones ? [] : selectedGrids()
       const target = stepOf(time)
       if (!zones && !grids.length && !routes.length && !aim && !guards.length && !target) return

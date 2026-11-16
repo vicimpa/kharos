@@ -126,31 +126,31 @@ function depositsSeen(sim: Sim, player: number) {
 }
 
 /** Виды месторождений под шахтами игрока, в том числе недостроенными: на чём шахта, то найдено. */
-function depositsMined(sim: Sim, player: number) {
+function depositsMined(sim: Sim, buildings: readonly Entity[]) {
   const kinds = new Set<string>()
-  for (const [, position, building, owner] of sim.world.query(Position, Building, Owner)) {
-    if (owner.player !== player || !buildingSpec(building.type).extract) continue
+  for (const entity of buildings) {
+    const type = sim.world.get(entity, Building)!.type
+    const position = sim.world.get(entity, Position)
+    if (!position || !buildingSpec(type).extract) continue
     const kind = depositAt(sim, position.x, position.y)?.kind
     if (kind) kinds.add(kind)
   }
   return kinds
 }
 
-/** Есть ли у игрока достроенная лаборатория. */
-function hasLab(sim: Sim, player: number) {
-  for (const [entity] of sim.world.query(Building)) if (isLab(sim, player, entity)) return true
-  return false
-}
-
 /** Есть ли у игрока готовый ресурс в хранилище или переработке: первая переработанная руда. */
-function hasRefined(sim: Sim, player: number) {
-  for (const [entity, building, inventory] of sim.world.query(Building, Inventory)) {
-    const spec = buildingSpec(building.type)
-    if (!(spec.stores || spec.refines) || sim.world.get(entity, Owner)?.player !== player) continue
+function hasRefined(sim: Sim, buildings: readonly Entity[]) {
+  for (const entity of buildings) {
+    const spec = buildingSpec(sim.world.get(entity, Building)!.type)
+    if (!spec.stores && !spec.refines) continue
+    const inventory = sim.world.get(entity, Inventory)
+    if (!inventory) continue
     if (RESOURCES.some((resource) => (inventory.items[resource] ?? 0) > 0)) return true
   }
   return false
 }
+
+const DISCOVERIES = TOPICS.filter(isTrigger)
 
 /**
  * Раз в секунду: темы-открытия, у которых случилось условие, открываются сами — игрок достроил лабораторию, нашёл
@@ -158,18 +158,24 @@ function hasRefined(sim: Sim, player: number) {
  * они ещё не открыты.
  */
 export function triggers(sim: Sim, time: Time) {
-  if (time.tick % Math.max(1, Math.round(1 / time.step))) return
-  const waiting = TOPICS.filter(isTrigger)
+  const interval = Math.max(1, Math.round(1 / time.step))
+  const due = new Map<number, { entity: Entity; open: Topic[]; buildings: Entity[] }>()
   for (const [entity, player] of sim.world.query(Player)) {
-    const open = waiting.filter((topic) => !player.research.includes(topic))
-    if (!open.length || !player.id) continue
+    // У каждого игрока свой тик, чтобы открытия десятков игроков не считались разом.
+    if (!player.id || (time.tick + player.id - 1) % interval) continue
+    const open = DISCOVERIES.filter((topic) => !player.research.includes(topic))
+    if (open.length) due.set(player.id, { entity, open, buildings: [] })
+  }
+  if (!due.size) return
+  for (const [entity, , owner] of sim.world.query(Building, Owner)) due.get(owner.player)?.buildings.push(entity)
+  for (const [player, { entity, open, buildings }] of due) {
     let found: Set<string> | undefined
     for (const topic of open) {
       const trigger = topicSpec(topic).trigger!
       const happened =
-        trigger === 'lab' ? hasLab(sim, player.id)
-        : trigger === 'refined' ? hasRefined(sim, player.id)
-        : (found ??= new Set([...depositsSeen(sim, player.id), ...depositsMined(sim, player.id)])).size > 0 && (trigger === 'deposit' || found.has(trigger))
+        trigger === 'lab' ? buildings.some((building) => isLab(sim, player, building))
+        : trigger === 'refined' ? hasRefined(sim, buildings)
+        : (found ??= new Set([...depositsSeen(sim, player), ...depositsMined(sim, buildings)])).size > 0 && (trigger === 'deposit' || found.has(trigger))
       if (happened) learn(sim, entity, topic)
     }
   }

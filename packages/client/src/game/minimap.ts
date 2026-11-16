@@ -1,9 +1,10 @@
-import { biomeAt, terrainAt, type Land } from '@kharos/shared/terrain'
+import { biomeAt, sampleLand, terrainAt, type Land } from '@kharos/shared/terrain'
 import { BUILDINGS, Building, DEPOSIT_CELL, Mark, Missile, Owner, Position, Site, Unit, alliesOf, buildingSpec, depositsIn, type Sim } from '@kharos/sim-ts'
 import { missileAt } from './missiles'
 import { ALERT_SECONDS } from './alerts'
 import { cssColor } from './resourceColors'
 import type { Scene } from './scene'
+import type { VisionField } from '@kharos/sim-ts/vision'
 
 /**
  * Сторона холста, под которую подобраны размеры значков: на холсте крупнее они растут вместе с ним. Сам холст —
@@ -42,7 +43,7 @@ export function createMinimap(scene: Scene) {
   let fog = new ImageData(size, size)
   let fogCanvas = new OffscreenCanvas(size, size)
   let fogChanged = -1
-  let fogCells: Uint8Array | null = null
+  let fogField: VisionField | null = null
   let sim: Sim | null = null
   let terrain: ImageData | null = null
   let canvas: OffscreenCanvas | null = null
@@ -82,6 +83,7 @@ export function createMinimap(scene: Scene) {
     const { bounds } = sim
     const view = fit(bounds)
     const start = performance.now()
+    const first = row
     while (row < size && performance.now() - start < BUDGET) {
       const y = view.top + (row + 0.5) / view.scale
       for (let column = 0; column < size; column++) {
@@ -92,7 +94,8 @@ export function createMinimap(scene: Scene) {
           terrain.data[index + 3] = 0
           continue
         }
-        const [r, g, b] = PALETTE[biomeAt(sim.land, x, y)][terrainAt(sim.land, x, y)]
+        const { biome, terrain: ground } = view.span > 1024 ? sampleLand(sim.land, x, y) : { biome: biomeAt(sim.land, x, y), terrain: terrainAt(sim.land, x, y) }
+        const [r, g, b] = PALETTE[biome][ground]
         terrain.data[index] = r
         terrain.data[index + 1] = g
         terrain.data[index + 2] = b
@@ -100,7 +103,7 @@ export function createMinimap(scene: Scene) {
       }
       row++
     }
-    canvas!.getContext('2d')!.putImageData(terrain, 0, 0)
+    if (row > first) canvas!.getContext('2d')!.putImageData(terrain, 0, 0, 0, first, size, row - first)
   }
 
   return {
@@ -111,7 +114,7 @@ export function createMinimap(scene: Scene) {
         size = context.canvas.width
         fog = new ImageData(size, size)
         fogCanvas = new OffscreenCanvas(size, size)
-        fogCells = null
+        fogField = null
         sim = null
       }
       if (sim !== scene.sim) reset()
@@ -140,21 +143,26 @@ export function createMinimap(scene: Scene) {
         context.fillRect(toX(x) - dot / 2, toY(y) - dot / 2, dot, dot)
       }
       // Туман: как на карте, только пиксель — несколько тайлов.
-      const { cells, changed } = scene.sim.vision.cells(scene.player)
-      if (changed !== fogChanged || cells !== fogCells) {
-        fogChanged = changed
-        fogCells = cells
+      const field = scene.sim.vision.field(scene.player)
+      if (field.changed !== fogChanged || field !== fogField) {
+        const dirty = field === fogField ? field.dirtySince(fogChanged) : null
+        fogChanged = field.changed
+        fogField = field
+        const x0 = dirty ? Math.max(0, Math.floor(toX(dirty.left))) : 0
+        const x1 = dirty ? Math.min(size, Math.ceil(toX(dirty.right))) : size
+        const y0 = dirty ? Math.max(0, Math.floor(toY(dirty.top))) : 0
+        const y1 = dirty ? Math.min(size, Math.ceil(toY(dirty.bottom))) : size
         const width = bounds.right - bounds.left
         const height = bounds.bottom - bounds.top
-        for (let y = 0; y < size; y++) {
+        for (let y = y0; y < y1; y++) {
           const tileY = Math.floor(view.top + y / scale) - bounds.top
-          for (let x = 0; x < size; x++) {
+          for (let x = x0; x < x1; x++) {
             const tileX = Math.floor(view.left + x / scale) - bounds.left
             const inside = tileX >= 0 && tileY >= 0 && tileX < width && tileY < height
-            fog.data[(y * size + x) * 4 + 3] = inside ? FOG_ALPHA[cells[tileY * width + tileX]] : 0
+            fog.data[(y * size + x) * 4 + 3] = inside ? FOG_ALPHA[field.at(tileY * width + tileX)] : 0
           }
         }
-        fogCanvas.getContext('2d')!.putImageData(fog, 0, 0)
+        if (x1 > x0 && y1 > y0) fogCanvas.getContext('2d')!.putImageData(fog, 0, 0, x0, y0, x1 - x0, y1 - y0)
       }
       context.drawImage(fogCanvas, 0, 0)
 

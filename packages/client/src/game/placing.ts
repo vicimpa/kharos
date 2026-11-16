@@ -19,20 +19,23 @@ const SNAP = 3
  * Вне режима выбора места — null.
  */
 export function placementOf(scene: Scene): Placement | null {
-  const tile = scene.camera.pointerTile
+  const { camera } = scene
+  const tile = scene.touch && !scene.edit ? camera.focus : camera.pointerTile
   if (!tile) return null
+  const tileX = Math.floor(tile.x)
+  const tileY = Math.floor(tile.y)
   // Место для MCV — то же главное здание серединой под указателем; годится — где он сможет развернуться.
   if (scene.deploying !== null) {
-    const x = tile.x - Math.floor(BUILDINGS[CORE].width / 2)
-    const y = tile.y - Math.floor(BUILDINGS[CORE].height / 2)
+    const x = tileX - Math.floor(BUILDINGS[CORE].width / 2)
+    const y = tileY - Math.floor(BUILDINGS[CORE].height / 2)
     return { type: CORE, x, y, allowed: canDeployAt(scene.sim, scene.player, scene.deploying, x, y) }
   }
   const type = scene.placing
   if (!type) return null
   const { width, height, extract }: BuildingSpec = BUILDINGS[type]
-  let x = tile.x - Math.floor(width / 2)
-  let y = tile.y - Math.floor(height / 2)
-  const near = extract && width === DEPOSIT_SIZE ? depositNear(scene.sim, tile.x + 0.5, tile.y + 0.5, SNAP) : null
+  let x = tileX - Math.floor(width / 2)
+  let y = tileY - Math.floor(height / 2)
+  const near = extract && width === DEPOSIT_SIZE ? depositNear(scene.sim, tileX + 0.5, tileY + 0.5, SNAP) : null
   // К месторождению, которого игрок не нашёл, шахта не липнет: иначе выдала бы, где оно.
   const deposit = near && scene.sim.vision.exploredIn(scene.player, near.x, near.y, DEPOSIT_SIZE, DEPOSIT_SIZE) ? near : null
   if (deposit) {

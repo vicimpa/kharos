@@ -1,13 +1,16 @@
 import { SYNTH_RATE, soundPieces } from './bank'
 
-/** Сообщения воркера звука: очередная запись с долей готового — и в конце done. */
-export type SoundsMessage = { key: string; channels: Float32Array<ArrayBuffer>[]; share: number } | { done: true }
+/** Сообщения воркера звука: очередная запись либо окончание его части набора. */
+export type SoundsMessage = { key: string; channels: Float32Array<ArrayBuffer>[] } | { done: true }
 
-/** Воркер звука: синтезирует весь набор вне страницы и отдаёт записи по одной, без копирования. */
-const post = (message: SoundsMessage, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(message, transfer)
-const pieces = [...soundPieces()]
-pieces.forEach(([key, make], i) => {
-  const channels = make(SYNTH_RATE) as Float32Array<ArrayBuffer>[]
-  post({ key, channels, share: (i + 1) / pieces.length }, [...new Set(channels.map((channel) => channel.buffer))])
-})
-post({ done: true })
+/** Каждому воркеру достаётся своя часть набора. Записи передаются без копирования. */
+const worker = self as unknown as Worker
+worker.onmessage = ({ data: keys }: MessageEvent<string[]>) => {
+  const pieces = soundPieces()
+  for (const key of keys) {
+    const channels = pieces.get(key)!(SYNTH_RATE) as Float32Array<ArrayBuffer>[]
+    const message: SoundsMessage = { key, channels }
+    worker.postMessage(message, [...new Set(channels.map((channel) => channel.buffer))])
+  }
+  worker.postMessage({ done: true } satisfies SoundsMessage)
+}

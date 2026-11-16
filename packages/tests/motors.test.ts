@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test'
 import { MOTORS, MOTOR_NAMES, RUNNING, RUNNING_NAMES, motorLoop } from '@kharos/client/audio/motorSynth'
-import { HANDLING, IDLE_HOLD, createDrive, driveSound, stepDrive, type DriveEvent } from '@kharos/client/game/drive'
-import { START_CRANK as CRANK } from '@kharos/client/audio/motorSynth'
+import { HANDLING, IDLE_HOLD, createDrive, driveSound, stepDrive, wakeDrive, type DriveEvent } from '@kharos/client/game/drive'
 
 const RATE = 44100
 
@@ -42,9 +41,7 @@ const ride = (name: 'petrol' | 'diesel' | 'heavy', plan: [number, number][]) => 
 test('мотор заводится стартером, разгоняется по передачам, тормозит и глохнет, постояв', () => {
   const { drive, events, samples } = ride('diesel', [[1, 0], [6, 1], [IDLE_HOLD + 2, 0]])
   expect(events.map(([event]) => event)).toEqual(['start', 'brake'])
-  // Пока крутит стартер, машина для звука стоит.
-  const crank = samples.filter((sample) => sample.time > 1 && sample.time < 1 + CRANK.ignitionDiesel - 0.05)
-  expect(crank.every((sample) => sample.speed === 0)).toBe(true)
+  expect(samples.find((sample) => sample.time === events[0][1])!.speed).toBeGreaterThan(0)
   // Передачи только вверх, пока разгоняется, и на каждой обороты сначала падают, потом растут.
   const gears = samples.filter((sample) => sample.time < 7).map((sample) => sample.gear)
   expect(Math.max(...gears)).toBe(HANDLING.diesel.gears.length - 1)
@@ -55,6 +52,18 @@ test('мотор заводится стартером, разгоняется �
   expect(cruise.throttle).toBeLessThan(0.7)
   expect(drive.phase).toBe('off')
   expect(driveSound(drive, MOTORS.diesel, 0).level).toBe(0)
+})
+
+test('выбранная машина заводится на месте и держит холостые до снятия выделения', () => {
+  const drive = createDrive(false)
+  expect(wakeDrive(drive, MOTORS.diesel)).toBe(true)
+  expect(wakeDrive(drive, MOTORS.diesel)).toBe(false)
+  expect(drive.phase).toBe('crank')
+  for (let t = 0; t < IDLE_HOLD + 2; t += 1 / 60) stepDrive(drive, MOTORS.diesel, HANDLING.diesel, 0, 1 / 60, true)
+  expect(drive.phase).toBe('run')
+  expect(drive.speed).toBe(0)
+  for (let t = 0; t < IDLE_HOLD + 1; t += 1 / 60) stepDrive(drive, MOTORS.diesel, HANDLING.diesel, 0, 1 / 60)
+  expect(drive.phase).toBe('off')
 })
 
 test('бензиновый не шипит тормозом, а короткая заминка на ходу — не остановка', () => {

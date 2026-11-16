@@ -3,8 +3,8 @@ import { MOTORS, MOTOR_NAMES, type Motor, type MotorName } from '../audio/motorS
 import type { MotorSound, MotorVoice } from '../audio/motorVoice'
 import type { SoundName } from '../audio/sounds'
 import type { Entity } from '@kharos/ecs'
-import { Position, Unit, unitSpec, wrap, type UnitType } from '@kharos/sim-ts'
-import { HANDLING, createDrive, driveSound, stepDrive, type Drive, type Handling } from './drive'
+import { Owner, Position, Unit, unitSpec, wrap, type UnitType } from '@kharos/sim-ts'
+import { HANDLING, createDrive, driveSound, stepDrive, wakeDrive, type Drive, type Handling } from './drive'
 import { nearness, sideOf } from './hearing'
 import type { Scene } from './scene'
 
@@ -64,6 +64,7 @@ interface Car {
   /** Своя высота тона: две одинаковые машины рядом звучат по-разному. */
   pitch: number
   voice: MotorVoice | null
+  held: boolean
 }
 
 /** Средние по толпе одного мотора: из них звучит её голос. */
@@ -146,14 +147,17 @@ export function createMotors(scene: Scene, audio: Audio) {
         if (!car) {
           car = {
             type: unit.type, motor: name, drive: createDrive(!MOTORS[name].start), x: position.x, y: position.y, facing: unit.facing, tick: time.tick,
-            target: 0, turn: 0, still: 0, pitch: (PITCH[unit.type] ?? 1) * (0.96 + ((entity * 0.618034) % 1) * 0.08), voice: null,
+            target: 0, turn: 0, still: 0, pitch: (PITCH[unit.type] ?? 1) * (0.96 + ((entity * 0.618034) % 1) * 0.08), voice: null, held: false,
           }
           cars.set(entity, car)
         }
         measure(car, position.x, position.y, unit.facing, time.tick, time.step, seconds)
         const motor: Motor = MOTORS[name]
-        const happened = stepDrive(car.drive, motor, HANDLINGS[name], car.target, seconds)
         const loudness = LOUDNESS[name] * near
+        const held = scene.selection.has(entity) && world.get(entity, Owner)?.player === scene.player
+        if (held && !car.held && motor.start && wakeDrive(car.drive, motor)) event('start', motor.start, loudness * START_VOLUME, side)
+        car.held = held
+        const happened = stepDrive(car.drive, motor, HANDLINGS[name], car.target, seconds, held)
         if (happened === 'start' && motor.start) event('start', motor.start, loudness * START_VOLUME, side)
         if (happened === 'brake') event('brake', 'airBrake', loudness * BRAKE_VOLUME, side)
         // Заглохший слышен ещё секунду: мотор сбегает с оборотов.

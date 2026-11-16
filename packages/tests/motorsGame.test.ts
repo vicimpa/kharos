@@ -28,7 +28,7 @@ function setup() {
       return { set: (sound: MotorSound) => (voice.sound = sound), release: () => (voice.released = true) }
     },
   } as unknown as Audio
-  const motors = createMotors({ sim, player: 1, camera } as unknown as Scene, audio)
+  const motors = createMotors({ sim, player: 1, camera, selection: new Set() } as unknown as Scene, audio)
   return { sim, played, voices, motors }
 }
 

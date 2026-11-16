@@ -1,6 +1,4 @@
-// Поля окон меню и редактора на холсте: окно с заголовком и подвалом, кнопки, ползунок, флажок, ряд вариантов с
-// переносом, числовое и текстовое поле, раскрывающийся блок, подпись слева от поля. Вид — тот же, что был у страницы
-// (.menu__* и .editor__* в packages/client/src/style.css).
+// Элементы окон меню и редактора, в том числе нативные поля, ползунки и флажки.
 
 import type { SkinName } from '../ui/skin'
 import { textWidth } from './text'
@@ -54,7 +52,7 @@ export function menuWindow(ui: Ui, options: WindowOptions, body: () => void): bo
   // Не ниже экрана: от верхнего края привязки до низа с полем в 16.
   const room = ui.height - (anchor.top ?? anchor.bottom ?? 16) - 16
   const maxHeight = Math.min(options.maxHeight ?? room, room)
-  ui.box({ id: options.id, anchor, width: options.width, maxHeight, skin: 'panel', padding: 18, direction: 'column', align: 'stretch' }, () => {
+  ui.box({ id: options.id, role: 'dialog', label: options.title, anchor, width: Math.min(options.width, ui.width - 16), maxHeight, skin: 'panel', padding: 18, direction: 'column', align: 'stretch' }, () => {
     ui.box({ padding: [0, 0, 12, 0], direction: 'row', justify: 'center' }, () => ui.text(options.title, { font: 'title', color: COLORS.dim, shadow: COLORS.ink, lift: 2, ellipsis: true }))
     // Тело уступает высоту, когда окну тесно (см. place в ui.ts): заголовок и подвал остаются на месте.
     ui.box({ id: `${options.id}:body`, direction: 'column', align: 'stretch', gap: 10, scroll: true, minHeight: 48 }, body)
@@ -73,7 +71,7 @@ export function menuWindow(ui: Ui, options: WindowOptions, body: () => void): bo
 
 /** Подпись поля слева и поле справа — как .menu__field--slider и --choice: подпись фиксированной ширины. */
 export function row(ui: Ui, label: string, labelWidth: number, control: () => void, tip?: string, id?: string) {
-  ui.box({ direction: 'row', align: 'center', gap: 8 }, () => {
+  ui.box({ label, direction: 'row', align: 'center', gap: 8 }, () => {
     const labelId = id ?? `label:${label}`
     ui.box({ id: tip ? labelId : undefined, width: labelWidth }, () => ui.text(label, { color: COLORS.dim, wrap: true }))
     if (tip) ui.tip(labelId, tip)
@@ -86,30 +84,16 @@ export function row(ui: Ui, label: string, labelWidth: number, control: () => vo
  * указателем, по шагу step. Возвращает новое значение (или прежнее).
  */
 export function slider(ui: Ui, id: string, value: number, options: { min: number; max: number; step: number; width: number; disabled?: boolean }): number {
-  const { min, max, step, width, disabled } = options
-  const share = max > min ? Math.max(0, Math.min(1, (value - min) / (max - min))) : 0
-  const inner = width - 8
-  ui.box({ id, width, height: 20, skin: 'well', padding: 4, direction: 'row', alpha: disabled ? 0.5 : undefined }, () => {
-    ui.box({ width: Math.round(inner * share), height: 12, background: COLORS.teamMid })
-    ui.box({ width: 4, height: 12, background: COLORS.bright })
-  })
-  const held = !disabled && ui.held(id)
-  if (!held) return value
-  const raw = min + held.u * (max - min)
-  const stepped = Math.round((raw - min) / step) * step + min
-  return Math.max(min, Math.min(max, Math.round(stepped * 1e6) / 1e6))
+  return ui.range(id, value, options)
 }
 
 /** Флажок с подписью. Возвращает новое состояние. */
 export function checkbox(ui: Ui, id: string, checked: boolean, label: string, disabled = false): boolean {
-  ui.box({ id, direction: 'row', align: 'center', gap: 8, alpha: disabled ? 0.5 : undefined }, () => {
-    // Отмеченный — квадрат огней команды в утопленном окне, как флажок страницы.
-    ui.box({ width: 18, height: 18, skin: 'well', direction: 'row', justify: 'center', align: 'center' }, () => {
-      if (checked) ui.box({ width: 8, height: 8, background: COLORS.team })
-    })
+  ui.box({ forControl: id, direction: 'row', align: 'center', gap: 8, alpha: disabled ? 0.5 : undefined }, () => {
+    checked = ui.checkbox(id, checked, label, disabled)
     ui.box({ shrink: true }, () => ui.text(label, { wrap: true }))
   })
-  return !disabled && ui.clicked(id) ? !checked : checked
+  return checked
 }
 
 /**
@@ -169,8 +153,8 @@ export function numberField(ui: Ui, id: string, value: number, options: { width?
 
 /** Раскрывающийся блок: строка-заголовок со стрелкой. Возвращает, открыт ли он теперь. */
 export function details(ui: Ui, id: string, title: string, open: boolean, body: () => void): boolean {
-  ui.box({ id, direction: 'row', gap: 6 }, () => ui.text(`${open ? '▾' : '▸'} ${title}`, { color: COLORS.dim, wrap: true }))
-  const next = ui.clicked(id) ? !open : open
+  const click = ui.button(id, { justify: 'start', padding: [2, 4], height: 26, active: open }, () => ui.text(`${open ? '▾' : '▸'} ${title}`, { color: COLORS.dim, wrap: true }))
+  const next = click?.button === 0 ? !open : open
   if (open) body()
   return next
 }

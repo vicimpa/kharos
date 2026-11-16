@@ -485,6 +485,13 @@
     "carryTip": "Yukni shu yerdan olib u yerga eltish: omborga bosing, yuk va miqdorni tanlang, keyin qabul qiluvchiga bosing. Tezroq — yuk mashinalari bilan binoga o‘ng tugma"
   },
   "hud": {
+    "touchStop": "Birliklarni to‘xtatish",
+    "touchClear": "Tanlovni bekor qilish",
+    "rosterShort": "O‘yinchilar",
+    "touchChat": "Chat",
+    "map": "Xarita",
+    "groups": "Guruhlar",
+    "touchShift": "Qo‘shish",
     "players": "O‘yinchilar",
     "roster": "O‘yinchilar · {online} tarmoqda",
     "you": "siz",
@@ -663,6 +670,7 @@
     }
   },
   "mode": {
+    "place": "Joylashtirish",
     "placing": "Qurilish: {name}",
     "routing": "Yuk mashinalari yo‘nalishi",
     "serving": "Binolarga xizmat",
@@ -675,6 +683,8 @@
     "doneTip": "Sichqonchaning o‘ng tugmasi yoki Enter bilan bir xil",
     "cancelTip": "Esc bilan bir xil",
     "tips": {
+      "placingTouch": "Xaritani suring — bino markazda qoladi. «Joylashtirish» quradi",
+      "deployingTouch": "Xaritani suring — MCV markazda qoladi. Yashilda «Joylashtirish» ochadi",
       "placing": "Qayerga qurishni bosing — yana va yana; Shift bilan — quruvchilar navbatiga",
       "pavingStart": "Tugmani bosib turing va xarita bo‘ylab torting",
       "paving": "Xarita bo‘ylab torting: {tiles} katak, {cost} kredit",

@@ -17,9 +17,8 @@ function store(key: string, channels: Float32Array[]) {
 }
 
 /**
- * Синтезирует весь звук в воркере, один раз за жизнь страницы; повторный вызов ждёт того же. Записи сразу уходят
- * в буферы, и отдельные массивы не копятся. onProgress получает долю готового. Если воркер не запустился или упал
- * (в нативной оболочке воркеров нет), недостающее синтезируется прямо на странице — кусками между кадрами.
+ * Синтезирует звук один раз за жизнь страницы. Воркеры делят записи между собой и сразу отдают готовые буферы.
+ * Если воркер упал, недостающие записи досчитываются после остальных кусками между кадрами.
  */
 export function loadSounds(onProgress?: (share: number) => void): Promise<void> {
   if (onProgress) listeners.add(onProgress)
@@ -30,37 +29,53 @@ export function loadSounds(onProgress?: (share: number) => void): Promise<void> 
       listeners.forEach((listener) => listener(1))
       return resolve()
     }
-    let worker: Worker | undefined
-    let finishing = false
+    const pieces = soundPieces()
+    const progress = () => listeners.forEach((listener) => listener(buffers.size / pieces.size))
+    const count = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1))
+    const keys = [...pieces.keys()]
+    let remaining = count
     const finish = async () => {
-      if (finishing) return
-      finishing = true
-      worker?.terminate()
+      if (--remaining > 0) return
       // Недостающее — кусками между кадрами: страница не замирает, а полоса загрузки идёт.
-      const pieces = soundPieces()
       let since = performance.now()
       for (const [key, make] of pieces) {
         if (buffers.has(key)) continue
         store(key, make(SYNTH_RATE))
         if (performance.now() - since < SLICE) continue
-        listeners.forEach((listener) => listener(buffers.size / pieces.size))
+        progress()
         await new Promise((next) => setTimeout(next))
         since = performance.now()
       }
       listeners.forEach((listener) => listener(1))
       resolve()
     }
-    try {
-      worker = new Worker(new URL('./sounds.worker.ts', import.meta.url), { type: 'module', name: 'kharos-sounds' })
-    } catch {
-      return finish()
+    for (let part = 0; part < count; part++) {
+      let worker: Worker
+      try {
+        worker = new Worker(new URL('./sounds.worker.ts', import.meta.url), { type: 'module', name: 'kharos-sounds' })
+      } catch {
+        void finish()
+        continue
+      }
+      let ended = false
+      const end = () => {
+        if (ended) return
+        ended = true
+        worker.terminate()
+        void finish()
+      }
+      worker.onmessage = ({ data }: MessageEvent<SoundsMessage>) => {
+        if ('done' in data) return end()
+        store(data.key, data.channels)
+        progress()
+      }
+      worker.onerror = (event) => {
+        event.preventDefault()
+        end()
+      }
+      worker.onmessageerror = end
+      worker.postMessage(keys.filter((_, index) => index % count === part))
     }
-    worker.onmessage = ({ data }: MessageEvent<SoundsMessage>) => {
-      if ('done' in data) return finish()
-      store(data.key, data.channels)
-      listeners.forEach((listener) => listener(data.share))
-    }
-    worker.onerror = finish
   })
   return loading.finally(done)
 }

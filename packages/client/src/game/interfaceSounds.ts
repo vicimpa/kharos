@@ -47,29 +47,11 @@ export interface GridPress {
 export function createInterfaceSounds(sim: Sim, audio: Audio) {
   const play = (name: SoundName, volume = VOLUME) => audio.play(name, volume, 0)
 
-  const button = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLButtonElement>('.hud button, .game button') : null)
-  const down = (event: PointerEvent) => {
-    const pressed = button(event.target)
-    if (!pressed) return
-    if (pressed.disabled) play('deny')
-    else play(pressed.classList.contains('bar__cell--group') ? 'open' : 'click')
-  }
-  let hovered: Element | null = null
-  const over = (event: PointerEvent) => {
-    // Касание — у любой кнопки интерфейса, как в меню: у сетки команд, верхней полосы, ленты уведомлений.
-    const cell = button(event.target)
-    if (cell === hovered) return
-    hovered = cell
-    if (cell && !cell.disabled) play('hover', HOVER_VOLUME)
-  }
   const denied = () => play('deny')
   const key = (event: Event) => {
     const { disabled, group } = (event as CustomEvent<GridPress>).detail
     play(disabled ? 'deny' : group ? 'open' : 'click')
   }
-  document.addEventListener('pointerdown', down, true)
-  document.addEventListener('pointerover', over)
-  // Кнопки интерфейса на холсте (packages/client/src/gui): DOM-событий у них нет, звук приходит событием окна.
   const gui = (event: Event) => {
     const { disabled, group, hover } = (event as CustomEvent<GuiPress>).detail
     if (hover) play('hover', HOVER_VOLUME)
@@ -104,8 +86,6 @@ export function createInterfaceSounds(sim: Sim, audio: Audio) {
       play([...selection].some((entity) => sim.world.has(entity, Unit)) ? 'select' : 'selectBuilding')
     },
     destroy() {
-      document.removeEventListener('pointerdown', down, true)
-      document.removeEventListener('pointerover', over)
       window.removeEventListener(GRID_PRESS, key)
       window.removeEventListener(GUI_PRESS, gui)
       window.removeEventListener(DENIED, denied)

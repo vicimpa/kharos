@@ -485,6 +485,13 @@
     "carryTip": "Prendre une cargaison ici et l’apporter là : clique sur un entrepôt, choisis la cargaison et la quantité, puis le destinataire. Plus vite : clic droit sur un bâtiment avec les camions"
   },
   "hud": {
+    "touchStop": "Arrêter les unités",
+    "touchClear": "Annuler la sélection",
+    "rosterShort": "Joueurs",
+    "touchChat": "Discussion",
+    "map": "Carte",
+    "groups": "Groupes",
+    "touchShift": "Ajouter",
     "players": "Joueurs",
     "roster": "Joueurs · {online} en ligne",
     "you": "vous",
@@ -663,6 +670,7 @@
     }
   },
   "mode": {
+    "place": "Placer",
     "placing": "Construction : {name}",
     "routing": "Itinéraire des camions",
     "serving": "Desserte des bâtiments",
@@ -675,6 +683,8 @@
     "doneTip": "Comme le clic droit ou Entrée",
     "cancelTip": "Comme Échap",
     "tips": {
+      "placingTouch": "Fais glisser la carte — le bâtiment reste centré. « Placer » le construit",
+      "deployingTouch": "Fais glisser la carte — le MCV reste centré. « Placer » sur du vert le déploie",
       "placing": "Clique là où construire — autant de fois que voulu ; avec Maj — dans la file des ouvriers",
       "pavingStart": "Maintiens le bouton et fais glisser sur la carte",
       "paving": "Fais glisser sur la carte : {tiles} cases, {cost} crédits",

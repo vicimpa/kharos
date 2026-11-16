@@ -1,6 +1,6 @@
 // Страница для отладки местности (/test или ?test): одна местность без симуляции, полёт над картой, чтобы посмотреть
 // генератор и шейдер. Мышь тянет карту, колесо меняет масштаб, WASD и стрелки — полёт, R — новое зерно, G — сетка.
-// Перенесено со страницы (packages/client/src/ui/TerrainTest.tsx): своя отрисовка и строка статистики на холсте интерфейса.
+// Местность рисует WebGL, строка статистики выводится в DOM.
 
 import { stage } from '../../game/stage'
 import type { Scene } from '../../game/scene'
@@ -10,10 +10,9 @@ import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
 import { createLand } from '@kharos/shared/terrain'
 import { createTerrainPass } from '../../map/terrainPass'
 import { createRenderer } from '../../render/renderer'
-import { createGuiPass } from '../pass'
 import type { Ui } from '../ui'
 import { COLORS } from '../widgets'
-import type { Screen, ScreenOverlay } from './screen'
+import type { Screen } from './screen'
 
 /** Скорость полёта клавишами: экранов в секунду. */
 const KEY_SPEED = 0.8
@@ -22,7 +21,7 @@ const MAX_ZOOM = 96
 /** Открыта ли страница отладки местности. */
 export const isTerrainTest = () => location.pathname.replace(/\/$/, '').endsWith('/test') || new URLSearchParams(location.search).has('test')
 
-export function createTerrainTest(overlay: ScreenOverlay): Screen {
+export function createTerrainTest(): Screen {
   const canvas = stage()
   const query = new URLSearchParams(location.search)
   let seed = Number(query.get('seed')) || DEFAULT_SETTINGS.generator.seed
@@ -33,7 +32,7 @@ export function createTerrainTest(overlay: ScreenOverlay): Screen {
   let landWindow: LandWindow
   const renderer = createRenderer(canvas, (gl) => {
     landWindow = createLandWindow(gl)
-    return [createTerrainPass(gl, scene, landWindow), createGuiPass(gl, overlay)]
+    return [createTerrainPass(gl, scene, landWindow)]
   })
   let stats = ''
   const keys = new Set<string>()

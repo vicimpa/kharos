@@ -31,7 +31,6 @@ import { createPavingPass } from './pavingPass'
 import { createDropsPass } from './dropsPass'
 import { createFlowPass } from './flowPass'
 import { startFrames } from './frames'
-import { createGuiPass, type Overlay } from '../gui/pass'
 import { readHud, type HudState } from './hud'
 import { createMinimap, type Minimap } from './minimap'
 import type { CarryPick, PaveTool, Scene } from './scene'
@@ -75,11 +74,8 @@ export interface GameOptions {
   showcase?: boolean
   /** Редактор сохранений: мир стоит, и уведомлений о врагах и атаках нет — в нём враги ставятся руками. */
   editor?: boolean
-  /**
-   * Интерфейс на холсте (packages/client/src/gui): игра кладёт его в кадр последним проходом, поверх мира и курсора, а нажатия, что
-   * пришлись на его панели (covers), миру не отдаёт. Строит его оболочка приложения (packages/client/src/gui/app.ts).
-   */
-  overlay?: Overlay & {
+  /** Геометрия и попадания по интерфейсу, которым управляет оболочка приложения. */
+  overlay?: {
     covers(x: number, y: number): boolean
     /** Сколько пикселей CSS с краёв экрана закрыто панелями: камера ставит середину видимого между ними. */
     insets(width: number, height: number): { top: number; bottom: number; right: number }
@@ -144,6 +140,9 @@ export interface Game {
   cancelMode(): void
   /** Завершает режим наведения: набранный маршрут и обслуживание отдаются грузовикам. «Готово» полосы режима. */
   finishMode(): void
+  confirmPlacement(): void
+  clearSelection(): void
+  stopSelection(): void
   /** Посылает выделенных юнитов в точку карты, в тайлах. */
   moveSelected(x: number, y: number): void
   /** Выключен ли звук; выбор хранится в браузере. */
@@ -182,6 +181,10 @@ export function createScene(sim: Sim, player: number, settings: MapSettings, cam
     deploying: null,
     grid: false,
     zonesHeld: false,
+    touch: false,
+    touchQueue: false,
+    touchZones: false,
+    touchPing: false,
     zonesHover: false,
     weather: weatherAt(sim.options, sim.time.elapsed),
   }
@@ -284,6 +287,7 @@ export function createGame(
     camera.zoomTo(view.zoom)
   }
   const scene = createScene(session.sim, session.player, settings, camera)
+  scene.touch = globalThis.matchMedia?.('(pointer: coarse)').matches ?? false
 
   // Всё, что живёт на видеокарте, создаётся здесь: после потери контекста рендер вызовет это заново. Атласы и
   // шейдеры уже на видеокарте — их по частям готовит экран загрузки (см. warmUp.ts), — здесь только то, что у игры своё.
@@ -294,7 +298,7 @@ export function createGame(
     (gl) => {
       const built = finish(stagePasses(gl, scene, art, showcase))
       landWindow = built.landWindow
-      return overlay ? [...built.passes, createGuiPass(gl, overlay)] : built.passes
+      return built.passes
     },
     onError,
   )
@@ -532,6 +536,11 @@ export function createGame(
     clearGroup: (digit) => void scene.groups.delete(digit),
     cancelMode: () => controls?.cancelMode(),
     finishMode: () => controls?.finishMode(),
+    confirmPlacement: () => controls?.confirmPlacement(),
+    clearSelection: () => void scene.selection.clear(),
+    stopSelection() {
+      scene.sim.send(scene.player, { type: 'stop', units: [...scene.selection] })
+    },
     narrow: (type, remove) => controls?.narrow(type, remove),
     moveSelected(x, y) {
       const units = [...scene.selection].filter((entity) => scene.sim.world.has(entity, Unit))

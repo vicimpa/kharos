@@ -70,6 +70,10 @@ export interface Scene {
   grid: boolean
   /** Границы зон строительства видны и без выбора места, пока зажат Alt. */
   zonesHeld: boolean
+  touch: boolean
+  touchQueue: boolean
+  touchZones: boolean
+  touchPing: boolean
   /** То же — пока курсор стоит на кнопке здания в меню стройки, в том числе недоступной. */
   zonesHover: boolean
   /** Пометки редактора рамками: выбранные месторождения, кисть карты. В отличие от рамки выделения, камеру у края не двигают. */

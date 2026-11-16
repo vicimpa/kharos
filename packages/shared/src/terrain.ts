@@ -402,6 +402,16 @@ export function sampleTerrain(config: GeneratorConfig, x: number, y: number): { 
   return { terrain: classify(elevationAt(x, y, config), zoneLevels(weights, config)), biome: (packBiome(weights) >> 6) as Biome }
 }
 
+/** Для мини-карты: использует готовый чанк с правками, а несобранный чанк не загружает ради одной точки. */
+export function sampleLand(land: Land, x: number, y: number): { terrain: Terrain; biome: Biome } {
+  const chunkX = Math.floor(x / CHUNK_SIZE)
+  const chunkY = Math.floor(y / CHUNK_SIZE)
+  const chunk = land.owned[ownedIndex(land, chunkX, chunkY)]
+  if (!chunk) return sampleTerrain(land.config, x, y)
+  const index = ((Math.floor(y) - chunkY * CHUNK_SIZE) * CHUNK_SIZE + Math.floor(x) - chunkX * CHUNK_SIZE) * TILE_BYTES
+  return { terrain: chunk[index] as Terrain, biome: (chunk[index + 1] >> 6) as Biome }
+}
+
 /** Тип и ярус тайла по генератору, без гор: дёшево, для соседей ещё не собранных чанков. */
 function baseTile(config: GeneratorConfig, x: number, y: number): [Terrain, number] {
   if (config.blank) return [Terrain.Sand, 0]

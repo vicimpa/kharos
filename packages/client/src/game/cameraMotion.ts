@@ -68,6 +68,21 @@ export class CameraMotion {
     this.zoomAnchor = { x, y }
   }
 
+  /** Переносит точку под серединой пары пальцев к её новому положению и сразу меняет масштаб. */
+  pinch(factor: number, from: Point, to: Point) {
+    const { camera } = this
+    this.cancelDrag()
+    this.flight = this.zoomTarget = null
+    camera.zoomTo(camera.clampZoom(camera.zoom * factor), from.x, from.y)
+    camera.moveBy((from.x - to.x) / camera.zoom, (from.y - to.y) / camera.zoom)
+  }
+
+  cancelDrag() {
+    this.dragging = false
+    this.draggedX = this.draggedY = this.dragVelocityX = this.dragVelocityY = 0
+    this.velocityX = this.velocityY = 0
+  }
+
   /** Камеру тянут мышью на (dx, dy) пикселей экрана: она идёт за мышью сразу, без разгона. */
   drag(dx: number, dy: number) {
     const { camera } = this

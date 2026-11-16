@@ -1,24 +1,14 @@
-// Приложение на холсте (пункт 10.4 плана): загрузка, главное меню над витриной, игра, редактор — всё рисует интерфейс
-// на холсте (ui.ts) поверх одного холста игры. Перенесено со страницы (packages/client/src/ui/App.tsx и экраны): DOM у приложения —
-// только сам холст, и тем же путём оно идёт в нативной оболочке.
-//
-// Интерфейс один на всё приложение: его кадр строится здесь, по вводу или раз в FRAME_MS, а в кадр игры его кладёт
-// проход интерфейса (pass.ts) — у игры, витрины и страницы местности он последний. Пока игры нет (экран загрузки,
-// окна ошибок до начала), интерфейс кладёт в кадр само приложение.
+// Оболочка приложения: игровые сцены рисуются на WebGL-холсте, окна и HUD монтируются над ним в DOM.
 
 import { markActivated } from '../audio/audio'
 import { loadSounds } from '../audio/loadSounds'
 import { loadArt } from '../game/loadArt'
 import { stage } from '../game/stage'
 import { warmUp } from '../game/warmUp'
-import { createContext } from '../gl'
 import { t } from '@kharos/i18n'
 import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
-import { graphics } from '../render/graphics'
-import { lastDrawn } from '../render/renderer'
 import { launchFromAddress, recallLaunch, rememberLast, rememberLaunch, type Launch } from '../ui/launch'
 import { menuButton } from './form'
-import { createGuiPass } from './pass'
 import { createEditor } from './screens/editor'
 import { createMenu } from './screens/menu'
 import { createPlay } from './screens/play'
@@ -34,13 +24,6 @@ const FRAME_MS = 100
 const ART_SHARE = 0.08
 const GPU_SHARE = 0.04
 const SOUND_SHARE = 0.88
-/** Сколько мс после кадра игры приложение не кладёт интерфейс в кадр само: игра рисует его сама. */
-const DRAWN_RECENTLY = 250
-const NIGHT = [8 / 255, 17 / 255, 28 / 255]
-
-/** Пикселей холста на пиксель CSS — как считает renderer.resize: не плотнее двух и с настройкой разрешения. */
-const pixelDensity = () => Math.min(globalThis.devicePixelRatio || 1, 2) * graphics().resolution
-
 export interface AppOptions {
   /** С чего начать после загрузки: игра или редактор, минуя меню (нативная оболочка, адресная строка). */
   launch?: Launch
@@ -51,56 +34,33 @@ export interface AppOptions {
 /** Запускает приложение в элементе root: холст во всё окно и интерфейс на нём. */
 export function startApp(root: HTMLElement, options: AppOptions = {}) {
   const canvas = stage()
-  Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%' })
-  // У нативной оболочки страницы нет: холст и так во всё окно.
-  root.appendChild?.(canvas)
-  const gui = createGui(canvas)
-  let changed = true
+  Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%', touchAction: 'none', userSelect: 'none', webkitTouchCallout: 'none' })
+  root.appendChild(canvas)
+  const gui = createGui(root, () => render(performance.now()))
   let screen: Screen | null = null
   let built = -Infinity
+  let size = ''
+  let rendering = false
 
-  /** Холст интерфейса для игры: залить в текстуру, если поменялся, и не отдавать миру нажатия по панелям. */
   const overlay: ScreenOverlay = {
-    surface: gui.surface,
-    takeChanged() {
-      const was = changed
-      changed = false
-      return was
-    },
     covers: (x, y) => gui.covers(x, y),
     insets: (width, height) => screen?.insets?.(width, height) ?? { top: 0, bottom: 0, right: 0 },
   }
 
-  // Приложение кладёт интерфейс в кадр само, пока его не рисует игра: свой контекст того же холста и свой проход.
-  let present: { gl: WebGL2RenderingContext; pass: ReturnType<typeof createGuiPass> } | null = null
-  let presented = -Infinity
-  const presentSelf = (now: number) => {
-    if (!present) {
-      try {
-        const gl = createContext(canvas)
-        present = { gl, pass: createGuiPass(gl, overlay) }
-      } catch {
-        return
-      }
+  function render(now: number) {
+    if (!screen || rendering) return
+    const width = canvas.clientWidth || innerWidth
+    const height = canvas.clientHeight || innerHeight
+    const nextSize = `${width}x${height}`
+    built = now
+    size = nextSize
+    const current = screen
+    rendering = true
+    try {
+      gui.frame(width, height, (ui) => current.draw(ui))
+    } finally {
+      rendering = false
     }
-    // Перерыв — кадр рисовала игра и забирала заливку себе: текстура приложения могла устареть.
-    if (now - presented > DRAWN_RECENTLY) changed = true
-    presented = now
-    const { gl, pass } = present
-    const density = pixelDensity()
-    const width = Math.max(1, Math.round(canvas.clientWidth * density))
-    const height = Math.max(1, Math.round(canvas.clientHeight * density))
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width
-      canvas.height = height
-    }
-    // Прямо на холст, а не bindScreen: прогрев в это время подменяет экран целью (drawOffscreen).
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight)
-    gl.clearColor(NIGHT[0], NIGHT[1], NIGHT[2], 1)
-    gl.clear(gl.COLOR_BUFFER_BIT)
-    // Проходу интерфейса кадр не нужен: он кладёт холст во весь экран.
-    pass.draw({} as never)
   }
 
   const show = (next: Screen | null) => {
@@ -134,7 +94,7 @@ export function startApp(root: HTMLElement, options: AppOptions = {}) {
   }
   // Продолжить можно и с клавиатуры: Enter или пробел.
   const onLoadingKey = (event: KeyboardEvent) => {
-    if (screen === loading && ready && (event.code === 'Enter' || event.code === 'Space')) proceed()
+    if (screen === loading && ready && !(event.target instanceof HTMLButtonElement) && (event.code === 'Enter' || event.code === 'Space')) proceed()
   }
   window.addEventListener('keydown', onLoadingKey)
 
@@ -178,7 +138,7 @@ export function startApp(root: HTMLElement, options: AppOptions = {}) {
     open(options.launch ?? launchFromAddress() ?? recallLaunch())
   }
 
-  if (isTerrainTest()) show(createTerrainTest(overlay))
+  if (isTerrainTest()) show(createTerrainTest())
   else {
     show(loading)
     let art = 0
@@ -196,25 +156,12 @@ export function startApp(root: HTMLElement, options: AppOptions = {}) {
     })
   }
 
-  // Кадр интерфейса — по вводу, раз в FRAME_MS, каждый кадр, если на экране что-то движется, и сразу, как поменялся
-  // размер окна: иначе до срока игра растягивала бы старый холст интерфейса. Пока кадр не рисует игра, приложение
-  // кладёт интерфейс в кадр само.
-  let size = ''
+  // Клики отрисовывают DOM сразу, чтобы браузер сохранил разрешение открыть экранную клавиатуру.
+  // Между событиями обновляем игровое состояние по таймеру или каждый кадр для движущихся элементов.
   const tick = (now: number) => {
     requestAnimationFrame(tick)
-    if (!screen) return
-    const width = canvas.clientWidth || globalThis.innerWidth || 1
-    const height = canvas.clientHeight || globalThis.innerHeight || 1
-    const resized = size !== `${width}x${height}`
-    if (resized || gui.touched || screen.animate || now - built >= FRAME_MS || screen === loading) {
-      built = now
-      size = `${width}x${height}`
-      // Плотность — та же, что холст получит в этом кадре (renderer.resize): холст ещё может быть старого размера.
-      const density = pixelDensity()
-      if (gui.frame(width, height, density, (ui) => screen!.draw(ui))) changed = true
-    }
-    // Экран загрузки кладёт в кадр само приложение всегда: игры ещё нет, а пробный кадр прогрева идёт мимо холста.
-    if (screen === loading || performance.now() - lastDrawn() > DRAWN_RECENTLY) presentSelf(now)
+    const resized = size !== `${canvas.clientWidth}x${canvas.clientHeight}`
+    if (resized || gui.touched || screen?.animate || now - built >= FRAME_MS || screen === loading) render(now)
   }
   requestAnimationFrame(tick)
 }

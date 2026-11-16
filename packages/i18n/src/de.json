@@ -485,6 +485,13 @@
     "carryTip": "Fracht hier nehmen und dorthin bringen: Lager anklicken, Fracht und Menge wählen, dann den Empfänger. Schneller: mit Lastwagen Rechtsklick auf ein Gebäude"
   },
   "hud": {
+    "touchStop": "Einheiten anhalten",
+    "touchClear": "Auswahl aufheben",
+    "rosterShort": "Spieler",
+    "touchChat": "Chat",
+    "map": "Karte",
+    "groups": "Gruppen",
+    "touchShift": "Hinzu",
     "players": "Spieler",
     "roster": "Spieler · {online} online",
     "you": "du",
@@ -663,6 +670,7 @@
     }
   },
   "mode": {
+    "place": "Setzen",
     "placing": "Bau: {name}",
     "routing": "Lkw-Route",
     "serving": "Gebäude bedienen",
@@ -675,6 +683,8 @@
     "doneTip": "Dasselbe wie rechte Maustaste oder Enter",
     "cancelTip": "Dasselbe wie Esc",
     "tips": {
+      "placingTouch": "Ziehe die Karte — das Gebäude bleibt in der Mitte. „Setzen“ baut es",
+      "deployingTouch": "Ziehe die Karte — das MCV bleibt in der Mitte. „Setzen“ baut es auf Grün auf",
       "placing": "Klicke, wo gebaut wird — beliebig oft; mit Shift — in die Warteschlange der Bauarbeiter",
       "pavingStart": "Taste halten und über die Karte ziehen",
       "paving": "Über die Karte ziehen: {tiles} Felder, {cost} Credits",

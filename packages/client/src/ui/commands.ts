@@ -573,7 +573,7 @@ export function commandsOf(
   }
 
   if (trade) {
-    const { port, order, transfer } = trade
+    const { port, order, transfer, off } = trade
     // Космопорт один, и корабль у него один: пока в пути заказ или подарок, ни то, ни другое не начать.
     const busy = !!order || !!transfer
     /** Груз из хранилищ зон, который можно положить в корабль: ячейка на груз, клик — выбрать количество. */
@@ -590,15 +590,16 @@ export function commandsOf(
         label: t('grid.sell'),
         building: 'spaceport',
         active: !!order,
-        hint: !!step?.sell && !order,
-        title: order ? t('grid.sellingTip') : t('grid.sellTip'),
+        hint: !!step?.sell && !order && !off,
+        disabled: !!off && !order,
+        title: order ? t('grid.sellingTip') : off ? t('hud.switchedOff') : t('grid.sellTip'),
         run: () => open('sell'),
       }
       slots[TRADE + 1] = {
         label: t('grid.buy'),
         building: 'spaceport',
-        disabled: !!order,
-        title: order ? t('grid.buyBusyTip') : t('grid.buyTip'),
+        disabled: !!order || !!off,
+        title: order ? t('grid.buyBusyTip') : off ? t('hud.switchedOff') : t('grid.buyTip'),
         run: () => open('buy'),
       }
       // Подарок союзнику: деньги и груз кораблём. Набранное ждёт возвращения на страницу подарка.

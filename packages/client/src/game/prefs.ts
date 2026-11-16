@@ -15,7 +15,7 @@ export const SELECTION_LEVELS: readonly Prefs['selection'][] = [0.45, 0.7, 1]
 export const MINIMAP_SIDES: readonly Prefs['minimap'][] = [140, 200, 260]
 export const STEPS_SHOWN: readonly Prefs['steps'][] = ['open', 'folded', 'off']
 
-const DEFAULTS: Prefs = { selection: 0.7, minimap: 200, steps: 'open' }
+const DEFAULTS: Prefs = { selection: 0.7, minimap: 200, steps: 'folded' }
 const KEY = 'kharos.prefs'
 
 const pick = <T>(value: unknown, allowed: readonly T[], fallback: T) => (allowed.includes(value as T) ? (value as T) : fallback)

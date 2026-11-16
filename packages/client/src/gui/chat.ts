@@ -1,4 +1,4 @@
-// Чат на холсте, как в Minecraft: Enter (или «/») открывает строку ввода, Enter отправляет, Escape закрывает. Закрытый
+// Чат: Enter (или «/») открывает строку ввода, Enter отправляет, Escape закрывает. Закрытый
 // чат показывает свежие сообщения, и через CHAT_SHOWN секунд они гаснут; открытый — всю историю с прокруткой.
 // Над строкой — подсказки дополнения команд и ников: Tab подставляет, стрелки выбирают.
 
@@ -25,7 +25,8 @@ const WHISPER = '#aaaaaa'
 const OWN = '#ffe066'
 
 export interface Chat {
-  draw(ui: Ui, state: HudState, left: number, bottom: number): void
+  open(): void
+  draw(ui: Ui, state: HudState, left: number, bottom: number, touch?: boolean, available?: number): void
   destroy(): void
 }
 
@@ -42,7 +43,7 @@ export function createChat(say: (text: string) => void, typing: () => boolean): 
   let picking = false
 
   const onKey = (event: KeyboardEvent) => {
-    if (open || typing() || event.repeat || picking) return
+    if (open || typing() || event.repeat || picking || event.defaultPrevented || event.target instanceof HTMLButtonElement) return
     // «/» открывает чат сразу с началом команды; на русской раскладке та же клавиша — точка.
     const slash = event.key === '/' || event.code === 'Slash' || event.code === 'NumpadDivide'
     if (event.code !== 'Enter' && event.code !== 'NumpadEnter' && !slash) return
@@ -60,20 +61,26 @@ export function createChat(say: (text: string) => void, typing: () => boolean): 
   }
 
   return {
-    draw(ui, state, left, bottom) {
+    open() {
+      open = opening = true
+    },
+    draw(ui, state, left, bottom, touch, available = WIDTH) {
       if (!state.chat) return
       picking = state.picking
       const { chat: lines, commands, admin } = state
       const names = state.players.map((player) => player.name)
-      const width = Math.min(WIDTH, ui.width - 24)
+      const width = Math.min(WIDTH, ui.width - left - 12, available)
       const now = ui.now
+      const viewport = touch ? window.visualViewport : null
+      const keyboard = viewport && open ? Math.max(0, ui.height - viewport.height - viewport.offsetTop) : 0
+      const margin = keyboard > 40 ? keyboard + 8 : bottom
       const shown = open ? lines : lines.slice(-CHAT_RECENT).filter((line) => now - line.at < CHAT_SHOWN * 1000)
       if (!open && !shown.length) return
       const suggestions = password ? [] : complete(draft, commands, names).slice(0, CHAT_SUGGESTIONS)
       const pick = Math.min(chosen, suggestions.length - 1)
       // Закрытый чат не держит мышь: сквозь него щёлкают по карте.
-      ui.box({ id: 'chat', anchor: { left, bottom }, width, direction: 'column', passive: !open }, () => {
-        ui.box({ id: 'chat:lines', direction: 'column', maxHeight: Math.round(ui.height * 0.4), scroll: open ? 'end' : false, clip: true, align: 'stretch' }, () => {
+      ui.box({ id: 'chat', anchor: { left, bottom: margin }, width, direction: 'column', passive: !open, keepFocus: open }, () => {
+        ui.box({ id: 'chat:lines', direction: 'column', maxHeight: Math.round((viewport?.height ?? ui.height) * 0.4), scroll: open ? 'end' : false, clip: true, align: 'stretch' }, () => {
           for (const line of shown) {
             const fade = open ? 1 : Math.min(1, (CHAT_SHOWN - (now - line.at) / 1000) / CHAT_FADE)
             ui.box({ background: 'rgb(0 0 0 / 0.45)', padding: [1, 6], alpha: fade }, () => {
@@ -103,6 +110,7 @@ export function createChat(say: (text: string) => void, typing: () => boolean): 
         }
         const field = ui.input('chat:input', draft, {
           width,
+          label: t('hud.touchChat'),
           password,
           placeholder: password ? t('hud.adminPassword') : admin ? t('hud.adminMode') : undefined,
           maxLength: 200,
@@ -116,7 +124,12 @@ export function createChat(say: (text: string) => void, typing: () => boolean): 
           draft = field.value
           chosen = 0
         }
-        for (const key of field.keys) {
+        const keys = [...field.keys]
+        if (touch && open) ui.box({ direction: 'row', gap: 4 }, () => {
+          if (ui.button('chat:send', { height: 36, grow: 1, keepFocus: true }, () => ui.text(t('grid.send')))) keys.push('Enter')
+          if (ui.button('chat:close', { height: 36, grow: 1, keepFocus: true }, () => ui.text(t('mode.cancel')))) keys.push('Escape')
+        })
+        for (const key of keys) {
           if (key === 'Escape' || key === 'Blur') close()
           else if (key === 'Tab' && suggestions[pick]) {
             draft = suggestions[pick].text

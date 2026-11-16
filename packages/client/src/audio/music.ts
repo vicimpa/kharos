@@ -1,3 +1,4 @@
+import { GUI_PRESS, type GuiPress } from '../gui/ui'
 import { loadLevel, loadMuted, loadVolume, wasActivated } from './audio'
 import { MUSIC_REVERB_KEY, soundKey } from './bank'
 import { createContext, soundBuffer } from './loadSounds'
@@ -31,8 +32,6 @@ const AHEAD = 0.6
 /** Громкость звуков кнопок относительно громкости игры: те же, что у кнопок в игре. */
 const CLICK_LEVEL = 0.35
 const HOVER_LEVEL = 0.12
-/** Что в меню звучит под пальцем: кнопки, ссылки, галочки и переключатели. */
-const PRESSABLE = '.menu button, .menu a, .menu input[type=checkbox], .menu input[type=radio], .menu select'
 /** Ползунок тикает, пока его тянут, но не чаще этого, в секундах: иначе трещал бы. */
 const SLIDE_GAP = 0.06
 /** Высота тика ползунка: у левого края — в столько раз ниже обычного, у правого — во столько выше. */
@@ -182,7 +181,7 @@ export function createMenuMusic(): MenuMusic {
   /** Ползунок сдвинули: тик тем выше, чем он правее. Громкость он берёт уже новую — у ползунка громкости так её и слышно. */
   const slide = (event: Event) => {
     const range = event.target
-    if (!(range instanceof HTMLInputElement) || range.type !== 'range' || !range.closest('.menu') || !context) return
+    if (!(range instanceof HTMLInputElement) || range.type !== 'range' || !range.closest('.kharos-ui') || !context) return
     if (context.currentTime - slidAt < SLIDE_GAP) return
     slidAt = context.currentTime
     const min = Number(range.min || 0)
@@ -190,25 +189,14 @@ export function createMenuMusic(): MenuMusic {
     const share = max > min ? (Number(range.value) - min) / (max - min) : 0.5
     play('hover', CLICK_LEVEL, SLIDE_LOW + (SLIDE_HIGH - SLIDE_LOW) * share)
   }
-  const pressable = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>(PRESSABLE) : null)
-  const down = (event: PointerEvent) => {
-    // Первый щелчок сам заводит звук и уже звучит.
-    start()
-    const pressed = pressable(event.target)
-    if (!pressed) return
-    play((pressed as HTMLButtonElement).disabled ? 'deny' : 'click', CLICK_LEVEL)
+  const gui = (event: Event) => {
+    const { hover, disabled } = (event as CustomEvent<GuiPress>).detail
+    if (hover) play('hover', HOVER_LEVEL)
+    else play(disabled ? 'deny' : 'click', CLICK_LEVEL)
   }
-  let hovered: Element | null = null
-  const over = (event: PointerEvent) => {
-    const target = pressable(event.target)
-    if (target === hovered) return
-    hovered = target
-    if (target && !(target as HTMLButtonElement).disabled) play('hover', HOVER_LEVEL)
-  }
-  const events = ['pointerdown', 'keydown'] as const
+  const events = ['pointerdown', 'pointerup', 'keydown'] as const
   for (const event of events) window.addEventListener(event, start)
-  document.addEventListener('pointerdown', down, true)
-  document.addEventListener('pointerover', over)
+  window.addEventListener(GUI_PRESS, gui)
   // После обработчиков меню: громкость к этому времени уже новая.
   document.addEventListener('input', slide)
   // Из игры в меню — без нового нажатия: страница его уже видела.
@@ -221,8 +209,7 @@ export function createMenuMusic(): MenuMusic {
     },
     destroy() {
       for (const event of events) window.removeEventListener(event, start)
-      document.removeEventListener('pointerdown', down, true)
-      document.removeEventListener('pointerover', over)
+      window.removeEventListener(GUI_PRESS, gui)
       document.removeEventListener('input', slide)
       clearInterval(timer)
       if (!context || !master) return

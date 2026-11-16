@@ -85,6 +85,8 @@ export interface Vision {
    * Для отрисовки тумана; changed растёт, когда что-то в них поменялось.
    */
   cells(player: number): { cells: Uint8Array; changed: number }
+  /** Состояние тайлов и границы последней правки для тумана и мини-карты. */
+  field(player: number): VisionField
   /**
    * Ячейки стороной size тайлов, в которых игрок сейчас видит хоть один тайл, — ключами tileKey от номера ячейки.
    * Так хост проверяет не всё разложенное по ячейкам, а только то, что игрок может видеть.
@@ -116,12 +118,27 @@ const HIDDEN = 0
 const EXPLORED = 1
 const VISIBLE = 2
 
+export interface VisionField {
+  readonly changed: number
+  at(index: number): number
+  dirtySince(changed: number): Bounds | null
+}
+
+const has = (bits: Uint32Array, index: number) => (bits[index >>> 5] & (1 << (index & 31))) !== 0
+const set = (bits: Uint32Array, index: number) => { bits[index >>> 5] |= 1 << (index & 31) }
+const unset = (bits: Uint32Array, index: number) => { bits[index >>> 5] &= ~(1 << (index & 31)) }
+
 interface Sight {
-  cells: Uint8Array
+  explored: Uint32Array
+  visible: Uint32Array
   /** Тайлы, открытые при прошлом подсчёте: их при следующем гасят до «разведан». */
   lit: number[]
   tick: number
   changed: number
+  dirty: Bounds
+  field: VisionField
+  /** Плотная копия только для тех, кому нужен старый интерфейс cells(). */
+  dense?: { cells: Uint8Array; changed: number }
   /** Ячейки с видимыми тайлами, посчитанные для этого tick и этой стороны, см. Vision.seenCells. */
   seen?: { tick: number; size: number; cells: Set<number> }
 }
@@ -135,10 +152,35 @@ interface Sight {
 export function createVision(world: World, bounds: Bounds, tick: () => number, fog = true, strict = false): Vision {
   const width = bounds.right - bounds.left
   const height = bounds.bottom - bounds.top
+  const words = fog ? Math.ceil(width * height / 32) : 0
   const sights = new Map<number, Sight>()
+  let nextVisible: Uint32Array = new Uint32Array(words)
+  let nextLit: number[] = []
+
+  const changes = () => {
+    let left = bounds.right
+    let top = bounds.bottom
+    let right = bounds.left
+    let bottom = bounds.top
+    return {
+      add(index: number) {
+        const x = (index % width) + bounds.left
+        const y = Math.floor(index / width) + bounds.top
+        left = Math.min(left, x)
+        top = Math.min(top, y)
+        right = Math.max(right, x + 1)
+        bottom = Math.max(bottom, y + 1)
+      },
+      finish(sight: Sight) {
+        if (right <= left || bottom <= top) return
+        sight.dirty = { left, top, right, bottom }
+        sight.changed++
+      },
+    }
+  }
 
   /** Открывает тайлы в круге радиуса radius вокруг точки (x, y). */
-  const stamp = (sight: Sight, x: number, y: number, radius: number) => {
+  const stamp = (x: number, y: number, radius: number) => {
     const reach = radius * radius
     const fromY = Math.max(bounds.top, Math.floor(y - radius))
     const toY = Math.min(bounds.bottom - 1, Math.floor(y + radius))
@@ -150,9 +192,9 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
       const row = (tileY - bounds.top) * width - bounds.left
       for (let tileX = fromX; tileX <= toX; tileX++) {
         const index = row + tileX
-        if (sight.cells[index] === VISIBLE) continue
-        sight.cells[index] = VISIBLE
-        sight.lit.push(index)
+        if (has(nextVisible, index)) continue
+        set(nextVisible, index)
+        nextLit.push(index)
       }
     }
   }
@@ -164,14 +206,21 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
   const sightOf = (player: number, settle = !strict) => {
     let sight = sights.get(player)
     if (!sight) {
-      sight = { cells: new Uint8Array(width * height), lit: [], tick: -1, changed: 0 }
+      const current: Sight = {
+        explored: new Uint32Array(words), visible: new Uint32Array(words), lit: [], tick: -1, changed: 0, dirty: bounds,
+        field: {
+          get changed() { return current.changed },
+          at: fog ? (index) => has(current.visible, index) ? VISIBLE : has(current.explored, index) ? EXPLORED : HIDDEN : () => VISIBLE,
+          dirtySince: (changed) => changed === current.changed ? null : changed === current.changed - 1 ? current.dirty : bounds,
+        },
+      }
+      sight = current
       sights.set(player, sight)
       settle = true
     }
     if (!settle) return sight
     const now = tick()
     if (!fog) {
-      if (sight.tick < 0) sight.cells.fill(VISIBLE)
       sight.tick = now
       return sight
     }
@@ -179,29 +228,43 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
     // на полтайла, а туман и решения хоста запаздывают на долю секунды.
     if (sight.tick >= 0 && now >= sight.tick && now - sight.tick < VISION_TICKS) return sight
     sight.tick = now
-    const before = sight.lit
-    for (const index of before) sight.cells[index] = EXPLORED
-    sight.lit = []
     // Разведка у союзников общая: игрок видит и то, что видят их юниты, здания и радары, см. allies.ts.
     const team = alliesIn(world, player)
     const ours = (owner: { player: number }) => owner.player === player || team.includes(owner.player)
     // Юниты и здания — отдельными обходами: остальное с хозяином (покрытие, пачки в трубах) не видит, а его на большой
     // базе в разы больше.
     for (const [entity, unit, owner, position] of world.query(Unit, Owner, Position)) {
-      if (ours(owner) && !world.has(entity, Attached)) stamp(sight, position.x, position.y, unitSight(unit.type))
+      if (ours(owner) && !world.has(entity, Attached)) stamp(position.x, position.y, unitSight(unit.type))
     }
     for (const [entity, building, owner, position] of world.query(Building, Owner, Position)) {
       if (!ours(owner) || world.has(entity, Attached)) continue
       const { width: w, height: h } = BUILDINGS[building.type]
-      stamp(sight, position.x + w / 2, position.y + h / 2, buildingSight(building.type, world.has(entity, Site), world.has(entity, Off) || world.get(entity, Scan)?.dark))
+      stamp(position.x + w / 2, position.y + h / 2, buildingSight(building.type, world.has(entity, Site), world.has(entity, Off) || world.get(entity, Scan)?.dark))
     }
     // Вспышки разведки своих радаров, пока не погасли, см. radar.ts.
     for (const [, flash, owner] of world.query(Scan, Owner)) {
-      if ((owner.player === player || team.includes(owner.player)) && flash.tick >= 0 && now - flash.tick < SCAN_TICKS) stamp(sight, flash.x, flash.y, SCAN_SIZE)
+      if (ours(owner) && flash.tick >= 0 && now - flash.tick < SCAN_TICKS) stamp(flash.x, flash.y, SCAN_SIZE)
     }
     // Вспышка ядерного взрыва открывает свой круг всем, см. silos.ts.
-    for (const [, glare, position] of world.query(Glare, Position)) if (now < glare.until) stamp(sight, position.x, position.y, glare.radius)
-    if (before.length !== sight.lit.length || before.some((index, i) => index !== sight!.lit[i])) sight.changed++
+    for (const [, glare, position] of world.query(Glare, Position)) if (now < glare.until) stamp(position.x, position.y, glare.radius)
+    const dirty = changes()
+    // Сравниваем только открытые раньше или сейчас тайлы. Старый набор освобождает рабочий буфер для следующего игрока.
+    for (const index of nextLit) {
+      if (!has(sight.visible, index)) dirty.add(index)
+      set(sight.explored, index)
+    }
+    for (const index of sight.lit) {
+      if (!has(nextVisible, index)) dirty.add(index)
+      unset(sight.visible, index)
+    }
+    const visible = sight.visible
+    sight.visible = nextVisible
+    nextVisible = visible
+    const lit = sight.lit
+    sight.lit = nextLit
+    nextLit = lit
+    nextLit.length = 0
+    dirty.finish(sight)
     return sight
   }
 
@@ -215,18 +278,18 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
   const vision: Vision = {
     sees(player, x, y) {
       const index = indexOf(x, y)
-      return index >= 0 && sightOf(player).cells[index] === VISIBLE
+      return index >= 0 && (!fog || has(sightOf(player).visible, index))
     },
     seer(player) {
-      const { cells } = sightOf(player)
+      const { visible } = sightOf(player)
       return (x, y) => {
         const index = indexOf(x, y)
-        return index >= 0 && cells[index] === VISIBLE
+        return index >= 0 && (!fog || has(visible, index))
       }
     },
     explored(player, x, y) {
       const index = indexOf(x, y)
-      return index >= 0 && sightOf(player).cells[index] !== HIDDEN
+      return index >= 0 && (!fog || has(sightOf(player).explored, index))
     },
     seesEntity(player, entity) {
       const parent = world.get(entity, Attached)?.parent
@@ -259,20 +322,31 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
       return cells
     },
     cells(player) {
-      const { cells, changed } = sightOf(player)
-      return { cells, changed }
+      const sight = sightOf(player)
+      sight.dense ??= { cells: new Uint8Array(width * height), changed: -2 }
+      const { cells } = sight.dense
+      const dirty = sight.field.dirtySince(sight.dense.changed)
+      if (dirty) for (let y = dirty.top; y < dirty.bottom; y++) {
+        const row = (y - bounds.top) * width - bounds.left
+        for (let x = dirty.left; x < dirty.right; x++) cells[row + x] = sight.field.at(row + x)
+      }
+      sight.dense.changed = sight.changed
+      return { cells, changed: sight.changed }
+    },
+    field(player) {
+      return sightOf(player).field
     },
     exploredIn(player, x, y, w, h) {
       for (let tileY = Math.floor(y); tileY < y + h; tileY++) for (let tileX = Math.floor(x); tileX < x + w; tileX++) if (vision.explored(player, tileX, tileY)) return true
       return false
     },
     map(player) {
-      const { cells } = sightOf(player)
+      const { explored } = sightOf(player)
       const runs: number[] = []
       let value = 0
       let run = 0
-      for (let i = 0; i < cells.length; i++) {
-        const next = cells[i] === HIDDEN ? 0 : 1
+      for (let i = 0; i < width * height; i++) {
+        const next = !fog || has(explored, i) ? 1 : 0
         if (next !== value) {
           runs.push(run)
           value = next
@@ -284,14 +358,19 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
       return runs
     },
     explore(player, map) {
-      const { cells } = sightOf(player)
+      if (!fog) return
+      const sight = sightOf(player)
+      const dirty = changes()
       let index = 0
       map.forEach((run, i) => {
-        const end = Math.min(cells.length, index + run)
-        if (i % 2) for (let j = index; j < end; j++) if (cells[j] === HIDDEN) cells[j] = EXPLORED
+        const end = Math.min(width * height, index + run)
+        if (i % 2) for (let j = index; j < end; j++) if (!has(sight.explored, j)) {
+          set(sight.explored, j)
+          dirty.add(j)
+        }
         index = end
       })
-      sights.get(player)!.changed++
+      dirty.finish(sight)
     },
     players: () => [...sights.keys()],
     update() {

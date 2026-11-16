@@ -8,6 +8,25 @@ import { throughJson } from './throughJson'
 const options = { generator: DEFAULT_SETTINGS.generator, size: 256 }
 const TICK = 1 / 20
 
+test('битовый обзор передаёт границы изменённых тайлов, а разведка остаётся после ухода юнита', () => {
+  const sim = createSim(options)
+  const scout = spawnUnit(sim, 'infantry', 1, 0, 0)
+  const field = sim.vision.field(1)
+  const revision = field.changed
+  const at = (x: number, y: number) => (y - sim.bounds.top) * options.size + x - sim.bounds.left
+  expect(field.at(at(0, 0))).toBe(2)
+  expect(field.dirtySince(revision)).toBeNull()
+  sim.world.set(scout, Position, { x: 30, y: 0 })
+  for (let i = 0; i < 5; i++) sim.advance(TICK)
+  expect(field.at(at(0, 0))).toBe(1)
+  expect(field.at(at(30, 0))).toBe(2)
+  const dirty = field.dirtySince(revision)!
+  expect(dirty.left).toBeLessThanOrEqual(0)
+  expect(dirty.right).toBeGreaterThan(30)
+  expect(dirty.right - dirty.left).toBeLessThan(50)
+  expect(sim.vision.cells(1).cells[at(0, 0)]).toBe(1)
+})
+
 test('обзор: разведчик видит дальше пехоты, стрелок — дальше своего оружия, радар — дальше всех зданий', () => {
   expect(unitSight('buggy')).toBeGreaterThan(unitSight('infantry'))
   expect(unitSight('lancer')).toBeGreaterThan(7.5)

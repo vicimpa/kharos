@@ -1,6 +1,5 @@
-// Экран игры на холсте: сама игра, интерфейс игрока поверх неё (hud.ts) и окна экрана — подключение к серверу,
+// Экран игры: сама игра, интерфейс игрока поверх неё (hud.ts) и окна экрана — подключение к серверу,
 // пароль, ошибка, поражение, меню паузы с настройками; в живом редакторе мира — его панель и рамки камер игроков.
-// Перенесено со страницы (packages/client/src/ui/GameView.tsx).
 
 import { createGame, type Game } from '../../game/game'
 import type { HudState } from '../../game/hud'
@@ -10,7 +9,6 @@ import type { MapSettings } from '@kharos/shared/settings'
 import { PasswordRequired } from '../../net/connect'
 import type { Replica } from '../../net/replica'
 import { startSession, type PlayLaunch } from '../../ui/launch'
-import { barHeight } from '../bar'
 import { menuButton, menuWindow, textField } from '../form'
 import { createHud, topHeight } from '../hud'
 import { links } from '../links'
@@ -116,7 +114,7 @@ export function createPlay(launch: PlayLaunch, settings: MapSettings, gui: Gui, 
       if (!game) return { top: 0, bottom: 0, right: 0 }
       const state = lastState
       const live = !!state?.editor
-      return { top: topHeight(width), bottom: live ? 0 : barHeight(width), right: live ? EDITOR_WIDTH + 16 : 0 }
+      return live ? { top: topHeight(width), bottom: 0, right: EDITOR_WIDTH + 16 } : hud.insets
     },
     draw(ui) {
       animate = false

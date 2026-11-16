@@ -485,6 +485,13 @@
     "carryTip": "Pegar carga aqui e levar para lá: clique num armazém, escolha a carga e a quantidade, depois o destino. Mais rápido: clique direito num edifício com os caminhões"
   },
   "hud": {
+    "touchStop": "Parar unidades",
+    "touchClear": "Limpar a seleção",
+    "rosterShort": "Jogadores",
+    "touchChat": "Chat",
+    "map": "Mapa",
+    "groups": "Grupos",
+    "touchShift": "Adicionar",
     "players": "Jogadores",
     "roster": "Jogadores · {online} online",
     "you": "você",
@@ -663,6 +670,7 @@
     }
   },
   "mode": {
+    "place": "Colocar",
     "placing": "Construção: {name}",
     "routing": "Rota dos caminhões",
     "serving": "Atendimento de prédios",
@@ -675,6 +683,8 @@
     "doneTip": "O mesmo que o botão direito ou Enter",
     "cancelTip": "O mesmo que Esc",
     "tips": {
+      "placingTouch": "Arraste o mapa — o prédio fica no centro. «Colocar» o constrói",
+      "deployingTouch": "Arraste o mapa — o MCV fica no centro. «Colocar» no verde o implanta",
       "placing": "Clique onde construir — quantas vezes quiser; com Shift — na fila dos construtores",
       "pavingStart": "Segure o botão e arraste pelo mapa",
       "paving": "Arraste pelo mapa: {tiles} blocos, {cost} créditos",

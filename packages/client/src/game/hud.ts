@@ -74,6 +74,8 @@ export interface HudState {
    * чтобы подсказка встала рядом. null — указатель не над месторождением.
    */
   hover: { kind: DepositKind; left: number | null; x: number; y: number } | null
+  zoneHover?: { type: BuildingType; grid: GridState; stock: Stack[]; capacity: number; x: number; y: number }
+  powerAlert?: GridState
   /** Своя труба или колодец под указателем: сколько зданий в его сети и что у неё в запасе. */
   pipeHover: { buildings: number; stock: Stack[]; capacity: number; x: number; y: number } | null
   /** Награды, которые игрок уже получил, по порядку. */
@@ -235,6 +237,7 @@ export interface HudState {
    */
   trade: {
     port: number
+    off?: boolean
     offers: { resource: Resource; available: number; here: number; price: number }[]
     /** Закупка с орбиты: почём каждый ресурс и сколько единиц влезет в склад космопорта. */
     /** research — тема, без которой ресурс не купить; null — купить можно. */
@@ -459,6 +462,25 @@ function hoverOf(scene: Scene): HudState['hover'] {
   // В тумане — остаток, каким его видели в последний раз: чужую добычу сквозь туман не видно.
   const left = knownReserve(sim, scene.player, spot)
   return { kind: spot.kind, left: left === null ? null : Math.floor(left), x: camera.pointer.x, y: camera.pointer.y }
+}
+
+/** У своего склада, станции или главного здания видны энергия и запас его зоны. */
+function zoneHoverOf(scene: Scene, economies: readonly Economy[]): HudState['zoneHover'] {
+  const { camera, sim, player } = scene
+  const tile = camera.pointerTile
+  if (!tile || !camera.pointer) return
+  const entity = sim.occupancy.at(tile.x, tile.y)
+  if (entity === undefined || !isOwn(sim, player, entity) || sim.world.has(entity, Site)) return
+  const type = sim.world.get(entity, Building)?.type
+  if (!type) return
+  const spec = buildingSpec(type)
+  if (!spec.stores && !(spec.power && spec.power > 0) && type !== CORE) return
+  const zone = gridOf(sim, entity)
+  if (!zone) return
+  const economy = economies[gridsOf(sim, player).indexOf(zone)]
+  if (!economy) return
+  const { items, capacity } = stockOfZone(sim, zone)
+  return { type, grid: gridState(economy), stock: stacksOf(items), capacity, ...camera.pointer }
 }
 
 /** Своя труба или колодец под указателем мыши, см. HudState.pipeHover. */
@@ -832,6 +854,7 @@ export function readHud(scene: Scene): HudState {
       const ferry = world.get(entity, Transfer)
       trade = {
         port: entity,
+        off: world.has(entity, Off),
         offers: resourceStacksOf(items).map(({ resource, amount }) => ({ resource, available: amount, here: Math.floor(near[resource] ?? 0), price: RESOURCE_SPECS[resource].price })),
         purchases: RESOURCES.filter(isOrbital).map((resource) => ({
           resource,
@@ -901,6 +924,7 @@ export function readHud(scene: Scene): HudState {
   // Сети идут с главным зданием первыми, см. allGrids: без выбора на полосе — она.
   const shown = zones[Math.max(0, gridIndex)]
   const grid = shown ? gridState(shown) : null
+  const powerAlert = zones.find((zone) => zone.produced < zone.demand || overloadOf(zone) > 0)
   const stock = stockOf(sim, player)
   // Главные здания всех игроков — одним обходом: по ним панель союзников ведёт камеру. В локальной игре игроков нет.
   const bases = 'players' in sim ? coreBasesOf(sim) : new Map<number, { x: number; y: number }>()
@@ -915,6 +939,8 @@ export function readHud(scene: Scene): HudState {
   const state: HudState = {
     credits,
     hover: hoverOf(scene),
+    zoneHover: zoneHoverOf(scene, zones),
+    powerAlert: powerAlert && gridState(powerAlert),
     pipeHover: pipeHoverOf(scene),
     rewards: [...rewardsOf(sim, player)],
     loaded: sim.time.tick > 0,

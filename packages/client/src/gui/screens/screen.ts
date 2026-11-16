@@ -1,8 +1,7 @@
-import type { Overlay } from '../pass'
 import type { Ui } from '../ui'
 
 /**
- * Экран приложения на холсте: загрузка, меню над витриной, игра, редактор. Экран описывает свои панели каждый кадр
+ * Экран приложения: загрузка, меню над витриной, игра, редактор. Экран описывает свои панели каждый кадр
  * интерфейса и отвечает, сколько с краёв экрана ими закрыто, — игра ставит камеру между ними.
  */
 export interface Screen {
@@ -14,8 +13,8 @@ export interface Screen {
   destroy(): void
 }
 
-/** Холст интерфейса для игры (см. GameOptions.overlay): кладёт его в кадр и не отдаёт миру нажатия по панелям. */
-export type ScreenOverlay = Overlay & {
+/** Геометрия интерфейса для камеры и управления полем, см. GameOptions.overlay. */
+export interface ScreenOverlay {
   covers(x: number, y: number): boolean
   insets(width: number, height: number): { top: number; bottom: number; right: number }
 }

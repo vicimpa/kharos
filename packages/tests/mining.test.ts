@@ -8,6 +8,7 @@ import {
 import { placeBuilding } from '@kharos/sim-ts/buildings'
 import { addCredits } from '@kharos/sim-ts/economy'
 import { spawnUnit } from '@kharos/sim-ts/units'
+import { requestsOf } from '@kharos/sim-ts/logistics'
 import { throughJson } from './throughJson'
 
 const options = { generator: DEFAULT_SETTINGS.generator, size: 1024, rules: { techTree: false } }
@@ -378,6 +379,41 @@ test('космопорт продаёт по заявке: диспетчер ш
   sim.advance(TICK)
   expect(sim.world.has(port, Trade)).toBe(false)
   expect(stored()).toBeGreaterThanOrEqual(45)
+})
+
+test('выключенный космопорт не принимает сделки и ждёт включения перед взлётом', () => {
+  const { sim, spot, truck } = base()
+  sim.world.destroy(truck)
+  addCredits(sim, 1, 1000)
+  const store = placeBuilding(sim.world, 'metalYard', spot.x + 5, spot.y + 5, 1)
+  sim.world.get(store, Inventory)!.items.metal = 80
+  const port = placeBuilding(sim.world, 'spaceport', spot.x + 9, spot.y, 1)
+  const trade = () => sim.world.get(port, Trade)
+  const work = (on: boolean) => sim.send(1, { type: 'work', building: port, on })
+  const sell = () => sim.send(1, { type: 'sell', port, resource: 'metal', amount: 25 })
+  work(false)
+  sell()
+  sim.send(1, { type: 'buy', port, resource: 'metal', amount: 5 })
+  sim.advance(TICK)
+  expect(canSell(sim, 1, port)).toBe(false)
+  expect(trade()).toBeUndefined()
+
+  work(true)
+  sell()
+  sim.advance(TICK)
+  expect(requestsOf(sim, 1).some(({ to }) => to === port)).toBe(true)
+  work(false)
+  sim.advance(TICK)
+  expect(requestsOf(sim, 1).some(({ to }) => to === port)).toBe(false)
+  sim.world.get(port, Inventory)!.items.metal = 25
+  seconds(sim, 1)
+  expect(trade()?.total).toBe(0)
+  work(true)
+  sim.advance(TICK)
+  expect(trade()!.total).toBeGreaterThan(0)
+  work(false)
+  seconds(sim, SELL_SECONDS + 1)
+  expect(trade()).toBeUndefined()
 })
 
 test('здания можно ставить вплотную к шахте, а выработанное месторождение освобождает грузовик', () => {

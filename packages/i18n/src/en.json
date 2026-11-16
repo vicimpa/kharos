@@ -485,6 +485,13 @@
     "carryTip": "Take goods here and bring them there: click a store, pick the goods and amount, then click the receiver. Faster: right-click a building with trucks selected"
   },
   "hud": {
+    "touchStop": "Stop units",
+    "touchClear": "Clear selection",
+    "rosterShort": "Players",
+    "touchChat": "Chat",
+    "map": "Map",
+    "groups": "Groups",
+    "touchShift": "Add",
     "players": "Players",
     "roster": "Players · {online} online",
     "you": "you",
@@ -663,6 +670,7 @@
     }
   },
   "mode": {
+    "place": "Place",
     "placing": "Building: {name}",
     "routing": "Truck route",
     "serving": "Serving buildings",
@@ -675,6 +683,8 @@
     "doneTip": "Same as right mouse button or Enter",
     "cancelTip": "Same as Esc",
     "tips": {
+      "placingTouch": "Drag the map — the building stays centred. Tap Place to build",
+      "deployingTouch": "Drag the map — the MCV stays centred. Tap Place on green to deploy",
       "placing": "Click where to lay it — again and again; with Shift — into the builders' queue",
       "pavingStart": "Hold the button and drag over the map",
       "paving": "Drag over the map: {tiles} tiles, {cost} credits",

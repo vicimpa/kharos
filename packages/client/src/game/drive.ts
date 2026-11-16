@@ -70,11 +70,19 @@ export const createDrive = (air: boolean): Drive => ({ phase: air ? 'run' : 'off
 
 const follow = (value: number, target: number, seconds: number, lag: number) => value + (target - value) * (1 - Math.exp(-seconds / lag))
 
+/** Выбранная машина заводится заранее и ждёт на холостых. */
+export function wakeDrive(drive: Drive, motor: Motor) {
+  if (!motor.start || drive.phase !== 'off') return false
+  drive.phase = 'crank'
+  drive.timer = 0
+  return true
+}
+
 /**
  * Шаг езды на seconds: target — с какой долей полной скорости юнит едет на самом деле. Возвращает разовое событие,
  * если оно случилось.
  */
-export function stepDrive(drive: Drive, motor: Motor, handling: Handling, target: number, seconds: number): DriveEvent | null {
+export function stepDrive(drive: Drive, motor: Motor, handling: Handling, target: number, seconds: number, held = false): DriveEvent | null {
   let event: DriveEvent | null = null
   const air = !motor.start
   const moving = target > STILL
@@ -88,8 +96,8 @@ export function stepDrive(drive: Drive, motor: Motor, handling: Handling, target
     event = 'start'
   }
   if (drive.phase === 'crank') {
-    // Пока крутит стартер, машина для звука ещё стоит: тронется, когда мотор схватит, — с перегазовкой.
-    if (drive.timer < START_CRANK[motor.start!]) return event
+    // Уже движущаяся машина звучит сразу. На месте сначала докручивает стартер.
+    if (!moving && drive.timer < START_CRANK[motor.start!]) return event
     drive.phase = 'run'
     drive.timer = 0
     // Схватил — перегазовка: обороты взлетают и садятся на холостые или идут в разгон.
@@ -136,7 +144,7 @@ export function stepDrive(drive: Drive, motor: Motor, handling: Handling, target
   drive.throttle = follow(drive.throttle, throttle, seconds, THROTTLE_LAG)
 
   if (!air) {
-    if (moving || drive.speed > STILL) drive.timer = 0
+    if (moving || drive.speed > STILL || held) drive.timer = 0
     else if (drive.timer >= IDLE_HOLD) {
       drive.phase = 'off'
       drive.gear = 0

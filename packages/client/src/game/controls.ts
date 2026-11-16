@@ -1,9 +1,11 @@
 import type { Entity } from '@kharos/ecs'
 import { type BuildingType, Building, Site, Producer, Hauler, Inventory, isCarrySource, isCarryTarget, type UnitType, Owner, Position, isOwn, UNITS, Unit, canFight, isStop, siteAt, BUILDINGS, BRIDGE_COST, CLIFF_COST, FOUNDATION_COST, PEAK_COST, ROAD_COST, Silo, canSendDeploy, creditsOf, type DigKind } from '@kharos/sim-ts'
 import type { CameraMotion } from './cameraMotion'
+import type { Point } from './camera'
 import { DENIED } from './interfaceSounds'
 import { paveStrokeOf, placementOf } from './placing'
 import type { PaveTool, Scene } from './scene'
+import { TouchGesture } from './touch'
 
 const KEY_SPEED = 900 // пикселей экрана в секунду
 /** Во сколько раз быстрее камера с зажатым Shift. */
@@ -45,6 +47,7 @@ const RIGHT = 2
 export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: CameraMotion, covered: (x: number, y: number) => boolean = () => false) {
   const { camera } = scene
   const keys = new Set<string>()
+  const touch = new TouchGesture()
   /** Какая кнопка сейчас зажата на холсте и где её нажали, в пикселях экрана. */
   let pressed: { button: number; x: number; y: number; dragged: boolean } | null = null
   /** Угол рамки выделения на карте, в тайлах: камера может уехать, пока рамку тянут, а угол остаётся на месте. */
@@ -53,7 +56,14 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   let lastGroup: { digit: string; at: number } | null = null
   /** Где указатель в окне, даже над панелями интерфейса: для прокрутки краем экрана. null — вне окна. */
   let screenPointer: { x: number; y: number } | null = null
-  const onWindowPointer = (event: PointerEvent) => (screenPointer = { x: event.clientX, y: event.clientY })
+  const onWindowPointer = (event: PointerEvent) => {
+    if (event.pointerType === 'touch' || !scene.selectionBox) {
+      screenPointer = null
+      return
+    }
+    const bounds = canvas.getBoundingClientRect()
+    screenPointer = { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
+  }
   const onWindowLeave = () => (screenPointer = null)
 
   /** Свои юниты, центр которых попал в прямоугольник в тайлах. */
@@ -138,6 +148,14 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   }
 
   const onPointerDown = (event: PointerEvent) => {
+    scene.touch = event.pointerType === 'touch'
+    if (scene.touch) {
+      if (paused || pressed || (!touch.active && (!event.isPrimary || covered(event.offsetX, event.offsetY)))) return
+      canvas.setPointerCapture(event.pointerId)
+      handleTouch(event, 'down')
+      return
+    }
+    if (touch.active) return
     if (pressed || covered(event.offsetX, event.offsetY)) return
     pressed = { button: event.button, x: event.offsetX, y: event.offsetY, dragged: false }
     anchor = event.button === LEFT ? camera.screenToTile(event.offsetX, event.offsetY) : null
@@ -163,6 +181,9 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     canvas.setPointerCapture(event.pointerId)
   }
   const onPointerMove = (event: PointerEvent) => {
+    if (event.pointerType === 'touch') return handleTouch(event, 'move')
+    if (touch.active) return
+    scene.touch = false
     // Над панелью карта указателя не видит: ни подсветки под ним, ни места постройки.
     camera.pointer = !pressed && covered(event.offsetX, event.offsetY) ? null : { x: event.offsetX, y: event.offsetY }
     if (!pressed) return
@@ -176,16 +197,20 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   }
   /** Тянет рамку от угла на карте до указателя. */
   const stretchBox = () => {
-    if (!pressed?.dragged || !anchor || !camera.pointer || scene.placing || scene.paving || scene.deploying !== null) return
+    if (!anchor || !camera.pointer || scene.placing || scene.paving || scene.deploying !== null) return
     const to = camera.screenToTile(camera.pointer.x, camera.pointer.y)
     scene.selectionBox = { fromX: anchor.x, fromY: anchor.y, toX: to.x, toY: to.y, hits: boxHits(anchor.x, anchor.y, to.x, to.y) }
   }
   const onPointerUp = (event: PointerEvent) => {
+    if (event.pointerType === 'touch') return handleTouch(event, 'up')
     if (!pressed || event.button !== pressed.button) return
     const { button, dragged } = pressed
     pressed = null
     if (button !== LEFT) motion.release()
-    const point = camera.screenToTile(event.offsetX, event.offsetY)
+    release(button, dragged, camera.screenToTile(event.offsetX, event.offsetY), event)
+    anchor = null
+  }
+  const release = (button: number, dragged: boolean, point: Point, event: { shiftKey: boolean; ctrlKey?: boolean; metaKey?: boolean }) => {
     // В редакторе правая кнопка — его же: протяжка двигает камеру, щелчок — см. SceneEdit.secondary.
     if (scene.edit) {
       if (button === LEFT) scene.edit.press(point, 'up', event.shiftKey)
@@ -329,7 +354,88 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
       scene.sim.send(scene.player, { type: 'order', units: [...scene.selection], x: point.x, y: point.y, queue: event.shiftKey })
     }
   }
-  const onPointerCancel = () => cancelDrag()
+  const touchPlacement = () => !scene.edit && (scene.placing !== null || scene.deploying !== null)
+  const touchModifiers = () => ({ shiftKey: scene.touchQueue || keys.has('ShiftLeft') || keys.has('ShiftRight') })
+  const touchTap = (point: Point, held: boolean) => {
+    if (scene.touchPing && !scene.edit) {
+      scene.sim.send(scene.player, { type: 'ping', x: point.x, y: point.y })
+      scene.touchPing = false
+      return
+    }
+    if (touchPlacement()) return
+    const picking = scene.aiming !== null || scene.patrolling || scene.carrying || scene.routing || scene.serving
+    const unit = unitAt(point.x, point.y)
+    const moving = scene.selection.size > 0 && [...scene.selection].some((entity) => scene.sim.world.has(entity, Unit))
+    const order = !held && !picking && unit === undefined && (moving || rallying())
+    release(order ? RIGHT : LEFT, false, point, touchModifiers())
+  }
+  const handleTouch = (event: PointerEvent, phase: 'down' | 'move' | 'up') => {
+    if (paused) return
+    const bounds = canvas.getBoundingClientRect()
+    const contact = { id: event.pointerId, x: event.clientX - bounds.left, y: event.clientY - bounds.top, time: event.timeStamp }
+    const stroke = !!scene.edit || (!!scene.paving && !scene.touchPing)
+    const box = !touchPlacement() && !scene.touchPing && scene.aiming === null && !scene.carrying && !scene.routing && !scene.serving && !scene.patrolling
+    const tile = (point: Point) => camera.screenToTile(point.x, point.y)
+    for (const action of touch.update(phase, contact, stroke, box)) {
+      switch (action.kind) {
+        case 'tap': touchTap(tile(action.point), action.held ?? false); break
+        case 'pan': motion.drag(action.dx, action.dy); break
+        case 'pinch': motion.pinch(action.scale, action.from, action.to); break
+        case 'release': motion.release(); break
+        case 'clear':
+          cancelMode()
+          scene.selection.clear()
+          scene.touchPing = false
+          break
+        case 'cancel': resetTouchStroke(); motion.cancelDrag(); break
+        case 'boxStart': anchor = tile(action.point); break
+        case 'boxMove':
+          camera.pointer = action.point
+          stretchBox()
+          break
+        case 'strokeStart': {
+          camera.pointer = action.point
+          const point = tile(action.point)
+          if (scene.edit) scene.edit.press(point, 'down', scene.touchQueue)
+          else scene.paveFrom = { x: Math.floor(point.x), y: Math.floor(point.y) }
+          break
+        }
+        case 'strokeMove':
+          camera.pointer = action.point
+          scene.edit?.press(tile(action.point), 'drag', scene.touchQueue)
+          break
+        case 'finish':
+          camera.pointer = action.point
+          if (anchor) stretchBox()
+          release(LEFT, !!anchor, tile(action.point), touchModifiers())
+          anchor = null
+          break
+      }
+    }
+    if (!touch.active && !touchPlacement()) camera.pointer = null
+  }
+  // Если первый палец на поле, второй принадлежит тому же жесту даже над DOM-панелью.
+  const onTouchOverPanel = (event: PointerEvent) => {
+    if (paused || !touch.active || event.pointerType !== 'touch' || event.target === canvas) return
+    event.preventDefault()
+    event.stopPropagation()
+    canvas.setPointerCapture(event.pointerId)
+    handleTouch(event, 'down')
+  }
+  const resetTouchStroke = () => {
+    anchor = null
+    scene.selectionBox = null
+    scene.paveFrom = null
+    camera.pointer = null
+    scene.edit?.cancel()
+  }
+  const onPointerCancel = () => {
+    if (touch.active) resetTouchStroke()
+    cancelDrag()
+  }
+  const onLostCapture = (event: PointerEvent) => {
+    if ((event.pointerType === 'touch' && touch.has(event.pointerId)) || (event.pointerType !== 'touch' && pressed)) onPointerCancel()
+  }
   const onPointerLeave = () => {
     camera.pointer = null
   }
@@ -362,6 +468,9 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     }
     if ((event.code === 'Enter' || event.code === 'NumpadEnter') && scene.routing) finishRoute()
     if ((event.code === 'Enter' || event.code === 'NumpadEnter') && scene.serving) finishServe()
+    if (event.code === 'KeyX' && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.repeat && scene.selection.size) {
+      scene.sim.send(scene.player, { type: 'stop', units: [...scene.selection] })
+    }
     // P — патруль, как в StarCraft: дальше щелчок по карте.
     if (event.code === 'KeyP' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       let fighters = false
@@ -410,7 +519,9 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
    * (pointercancel) или нажат Esc. true — бросать было что.
    */
   const cancelDrag = () => {
-    const dragged = pressed !== null || scene.selectionBox !== null || scene.paveFrom !== null
+    const dragged = pressed !== null || touch.active || scene.selectionBox !== null || scene.paveFrom !== null
+    if (touch.active) motion.cancelDrag()
+    touch.cancel()
     pressed = null
     anchor = null
     scene.selectionBox = null
@@ -498,10 +609,12 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   canvas.addEventListener('pointermove', onPointerMove)
   canvas.addEventListener('pointerup', onPointerUp)
   canvas.addEventListener('pointercancel', onPointerCancel)
+  canvas.addEventListener('lostpointercapture', onLostCapture)
   canvas.addEventListener('pointerleave', onPointerLeave)
   canvas.addEventListener('wheel', onWheel, { passive: false })
   canvas.addEventListener('contextmenu', onContextMenu)
   window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('pointerdown', onTouchOverPanel, true)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', onBlur)
   document.addEventListener('visibilitychange', onHidden)
@@ -512,7 +625,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   const update = (seconds: number) => {
     const speed = KEY_SPEED * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? KEY_BOOST : 1)
     // Указатель у края экрана двигает камеру только пока тянут рамку выделения: она растёт за край.
-    const pointer = paused || !scene.selectionBox ? null : screenPointer
+    const pointer = paused || !scene.selectionBox ? null : scene.touch ? camera.pointer : screenPointer
     // Края — у видимой части карты, а не окна: верхняя полоса и нижняя панель закрывают свои края.
     const { inset } = camera
     const edgeX = pointer ? Number(pointer.x >= camera.width - inset.right - EDGE) - Number(pointer.x <= inset.left + EDGE) : 0
@@ -520,13 +633,14 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     const right = Math.sign(Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft')) + edgeX)
     const down = Math.sign(Number(keys.has('KeyS') || keys.has('ArrowDown')) - Number(keys.has('KeyW') || keys.has('ArrowUp')) + edgeY)
     motion.update(seconds, right * speed, down * speed)
+    if (scene.touch && !anchor && !scene.paveFrom && !scene.edit) camera.pointer = !paused && !touchPlacement() ? touch.holding(performance.now()) : null
     if (scene.edit) {
       // Редактор сам решает, что показать под указателем; выбора места и приказов игрока в нём нет.
       scene.edit.hover(camera.pointerTile)
       for (const entity of scene.selection) if (!scene.sim.world.alive(entity)) scene.selection.delete(entity)
       return
     }
-    stretchBox()
+    if (pressed?.dragged || (touch.active && scene.selectionBox)) stretchBox()
 
     // Погибшие и исчезнувшие выпадают из выделения.
     for (const entity of scene.selection) if (!scene.sim.world.alive(entity)) scene.selection.delete(entity)
@@ -579,6 +693,11 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     selectGroup,
     assignGroup,
     cancelMode,
+    confirmPlacement() {
+      if (!touchPlacement()) return
+      const { x, y } = camera.viewCenter
+      release(LEFT, false, camera.screenToTile(x, y), touchModifiers())
+    },
     /** «Готово» полосы режима: набранный маршрут и список обслуживания отдаются грузовикам, остальные режимы просто кончаются. */
     finishMode() {
       if (scene.routing) finishRoute()
@@ -607,10 +726,12 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
       canvas.removeEventListener('pointermove', onPointerMove)
       canvas.removeEventListener('pointerup', onPointerUp)
       canvas.removeEventListener('pointercancel', onPointerCancel)
+      canvas.removeEventListener('lostpointercapture', onLostCapture)
       canvas.removeEventListener('pointerleave', onPointerLeave)
       canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('contextmenu', onContextMenu)
       window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('pointerdown', onTouchOverPanel, true)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
       document.removeEventListener('visibilitychange', onHidden)

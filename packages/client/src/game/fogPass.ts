@@ -2,9 +2,10 @@ import { createTexture, setBlend, type Texture } from '../gl'
 import type { Pass } from '../render/renderer'
 import { createSpriteProgram, createSprites } from '../render/sprites'
 import type { Scene } from './scene'
+import type { VisionField } from '@kharos/sim-ts/vision'
 
 /** Насколько тёмен тайл: не разведанный, разведанный и тот, что виден сейчас. */
-const FOG_ALPHA = [0.94, 0.5, 0] as const
+const FOG_ALPHA = [240, 128, 0] as const
 /** Рамка вокруг карты в текстуре, в тайлах: вечно неразведанное. */
 const FRAME = 1
 
@@ -22,7 +23,7 @@ export function createFogPass(gl: WebGL2RenderingContext, scene: Scene): Pass {
   let size = { width: 0, height: 0 }
   let pixels = new Uint8Array(0)
   /** Что уже лежит в текстуре: номер изменения обзора и записанный прямоугольник. */
-  let written = { changed: -1, left: 0, top: 0, right: 0, bottom: 0, cells: null as Uint8Array | null }
+  let written = { changed: -1, left: 0, top: 0, right: 0, bottom: 0, field: null as VisionField | null }
 
   return {
     draw({ camera, width, height, view }) {
@@ -36,12 +37,13 @@ export function createFogPass(gl: WebGL2RenderingContext, scene: Scene): Pass {
         texture?.destroy()
         // Всё неразведано, пока не записано иное: рамка такой и останется.
         const blank = new Uint8Array(textureWidth * textureHeight * 4)
-        for (let i = 3; i < blank.length; i += 4) blank[i] = Math.round(FOG_ALPHA[0] * 255)
+        for (let i = 3; i < blank.length; i += 4) blank[i] = FOG_ALPHA[0]
         texture = createTexture(gl, { width: textureWidth, height: textureHeight, data: blank, filter: 'linear' })
         size = { width: mapWidth, height: mapHeight }
         written = { ...written, changed: -1 }
       }
-      const { cells, changed } = sim.vision.cells(player)
+      const field = sim.vision.field(player)
+      const { changed } = field
 
       // В текстуру пишется только видимая часть карты с запасом в тайл: сглаживанию нужны соседи.
       const halfWidth = width / 2 / camera.zoom
@@ -51,16 +53,23 @@ export function createFogPass(gl: WebGL2RenderingContext, scene: Scene): Pass {
       const top = Math.max(bounds.top, Math.floor(camera.y - halfHeight) - 1)
       const bottom = Math.min(bounds.bottom, Math.ceil(camera.y + halfHeight) + 1)
       const moved = left < written.left || right > written.right || top < written.top || bottom > written.bottom
-      if (right > left && bottom > top && (changed !== written.changed || moved || cells !== written.cells)) {
-        const w = right - left
-        const h = bottom - top
-        if (pixels.length < w * h * 4) pixels = new Uint8Array(w * h * 4)
-        for (let y = 0; y < h; y++) {
-          const row = (y + top - bounds.top) * mapWidth + left - bounds.left
-          for (let x = 0; x < w; x++) pixels[(y * w + x) * 4 + 3] = Math.round(FOG_ALPHA[cells[row + x]] * 255)
+      if (right > left && bottom > top && (changed !== written.changed || moved || field !== written.field)) {
+        const dirty = moved || field !== written.field ? bounds : field.dirtySince(written.changed)
+        if (dirty) {
+          const x0 = Math.max(left, dirty.left)
+          const y0 = Math.max(top, dirty.top)
+          const w = Math.min(right, dirty.right) - x0
+          const h = Math.min(bottom, dirty.bottom) - y0
+          if (w > 0 && h > 0) {
+            if (pixels.length < w * h * 4) pixels = new Uint8Array(w * h * 4)
+            for (let y = 0; y < h; y++) {
+              const row = (y + y0 - bounds.top) * mapWidth + x0 - bounds.left
+              for (let x = 0; x < w; x++) pixels[(y * w + x) * 4 + 3] = FOG_ALPHA[field.at(row + x)]
+            }
+            texture.write(pixels.subarray(0, w * h * 4), x0 - bounds.left + FRAME, y0 - bounds.top + FRAME, w, h)
+          }
         }
-        texture.write(pixels.subarray(0, w * h * 4), left - bounds.left + FRAME, top - bounds.top + FRAME, w, h)
-        written = { changed, left, top, right, bottom, cells }
+        written = { changed, left, top, right, bottom, field }
       }
 
       // Спрайт — весь экран с запасом в тайл; кадр выходит за текстуру там, где экран выходит за рамку.
