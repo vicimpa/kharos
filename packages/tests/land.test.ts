@@ -59,6 +59,20 @@ test('вне карты править нельзя', () => {
   expect(land.revision).toBe(0)
 })
 
+test('реплика применяет пакет через границы чанков так же, как последовательные правки', () => {
+  const config = { ...DEFAULT_CONFIG, blank: true }
+  const source = createLand(config, area)
+  const replica = createLand(config, area)
+  const edits: number[] = []
+  for (const [x, y, tier] of [[-33, -1, 1], [-32, -1, 3], [0, 0, 2], [-33, -1, 2]]) {
+    setTile(source, x, y, { terrain: Terrain.Rock, biome: 128, tier, cliff: true })
+    edits.push(x, y, ...tileBytes(source, x, y))
+  }
+  applyEdits(replica, edits)
+  expect(replica.revision).toBe(source.revision)
+  expect(chunks(replica)).toEqual(chunks(source))
+})
+
 test('выводимое у чанков не зависит от порядка сборки и не меняется после загрузки', () => {
   // Сид 3: здесь у гор на стыке чанков выводимые биты зависели от того, собран ли сосед (баг, docs/bugs.md).
   const config = { ...DEFAULT_CONFIG, seed: 3 }

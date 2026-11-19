@@ -37,7 +37,7 @@ export const RELIEF_BELOW = 600
 export const RELIEF_INCOME = 1
 
 /** Какую долю своей энергии просит потребитель, которому нечего делать. */
-export const IDLE_SHARE = 1 / 3
+const IDLE_SHARE = 1 / 3
 
 /**
  * Сколько энергии просит без дела потребитель, которому в работе нужно power (меньше нуля): треть, целым числом

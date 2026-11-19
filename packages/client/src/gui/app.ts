@@ -44,7 +44,7 @@ export function startApp(root: HTMLElement, options: AppOptions = {}) {
 
   const overlay: ScreenOverlay = {
     covers: (x, y) => gui.covers(x, y),
-    insets: (width, height) => screen?.insets?.(width, height) ?? { top: 0, bottom: 0, right: 0 },
+    insets: (width, height) => screen?.insets ? screen.insets(width, height) : { top: 0, bottom: 0, right: 0 },
   }
 
   function render(now: number) {
@@ -73,11 +73,18 @@ export function startApp(root: HTMLElement, options: AppOptions = {}) {
   // на странице ничего не нажали, а так и музыка меню, и игра звучат сразу).
   let share = 0
   let ready = false
+  let assetError: string | null = null
   const loading: Screen = {
     draw(ui: Ui) {
       ui.box({ anchor: { left: 0, right: 0, top: 0, bottom: 0 }, background: '#08111c', direction: 'column', align: 'center', justify: 'center', gap: 16, padding: [0, 16] }, () => {
         ui.text('Kharos', { font: 'logo', color: COLORS.bright, shadow: COLORS.ink, lift: 2 })
         const width = Math.min(320, ui.width - 32)
+        if (assetError !== null) {
+          ui.text(t('game.assetFailed'), { color: COLORS.bad, wrap: width })
+          ui.text(assetError, { color: COLORS.soft, wrap: width })
+          if (menuButton(ui, 'loading:reload', t('game.reload'), { width: 160, height: 44 })) location.reload()
+          return
+        }
         ui.box({ skin: 'well', width, height: 24, padding: 4, direction: 'row' }, () => {
           // Заполнение — полосами по 8 пикселей, как индикаторы на зданиях.
           const fill = Math.floor((width - 8) * share)
@@ -153,6 +160,8 @@ export function startApp(root: HTMLElement, options: AppOptions = {}) {
       share = 1
       ready = true
       if (options.skipContinue) proceed()
+    }).catch((reason: unknown) => {
+      assetError = reason instanceof Error ? reason.message : String(reason)
     })
   }
 
@@ -163,5 +172,6 @@ export function startApp(root: HTMLElement, options: AppOptions = {}) {
     const resized = size !== `${canvas.clientWidth}x${canvas.clientHeight}`
     if (resized || gui.touched || screen?.animate || now - built >= FRAME_MS || screen === loading) render(now)
   }
+  render(performance.now())
   requestAnimationFrame(tick)
 }

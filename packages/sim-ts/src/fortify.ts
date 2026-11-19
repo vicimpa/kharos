@@ -4,7 +4,7 @@ import type { BuildingType } from './buildings'
  * Укрепление в своих осях: u — от главного здания к врагу, v — поперёк фронта. Главное здание — в начале осей,
  * занимает |u|, |v| ≤ 1. Схема поворачивается к нужной стороне уже при постановке.
  */
-export interface Piece {
+interface Piece {
   type: BuildingType
   u: number
   v: number
@@ -125,7 +125,7 @@ const depth: Layout = (random, turret) => {
   return pieces
 }
 
-export const LAYOUTS = { line, arc, bastions, wedge, depth }
+const LAYOUTS = { line, arc, bastions, wedge, depth }
 
 /**
  * Случайная оборона перед главным зданием: схема из LAYOUTS и набор турелей. Каждая клетка — один раз: где схема

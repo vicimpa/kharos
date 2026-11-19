@@ -64,6 +64,25 @@ function base(extra: BuildingType[]) {
 
 const oreIn = (sim: Sim, entity: Entity, resource: Parameters<typeof amountOf>[1]) => amountOf(sim.world.get(entity, Inventory)!, resource)
 
+test('место под груз учитывает другие виды груза в пути и отдельный лимит ресурса', () => {
+  const sim = createSim(options)
+  const station = placeBuilding(sim.world, 'requestStation', 0, 0, 1)
+  const stock = sim.world.get(station, Inventory)!
+  stock.capacity = 20
+  stock.limits.metal = 12
+  const first = spawnUnit(sim, 'truck', 1, 2, 4)
+  const second = spawnUnit(sim, 'truck', 1, 4, 4)
+  for (const [truck, good, amount] of [[first, 'ammo', 14], [second, 'metal', 2]] as const) {
+    const hauler = sim.world.get(truck, Hauler)!
+    hauler.to = station
+    hauler.resource = good
+    hauler.amount = amount
+  }
+  expect(spaceFor(sim, NONE as Entity, station, 'metal')).toBe(4)
+  expect(spaceFor(sim, first, station, 'metal')).toBe(10)
+  expect(spaceFor(sim, second, station, 'metal')).toBe(6)
+})
+
 test('месторождения бывают разных видов: что где лежит, решает биом', () => {
   const sim = createSim(options)
   const kinds = new Set<string>()
@@ -231,8 +250,7 @@ test('ПКМ грузовиком по стройке: нужное из куз�
 
 test('чего нет в сети стройки, свободный грузовик везёт из другой сети', () => {
   const { sim, x, y } = base([])
-  const builder = spawnUnit(sim, 'builder', 1, x + 5, y + 8)
-  sim.send(1, { type: 'build', building: 'factory', x, y: y + 4, builders: [builder] })
+  sim.send(1, { type: 'build', building: 'factory', x, y: y + 4, builders: [] })
   // Труба от главного здания к площадке: стройка в сети базы.
   placeBuilding(sim.world, 'pipe', x, y + 3, 1)
   sim.advance(TICK)
@@ -245,6 +263,10 @@ test('чего нет в сети стройки, свободный грузо�
   const truck = spawnUnit(sim, 'truck', 1, x + 6, y + 8)
   until(sim, () => sim.world.get(truck, Hauler)!.from !== NONE)
   expect(sim.world.get(truck, Hauler)!.from).toBe(far!)
+  expect(sim.world.get(truck, Hauler)!.amount).toBe(BUILDINGS.factory.materials!.blocks!)
+  // Строитель приходит после назначения рейса, иначе он может доставить те же блоки сам.
+  const builder = spawnUnit(sim, 'builder', 1, x + 5, y + 8)
+  sim.send(1, { type: 'assist', units: [builder], site: site! })
   until(sim, () => !sim.world.has(site!, Site))
   expect(oreIn(sim, far!, 'blocks')).toBeCloseTo(50 - BUILDINGS.factory.materials!.blocks!)
 })

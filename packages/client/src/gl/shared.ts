@@ -4,10 +4,21 @@
  */
 const stores = new WeakMap<WebGL2RenderingContext, Map<unknown, unknown>>()
 
-/** Общий ресурс контекста под ключом key; создаётся при первом обращении. Уничтожать его нельзя: им пользуются все. */
-export function shared<T>(gl: WebGL2RenderingContext, key: unknown, create: () => T): T {
+function storeOf(gl: WebGL2RenderingContext) {
   let store = stores.get(gl)
   if (!store) stores.set(gl, (store = new Map()))
+  return store
+}
+
+/** После восстановления объект WebGL остаётся тем же, а созданные до потери ресурсы уже недействительны. */
+export function contextStillCurrent(gl: WebGL2RenderingContext): () => boolean {
+  const started = storeOf(gl)
+  return () => stores.get(gl) === started && !gl.isContextLost()
+}
+
+/** Общий ресурс контекста под ключом key; создаётся при первом обращении. Уничтожать его нельзя: им пользуются все. */
+export function shared<T>(gl: WebGL2RenderingContext, key: unknown, create: () => T): T {
+  const store = storeOf(gl)
   if (!store.has(key)) store.set(key, create())
   return store.get(key) as T
 }

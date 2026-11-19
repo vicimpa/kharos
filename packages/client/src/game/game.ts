@@ -33,7 +33,7 @@ import { createFlowPass } from './flowPass'
 import { startFrames } from './frames'
 import { readHud, type HudState } from './hud'
 import { createMinimap, type Minimap } from './minimap'
-import type { CarryPick, PaveTool, Scene } from './scene'
+import { setTargeting, type CarryPick, type PaveTool, type Scene } from './scene'
 import { createPowerPass } from './powerPass'
 import { createSelectionPass } from './selectionPass'
 import { loadCamera, storeCamera } from './storage'
@@ -78,12 +78,13 @@ export interface GameOptions {
   overlay?: {
     covers(x: number, y: number): boolean
     /** Сколько пикселей CSS с краёв экрана закрыто панелями: камера ставит середину видимого между ними. */
-    insets(width: number, height: number): { top: number; bottom: number; right: number }
+    insets(width: number, height: number): { top: number; bottom: number; right: number } | null
   }
 }
 
 export interface Game {
   readonly scene: Scene
+  readonly graphicsLost: boolean
   /** Применяет настройки панели. Смена параметров генератора или мира начинает мир заново. */
   /** Начинает мир заново с теми же настройками. */
   restart(): void
@@ -103,7 +104,7 @@ export interface Game {
   serve(start: boolean): void
   /**
    * Ручной приказ выбранным грузовикам: 'source' — выбрать щелчком, откуда взять; груз со склада — выбрать, куда его
-   * отвезти; null — отменить. См. Scene.carrying.
+   * отвезти; null — отменить.
    */
   carry(pick: CarryPick): void
   /** Открывает окно приказа выбранным грузовикам по зданию; null — закрывает. */
@@ -144,7 +145,7 @@ export interface Game {
   clearSelection(): void
   stopSelection(): void
   /** Посылает выделенных юнитов в точку карты, в тайлах. */
-  moveSelected(x: number, y: number): void
+  moveSelected(x: number, y: number, queue: boolean): void
   /** Выключен ли звук; выбор хранится в браузере. */
   muted: boolean
   /** Поверх игры открыто меню: управление выключено, звук тише. Сама игра идёт дальше. */
@@ -169,16 +170,8 @@ export function createScene(sim: Sim, player: number, settings: MapSettings, cam
     selection: new Set(),
     groups: new Map(),
     selectionBox: null,
-    placing: null,
-    paving: null,
-    paveFrom: null,
-    routing: null,
-    serving: null,
-    carrying: null,
+    targeting: null,
     truckMenu: null,
-    patrolling: false,
-    aiming: null,
-    deploying: null,
     grid: false,
     zonesHeld: false,
     touch: false,
@@ -197,70 +190,71 @@ export function createScene(sim: Sim, player: number, settings: MapSettings, cam
  */
 export function* stagePasses(gl: WebGL2RenderingContext, scene: Scene, art: Art, showcase: boolean): Generator<void, { passes: Pass[]; landWindow: LandWindow }> {
   const landWindow = createLandWindow(gl)
-  const terrain = createTerrainPass(gl, scene, landWindow)
-  yield
-  const deposits = createDepositsPass(gl, scene, art.deposits)
-  yield
-  const paving = createPavingPass(gl, scene, art.paving)
-  yield
-  const drops = createDropsPass(gl, scene, art.drops)
-  yield
-  const decals = createDecalsPass(gl, scene, art.decals)
-  yield
-  const units = createUnitsPasses(gl, scene, art.units)
-  yield
-  const buildings = createBuildingsPass(gl, scene, art.buildings)
-  yield
-  const flow = createFlowPass(gl, scene)
-  yield
-  const combat = createCombatPasses(gl, scene, art.combat)
-  yield
-  const precipitation = createPrecipitationPass(gl, scene, landWindow)
-  yield
-  const lighting = createLightingPass(gl, scene, [units.ground, buildings, units.emplacements])
-  yield
-  const fog = createFogPass(gl, scene)
-  yield
-  let play: { power: Pass; selection: Pass; cursor: Pass } | null = null
-  if (!showcase) {
-    const power = createPowerPass(gl, scene, art.power)
+  const owned: { destroy(): void }[] = [landWindow]
+  function* stage(pass: Pass) {
+    owned.push(pass)
     yield
-    const selection = createSelectionPass(gl, scene, art.selection)
-    yield
-    play = { power, selection, cursor: createCursorPass(gl, scene) }
-    yield
+    return pass
   }
-  const passes = [
-    terrain,
-    deposits,
-    paving,
-    drops,
-    // Следы, гарь и остовы — на земле, под юнитами.
-    decals,
-    units.ground,
-    buildings,
-    // Поток по трубам — поверх труб, под турелями и летающими.
-    flow,
-    units.emplacements,
-    // Пыль от винтов — на земле и на крышах, под летающими.
-    combat.dust,
-    // Летающие — над зданиями.
-    units.air,
-    precipitation,
-    combat.lights,
-    lighting,
-    // Туман — над миром и его светом, под зонами, выделением и курсором. Он же — темнота за краем мира: её видно
-    // и в витрине, где тумана нет.
-    fog,
-    ...(play ? [play.power] : []),
-    combat.effects,
-    ...(play ? [play.selection, play.cursor] : []),
-  ]
-  return { passes, landWindow }
+  try {
+    const terrain = yield* stage(createTerrainPass(gl, scene, landWindow))
+    const deposits = yield* stage(createDepositsPass(gl, scene, art.deposits))
+    const paving = yield* stage(createPavingPass(gl, scene, art.paving))
+    const drops = yield* stage(createDropsPass(gl, scene, art.drops))
+    const decals = yield* stage(createDecalsPass(gl, scene, art.decals))
+    const units = createUnitsPasses(gl, scene, art.units)
+    owned.push(units.ground, units.emplacements, units.air)
+    yield
+    const buildings = yield* stage(createBuildingsPass(gl, scene, art.buildings))
+    const flow = yield* stage(createFlowPass(gl, scene))
+    const combat = createCombatPasses(gl, scene, art.combat)
+    owned.push(combat.dust, combat.lights, combat.effects)
+    yield
+    const precipitation = yield* stage(createPrecipitationPass(gl, scene, landWindow))
+    const lighting = yield* stage(createLightingPass(gl, scene, [units.ground, buildings, units.emplacements]))
+    const fog = yield* stage(createFogPass(gl, scene))
+    let play: { power: Pass; selection: Pass; cursor: Pass } | null = null
+    if (!showcase) {
+      const power = yield* stage(createPowerPass(gl, scene, art.power))
+      const selection = yield* stage(createSelectionPass(gl, scene, art.selection))
+      const cursor = yield* stage(createCursorPass(gl, scene))
+      play = { power, selection, cursor }
+    }
+    const passes = [
+      terrain,
+      deposits,
+      paving,
+      drops,
+      // Следы, гарь и остовы — на земле, под юнитами.
+      decals,
+      units.ground,
+      buildings,
+      // Поток по трубам — поверх труб, под турелями и летающими.
+      flow,
+      units.emplacements,
+      // Пыль от винтов — на земле и на крышах, под летающими.
+      combat.dust,
+      // Летающие — над зданиями.
+      units.air,
+      precipitation,
+      combat.lights,
+      lighting,
+      // Туман — над миром и его светом, под зонами, выделением и курсором. Он же — темнота за краем мира: её видно
+      // и в витрине, где тумана нет.
+      fog,
+      ...(play ? [play.power] : []),
+      combat.effects,
+      ...(play ? [play.selection, play.cursor] : []),
+    ]
+    owned.length = 0
+    return { passes, landWindow }
+  } finally {
+    for (const resource of owned.reverse()) resource.destroy()
+  }
 }
 
 /** Доводит пошаговую работу до конца сразу, без передышек. */
-export function finish<T>(steps: Generator<void, T>): T {
+function finish<T>(steps: Generator<void, T>): T {
   let step = steps.next()
   while (!step.done) step = steps.next()
   return step.value
@@ -304,17 +298,31 @@ export function createGame(
   )
   /** Какие края холста закрыты интерфейсом: его панели лежат поверх холста. Меряется каждый кадр — панели меняются. */
   const measureInset = () => {
-    if (!overlay) return
+    if (!overlay) return true
     const insets = overlay.insets(canvas.clientWidth, canvas.clientHeight)
+    if (!insets) return false
+    if (camera.inset.top === insets.top && camera.inset.bottom === insets.bottom && camera.inset.right === insets.right) return true
+    // У сенсорной стройки визир закреплён в центре свободного поля. Замена дока не должна сдвигать его на другой тайл.
+    const aim = scene.touch && (scene.targeting?.type === 'deploy' || scene.targeting?.type === 'place') ? camera.focus : null
     camera.inset.top = insets.top
     camera.inset.bottom = insets.bottom
     camera.inset.right = insets.right
+    if (aim) camera.centerOn(aim.x, aim.y)
+    return true
   }
   const motion = new CameraMotion(camera)
   motion.simple = editor
   const controls = showcase ? null : createControls(canvas, scene, motion, overlay ? (x, y) => overlay.covers(x, y) : undefined)
   // В редакторе мир стоит, и гул машин и зданий ни к чему: звука нет вовсе.
   const audio = showcase || editor ? null : createAudio()
+  let menuPaused = false
+  const syncPause = () => {
+    const paused = menuPaused || renderer.lost
+    if (controls) controls.paused = paused
+    if (audio) audio.dimmed = paused
+  }
+  canvas.addEventListener('webglcontextlost', syncPause)
+  canvas.addEventListener('webglcontextrestored', syncPause)
   const shake = createShake()
   const soundscape = audio && createSoundscape(scene, audio, shake)
   if (!showcase && !editor) scene.alerts = createAlerts(scene, audio)
@@ -362,6 +370,10 @@ export function createGame(
 
   // Мир один на все вкладки, и начинает его заново хост; на сервере — не может никто.
   const restart = () => session.local?.restart(simOptions(scene.settings), scene.settings.battle)
+  const chooseHaulStops = (type: 'route' | 'serve', start: boolean) => {
+    if (start) setTargeting(scene, { type, buildings: [] })
+    else if (scene.targeting?.type === type) scene.targeting = null
+  }
 
   /**
    * Какую видимую часть хост знает: камера шлётся, когда сдвинулась хотя бы на тайл, не чаще раза в VIEW_GAP с —
@@ -373,6 +385,14 @@ export function createGame(
   const stop = startFrames((seconds, hidden) => {
     const { sim } = scene
     sim.advance(seconds)
+    const { width, height } = renderer.resize()
+    camera.width = width
+    camera.height = height
+    // У телефона верхняя панель может занять две строки. Стартовый отряд показываем
+    // после её первой раскладки, чтобы первый кадр сразу открыл нужное место.
+    if (!measureInset()) return
+    camera.minZoom = minZoom(width, height)
+    if (camera.zoom < camera.minZoom) camera.zoomTo(camera.minZoom)
     sinceView += seconds
     if (session.sim.view) {
       const { from, to } = scene.camera.visible
@@ -391,14 +411,7 @@ export function createGame(
       generation = session.sim.generation
       scene.selection.clear()
       scene.groups.clear()
-      scene.placing = null
-      scene.deploying = null
-      scene.paving = null
-      scene.paveFrom = null
-      scene.routing = null
-      scene.serving = null
-      scene.patrolling = false
-      scene.aiming = null
+      controls?.reset()
       // Тот же мир заново — вход в редактор и выход из него: камера остаётся, где была.
       centered = !!session.sim.kept
     }
@@ -420,12 +433,6 @@ export function createGame(
       }
     }
 
-    const { width, height } = renderer.resize()
-    camera.width = width
-    camera.height = height
-    measureInset()
-    camera.minZoom = minZoom(width, height)
-    if (camera.zoom < camera.minZoom) camera.zoomTo(camera.minZoom)
     // Середина видимой части не уходит за границы карты: край карты можно подвести к краю панели, но не под неё.
     const focus = camera.focus
     camera.centerOn(
@@ -468,12 +475,13 @@ export function createGame(
 
   const api: Game = {
     scene,
+    get graphicsLost() { return renderer.lost },
     restart,
     hud: () => readHud(scene),
     send: (command) => scene.sim.send(scene.player, command),
     place(building) {
-      scene.placing = building
-      if (building) scene.paving = scene.deploying = null
+      if (building) setTargeting(scene, { type: 'place', building })
+      else if (scene.targeting?.type === 'place') scene.targeting = null
     },
     say(text) {
       session.sim.say?.(text)
@@ -486,43 +494,36 @@ export function createGame(
       else session.sim.respawn?.()
     },
     patrol(start) {
-      scene.patrolling = start
-      if (start) scene.placing = scene.paving = scene.routing = scene.serving = scene.aiming = scene.deploying = null
+      if (start) setTargeting(scene, { type: 'patrol' })
+      else if (scene.targeting?.type === 'patrol') scene.targeting = null
     },
     aim(silo) {
-      scene.aiming = silo as Entity | null
-      if (silo !== null) {
-        scene.placing = scene.paving = scene.routing = scene.serving = scene.deploying = null
-        scene.patrolling = false
-      }
+      if (silo !== null) setTargeting(scene, { type: 'aim', silo: silo as Entity })
+      else if (scene.targeting?.type === 'aim') scene.targeting = null
     },
     deploy(mcv) {
-      scene.deploying = mcv as Entity | null
-      if (mcv !== null) {
-        scene.placing = scene.paving = scene.routing = scene.serving = scene.aiming = null
-        scene.patrolling = false
+      if (mcv === null) {
+        if (scene.targeting?.type === 'deploy') scene.targeting = null
+        return
       }
+      const unit = mcv as Entity
+      setTargeting(scene, { type: 'deploy', unit })
+      const position = scene.touch && scene.sim.world.get(unit, Position)
+      if (position) motion.jump(position.x, position.y)
     },
-    route(start) {
-      scene.routing = start ? [] : null
-      if (start) scene.placing = scene.paving = scene.serving = scene.deploying = scene.carrying = null
-    },
-    serve(start) {
-      scene.serving = start ? [] : null
-      if (start) scene.placing = scene.paving = scene.routing = scene.deploying = scene.carrying = null
-    },
+    route: (start) => chooseHaulStops('route', start),
+    serve: (start) => chooseHaulStops('serve', start),
     carry(pick) {
-      scene.carrying = pick
+      if (pick) setTargeting(scene, { type: 'carry', pick })
+      else if (scene.targeting?.type === 'carry') scene.targeting = null
       scene.truckMenu = null
-      if (pick) scene.placing = scene.paving = scene.routing = scene.serving = scene.deploying = null
     },
     truckMenu(building) {
       scene.truckMenu = building as Entity | null
     },
     pave(tool) {
-      scene.paving = tool
-      scene.paveFrom = null
-      if (tool) scene.placing = scene.deploying = null
+      if (tool) setTargeting(scene, { type: 'pave', tool, from: null })
+      else if (scene.targeting?.type === 'pave') scene.targeting = null
     },
     zones(shown) {
       scene.zonesHover = shown
@@ -542,9 +543,9 @@ export function createGame(
       scene.sim.send(scene.player, { type: 'stop', units: [...scene.selection] })
     },
     narrow: (type, remove) => controls?.narrow(type, remove),
-    moveSelected(x, y) {
+    moveSelected(x, y, queue) {
       const units = [...scene.selection].filter((entity) => scene.sim.world.has(entity, Unit))
-      if (units.length) scene.sim.send(scene.player, { type: 'move', units, x: Math.floor(x), y: Math.floor(y) })
+      if (units.length) scene.sim.send(scene.player, { type: 'move', units, x: Math.floor(x), y: Math.floor(y), queue })
     },
     get muted() {
       return audio?.muted ?? true
@@ -559,12 +560,14 @@ export function createGame(
       return controls?.paused ?? false
     },
     set paused(value) {
-      if (controls) controls.paused = value
-      if (audio) audio.dimmed = value
+      menuPaused = value
+      syncPause()
     },
     refreshSound: () => audio?.refresh(),
     destroy() {
       stop()
+      canvas.removeEventListener('webglcontextlost', syncPause)
+      canvas.removeEventListener('webglcontextrestored', syncPause)
       window.removeEventListener('pagehide', saveCamera)
       saveCamera()
       controls?.destroy()

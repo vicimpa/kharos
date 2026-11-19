@@ -53,7 +53,7 @@ export const needsRenewal = (notAfter: Date, now = new Date()) => notAfter.getTi
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
 
 /** Внешний IPv4 сервера: спрашивает у пары сервисов по очереди. */
-export async function externalIp(): Promise<string> {
+async function externalIp(): Promise<string> {
   for (const url of ['https://api.ipify.org', 'https://ipv4.icanhazip.com', 'https://ifconfig.me/ip']) {
     try {
       const text = (await (await fetch(url, { signal: AbortSignal.timeout(5000) })).text()).trim()

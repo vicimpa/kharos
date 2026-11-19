@@ -35,7 +35,7 @@ export type Resource = keyof typeof RESOURCE_SPECS
 export const RESOURCES = Object.keys(RESOURCE_SPECS) as Resource[]
 
 /** Виды руды и то, что из них выходит на переработке: packages/base/data/ores.json. */
-export const ORE_SPECS = ores as Record<keyof typeof ores, { resource: Resource; about?: string }>
+const ORE_SPECS = ores as Record<keyof typeof ores, { resource: Resource; about?: string }>
 
 export type Ore = keyof typeof ORE_SPECS
 export const ORES = Object.keys(ORE_SPECS) as Ore[]
@@ -61,7 +61,7 @@ export interface ProductSpec {
  * Изделия сборочного цеха — данные мода base (packages/base/data/products.json), по одному на каждую петлю игры (§3.7
  * design.md). Их не продают: космопорт торгует только ресурсами.
  */
-export const PRODUCT_SPECS = products as Record<keyof typeof products, ProductSpec>
+export const PRODUCT_SPECS: typeof products & Record<keyof typeof products, ProductSpec> = products
 
 export type Product = keyof typeof PRODUCT_SPECS
 export const PRODUCTS = Object.keys(PRODUCT_SPECS) as Product[]

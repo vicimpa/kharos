@@ -2,79 +2,9 @@
 // обычные DOM-элементы со своим фокусом, выделением текста, прокруткой и вводом.
 
 import type { SkinName } from '../ui/skin'
-import { FONTS, clipText, textWidth, wrapText, type FontName } from './text'
-
-/** Место на экране в пикселях CSS: отсчёт от левого верхнего угла холста. */
-export interface Rect {
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
-/** Привязка корневой панели к краям экрана: заданы left и right — панель растягивается между ними. */
-export interface Anchor {
-  left?: number
-  right?: number
-  top?: number
-  bottom?: number
-  /** По середине экрана по горизонтали — со сдвигом на столько. */
-  centerX?: number
-  /** По середине экрана по вертикали — со сдвигом на столько. */
-  centerY?: number
-}
-
-/** Как узел раскладывает детей и как выглядит сам. */
-export interface BoxStyle {
-  /** Номер для ввода: по нему узнаётся наведение и нажатие, и он должен быть одним и тем же от кадра к кадру. */
-  id?: string
-  /** row и column — дети друг за другом; stack — друг на друге, каждый по своему self (значок поверх портрета). */
-  direction?: 'row' | 'column' | 'stack'
-  /** Место ребёнка в стопке (stack): по горизонтали и по вертикали. */
-  self?: ['start' | 'center' | 'end', 'start' | 'center' | 'end']
-  gap?: number
-  /** Отступ внутри: одно число на все стороны, [сверху и снизу, слева и справа] или [сверху, справа, снизу, слева]. */
-  padding?: number | [number, number] | [number, number, number, number]
-  /** Выравнивание детей поперёк: stretch тянет их на всю ширину (высоту) узла. */
-  align?: 'start' | 'center' | 'end' | 'stretch'
-  /** Расстановка детей вдоль: between — крайние к краям, остальные поровну между. */
-  justify?: 'start' | 'center' | 'end' | 'between'
-  width?: number
-  height?: number
-  minWidth?: number
-  maxWidth?: number
-  minHeight?: number
-  /** Предел высоты: содержимое выше него прокручивается (с scroll) или обрезается. */
-  maxHeight?: number
-  /** Доля свободного места вдоль родителя, которую забирает узел. */
-  grow?: number
-  /** В тесном ряду узел уступает место — его текст переносится или сокращается (растущий уступает и без этого). */
-  shrink?: boolean
-  /** Ряд, которому тесно, переносит детей на следующие строки (промежуток между строками — тот же gap). */
-  wrap?: boolean
-  /** Рамка скина девятью частями — как border-image у страницы. */
-  skin?: SkinName
-  background?: string
-  /** Обводка цветом внутри рамки — подсветка подсказок «Первых шагов» и новых кнопок. */
-  outline?: string
-  /** Прозрачность узла с детьми: гаснущий чат. */
-  alpha?: number
-  /** Обрезать детей по своему месту. */
-  clip?: boolean
-  /** Прокрутка колесом по вертикали (нужен id): содержимое выше узла ездит внутри него. end — держаться низа (чат). */
-  scroll?: boolean | 'end'
-  /** Только у корневых панелей: где они стоят на экране. */
-  anchor?: Anchor
-  /** Корневая панель, сквозь которую нажатия проходят в мир: подсказки у указателя, уведомления о наградах. */
-  passive?: boolean
-  /** Нажатие сюда не снимает фокус с поля ввода: подсказки дополнения под строкой чата. */
-  keepFocus?: boolean
-  /** Имя элемента для вспомогательных технологий. */
-  label?: string
-  role?: 'dialog' | 'region'
-  /** Связь обычной подписи с DOM-полем управления. */
-  forControl?: string
-}
+import { FONTS, textWidth, type FontName } from './text'
+import { layoutPanel, makeBox, positionTooltip, type Anchor, type BoxStyle, type FieldOptions, type GuiLeaf, type GuiNode, type RangeOptions, type Rect } from './boxLayout'
+export type { Anchor, BoxStyle, FieldOptions, RangeOptions, Rect } from './boxLayout'
 
 export interface TextStyle {
   font?: FontName
@@ -113,55 +43,6 @@ export interface Field {
   keys: string[]
 }
 
-export interface FieldOptions {
-  /** Ширина поля; без неё поле растёт на свободное место ряда (или тянется на ширину столбца со stretch). */
-  width?: number
-  placeholder?: string
-  password?: boolean
-  maxLength?: number
-  /** Только цифры: количество в сделке. */
-  digits?: boolean
-  /** Поле получает фокус в этом кадре — так чат открывается по Enter. */
-  focus?: boolean
-  /** Вместо утопленной рамки — заливка этим цветом: строка чата. */
-  background?: string
-  /** Обводка поля: строка чата администратора. */
-  outline?: string
-  /** Цвет текста. */
-  color?: string
-  label?: string
-}
-
-export interface RangeOptions {
-  min: number
-  max: number
-  step: number
-  width: number
-  disabled?: boolean
-}
-
-type Leaf =
-  | { kind: 'text'; text: string; font: FontName; color: string; shadow?: string; lift: number; wrap?: number | true; ellipsis?: boolean; lines: string[] }
-  | { kind: 'image'; image: CanvasImageSource; width: number; height: number; smooth: boolean; live: boolean }
-  | { kind: 'space' }
-  | { kind: 'input'; value: string; options: FieldOptions }
-  | { kind: 'range'; value: number; options: RangeOptions }
-  | { kind: 'checkbox'; checked: boolean; disabled: boolean }
-
-interface Node {
-  style: BoxStyle
-  leaf: Leaf | null
-  children: Node[]
-  /** Желаемый размер — считается при раскладке. */
-  want: { width: number; height: number }
-  rect: Rect
-  /** Высота содержимого с отступами — у прокручиваемого узла она больше его самого. */
-  content: number
-  /** Строки ряда с переносом (wrap): дети по строкам. */
-  lines?: Node[][]
-  button?: { active: boolean; disabled: boolean; group: boolean; progress?: number }
-}
-
 /** Через сколько мс наведения появляется подсказка. */
 const TIP_DELAY = 350
 /** Сколько мс держать палец, чтобы нажатие стало долгим (правым щелчком). */
@@ -183,6 +64,7 @@ export interface GuiPress {
   group: boolean
   hover: boolean
 }
+const fraction = (value: number) => Math.max(0, Math.min(1, value))
 const sound = (detail: GuiPress) => window.dispatchEvent(new CustomEvent<GuiPress>(GUI_PRESS, { detail }))
 
 export interface Ui {
@@ -238,188 +120,6 @@ export interface Gui {
   destroy(): void
 }
 
-/** Отступы узла: сверху, справа, снизу, слева. */
-function pads(style: BoxStyle): [number, number, number, number] {
-  const { padding } = style
-  if (typeof padding === 'number') return [padding, padding, padding, padding]
-  if (!padding) return [0, 0, 0, 0]
-  if (padding.length === 2) return [padding[0], padding[1], padding[0], padding[1]]
-  return padding
-}
-
-const clamp = (value: number, min = 0, max = Infinity) => Math.max(min, Math.min(max, value))
-
-/** Узел уступает место в тесном ряду: его ширина не задана, а текст умеет переноситься или сокращаться. */
-const yields = (node: Node) => node.style.width === undefined && (!!node.style.grow || !!node.style.shrink || (node.leaf?.kind === 'text' && (!!node.leaf.wrap || !!node.leaf.ellipsis)))
-
-/**
- * Желаемый размер узла: заданный стилем или набранный детьми (или содержимым листа). room — сколько места по ширине
- * даёт родитель: в него переносится и сокращается текст, а тесный ряд делит его между уступчивыми детьми. column —
- * родитель кладёт детей столбцом: растущий прокручиваемый узел тогда высоты под содержимое не просит.
- */
-function measure(node: Node, room = Infinity, column = false): { width: number; height: number } {
-  const { style, leaf } = node
-  const [top, right, bottom, left] = pads(style)
-  const inner = Math.max(0, Math.min(style.width ?? room, style.maxWidth ?? Infinity) - left - right)
-  let width = 0
-  let height = 0
-  if (leaf?.kind === 'text') {
-    const lift = leaf.shadow ? leaf.lift : 0
-    const space = Math.max(1, (leaf.wrap === true ? inner : Math.min(leaf.wrap ?? Infinity, inner)) - lift)
-    leaf.lines = leaf.text.split('\n').flatMap((line) => (leaf.wrap ? wrapText(leaf.font, line, space) : [line]))
-    if (leaf.ellipsis) leaf.lines = leaf.lines.map((line) => clipText(leaf.font, line, Math.max(1, inner - lift)))
-    width = leaf.lines.reduce((most, line) => Math.max(most, textWidth(leaf.font, line)), 0) + lift
-    height = FONTS[leaf.font].line * leaf.lines.length
-  } else if (leaf?.kind === 'image') {
-    width = leaf.width
-    height = leaf.height
-  } else if (leaf?.kind === 'input') {
-    width = 40
-    height = 28
-  } else if (style.direction === 'stack') {
-    const sizes = node.children.map((child) => measure(child, inner))
-    width = sizes.reduce((most, size) => Math.max(most, size.width), 0)
-    height = sizes.reduce((most, size) => Math.max(most, size.height), 0)
-  } else {
-    const row = style.direction === 'row'
-    const gap = style.gap ?? 0
-    const gaps = gap * Math.max(0, node.children.length - 1)
-    let sizes = node.children.map((child) => measure(child, inner, !row))
-    node.lines = undefined
-    if (row && style.wrap && sizes.reduce((sum, size) => sum + size.width, 0) + gaps > inner) {
-      // Перенос: дети по порядку, пока строка влезает в ширину.
-      const lines: Node[][] = [[]]
-      let used = 0
-      for (const child of node.children) {
-        const line = lines[lines.length - 1]
-        if (line.length && used + gap + child.want.width > inner) {
-          lines.push([child])
-          used = child.want.width
-        } else {
-          line.push(child)
-          used += (line.length > 1 ? gap : 0) + child.want.width
-        }
-      }
-      node.lines = lines
-      const widthOf = (line: Node[]) => line.reduce((sum, child) => sum + child.want.width, 0) + gap * (line.length - 1)
-      const heightOf = (line: Node[]) => line.reduce((most, child) => Math.max(most, child.want.height), 0)
-      width = Math.max(...lines.map(widthOf))
-      height = lines.reduce((sum, line) => sum + heightOf(line), 0) + gap * (lines.length - 1)
-      sizes = []
-    }
-    // Тесный ряд: уступчивые дети делят оставшееся место — узкие берут своё, остальное поровну — и меряются заново.
-    const total = sizes.reduce((sum, size) => sum + size.width, 0) + gaps
-    if (row && total > inner && !node.lines) {
-      const flexible = node.children.filter(yields).sort((a, b) => a.want.width - b.want.width)
-      let free = inner - total + flexible.reduce((sum, child) => sum + child.want.width, 0)
-      flexible.forEach((child, index) => {
-        const share = Math.max(0, free / (flexible.length - index))
-        if (child.want.width > share) measure(child, share, false)
-        free -= child.want.width
-      })
-      if (flexible.length) sizes = node.children.map((child) => child.want)
-    }
-    if (!node.lines) {
-      const along = sizes.reduce((sum, size) => sum + (row ? size.width : size.height), 0) + gaps
-      const across = sizes.reduce((most, size) => Math.max(most, row ? size.height : size.width), 0)
-      width = row ? along : across
-      height = row ? across : along
-    }
-  }
-  node.content = height + top + bottom
-  width = clamp(style.width ?? width + left + right, style.minWidth ?? 0, style.maxWidth)
-  // Прокручиваемый растущий узел места под содержимое не просит: сколько дадут, столько и покажет.
-  const fill = style.scroll && style.grow && column ? (style.minHeight ?? 0) : height + top + bottom
-  height = clamp(style.height ?? fill, style.minHeight ?? 0, style.maxHeight)
-  node.want = { width, height }
-  return node.want
-}
-
-/**
- * Ставит детей узла на места: вдоль — по порядку с промежутком, свободное место — растущим; поперёк — выравнивание.
- * Столбцу не хватает высоты — уступают прокручиваемые дети: тело окна выше экрана прокручивается.
- */
-function place(node: Node, rect: Rect) {
-  node.rect = { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) }
-  const { style, children } = node
-  if (!children.length) return
-  const row = style.direction === 'row'
-  const [top, right, bottom, left] = pads(style)
-  const inner = { x: node.rect.x + left, y: node.rect.y + top, width: node.rect.width - left - right, height: node.rect.height - top - bottom }
-  // Дети прокручиваемого узла лежат в координатах всего содержимого; смещение делает браузер.
-  if (style.scroll) inner.height = Math.max(inner.height, node.content - top - bottom)
-  if (style.direction === 'stack') {
-    const at = (where: string | undefined, room: number, want: number) => (where === 'center' ? (room - want) / 2 : where === 'end' ? room - want : 0)
-    for (const child of children) {
-      const [horizontal, vertical] = child.style.self ?? ['start', 'start']
-      const w = child.style.grow ? inner.width : child.want.width
-      const h = child.style.grow ? inner.height : child.want.height
-      place(child, { x: inner.x + at(horizontal, inner.width, w), y: inner.y + at(vertical, inner.height, h), width: w, height: h })
-    }
-    return
-  }
-  const gap = style.gap ?? 0
-  if (node.lines) {
-    // Ряд с переносом: каждая строка — свой ряд во всю ширину, строки — столбцом.
-    let y = inner.y
-    for (const line of node.lines) {
-      const height = line.reduce((most, child) => Math.max(most, child.want.height), 0)
-      const part: Node = { ...node, style: { ...style, wrap: false, padding: 0, scroll: false }, children: line, lines: undefined }
-      place(part, { x: inner.x, y, width: inner.width, height })
-      y += height + gap
-    }
-    return
-  }
-  const room = row ? inner.width : inner.height
-  const sizes = children.map((child) => (row ? child.want.width : child.want.height))
-  // Столбцу не хватает высоты — прокручиваемые дети отдают свою сверх minHeight.
-  let short = sizes.reduce((sum, size) => sum + size, 0) + gap * (children.length - 1) - room
-  if (!row) {
-    children.forEach((child, index) => {
-      if (short <= 0 || !child.style.scroll) return
-      const cut = Math.min(short, Math.max(0, sizes[index] - (child.style.minHeight ?? 0)))
-      sizes[index] -= cut
-      short -= cut
-    })
-  }
-  // Зазор бывает и отрицательным: ребёнок крупнее родителя выступает за него — с end вверх (мини-карта над панелью).
-  const slack = -short
-  const free = Math.max(0, slack)
-  const grows = children.reduce((sum, child) => sum + (child.style.grow ?? 0), 0)
-  let offset = 0
-  let spacing = gap
-  if (!grows) {
-    // По середине — только пока влезает (safe center у страницы): не влезшее уходит вниз, а не за верх.
-    if (style.justify === 'center') offset = free / 2
-    else if (style.justify === 'end') offset = slack
-    else if (style.justify === 'between' && children.length > 1) spacing = gap + free / (children.length - 1)
-  }
-  let along = (row ? inner.x : inner.y) + offset
-  children.forEach((child, index) => {
-    const extra = grows ? (free * (child.style.grow ?? 0)) / grows : 0
-    const size = sizes[index] + extra
-    const crossRoom = row ? inner.height : inner.width
-    const align = style.align ?? 'start'
-    const crossWant = align === 'stretch' ? crossRoom : row ? child.want.height : child.want.width
-    const crossOffset = align === 'center' ? (crossRoom - crossWant) / 2 : align === 'end' ? crossRoom - crossWant : 0
-    const cross = (row ? inner.y : inner.x) + crossOffset
-    place(child, row ? { x: along, y: cross, width: size, height: crossWant } : { x: cross, y: along, width: crossWant, height: size })
-    along += size + spacing
-  })
-}
-
-/** Место корневой панели по привязке: заданы оба края — растянута между ними, иначе — своего размера. */
-function anchored(node: Node, width: number, height: number): Rect {
-  const anchor = node.style.anchor ?? {}
-  const { want } = node
-  const w = anchor.left !== undefined && anchor.right !== undefined ? width - anchor.left - anchor.right : want.width
-  const h = anchor.top !== undefined && anchor.bottom !== undefined ? height - anchor.top - anchor.bottom : want.height
-  const x = anchor.left ?? (anchor.right !== undefined ? width - anchor.right - w : anchor.centerX !== undefined ? (width - w) / 2 + anchor.centerX : 0)
-  const y = anchor.top ?? (anchor.bottom !== undefined ? height - anchor.bottom - h : anchor.centerY !== undefined ? (height - h) / 2 + anchor.centerY : 0)
-  return { x, y, width: w, height: h }
-}
-
-
 interface Mounted {
   readonly element: HTMLElement
   readonly content: HTMLElement
@@ -433,12 +133,12 @@ interface Mounted {
   stickToEnd: boolean
 }
 
-const tagOf = (node: Node) => node.button ? 'button'
+const tagOf = (node: GuiNode) => node.button ? 'button'
   : node.leaf?.kind === 'input' || node.leaf?.kind === 'range' || node.leaf?.kind === 'checkbox' ? 'input'
   : node.leaf?.kind === 'image' ? node.leaf.live ? 'canvas' : 'img'
   : node.leaf?.kind === 'text' ? 'span' : node.style.forControl ? 'label' : 'div'
 
-function mount(node: Node, tag: string): Mounted {
+function mount(node: GuiNode, tag: string): Mounted {
   const element = document.createElement(tag)
   element.className = 'kharos-ui-node'
   if (element instanceof HTMLButtonElement) element.type = 'button'
@@ -492,7 +192,7 @@ function bitmapUrl(source: CanvasImageSource) {
   return url
 }
 
-function patchElement(dom: Mounted, node: Node, parent: Rect, root: boolean, composing: HTMLInputElement | null) {
+function patchElement(dom: Mounted, node: GuiNode, parent: Rect, root: boolean, composing: HTMLInputElement | null) {
   const { element } = dom
   const { style, rect, leaf, button } = node
   const skin = style.skin ? `--ui-skin:var(--skin-${style.skin});` : ''
@@ -500,7 +200,7 @@ function patchElement(dom: Mounted, node: Node, parent: Rect, root: boolean, com
   const scrollClip = style.clip || style.scroll ? 'overflow:hidden;' : ''
   const paint = style.background ? `background-color:${style.background};` : ''
   const outline = style.outline ? `box-shadow:inset 0 0 0 ${OUTLINE}px ${style.outline};` : ''
-  const alpha = style.alpha === undefined ? '' : `opacity:${clamp(style.alpha, 0, 1)};`
+  const alpha = style.alpha === undefined ? '' : `opacity:${fraction(style.alpha)};`
   const pointer = style.passive ? 'pointer-events:none;' : root ? 'pointer-events:auto;' : ''
   const text = leaf?.kind === 'text'
     ? `font:${FONTS[leaf.font].font};line-height:${FONTS[leaf.font].line}px;color:${leaf.color};${leaf.shadow ? `text-shadow:${leaf.lift}px ${leaf.lift}px ${leaf.shadow};` : ''}`
@@ -569,7 +269,7 @@ function patchElement(dom: Mounted, node: Node, parent: Rect, root: boolean, com
 }
 
 /** Узлы с id сохраняются при обновлениях, в том числе в переставляемых списках. */
-function reconcile(parent: HTMLElement, previous: Mounted[], nodes: Node[], bounds: Rect, root: boolean, index: Map<string, HTMLElement>, composing: HTMLInputElement | null): Mounted[] {
+function reconcile(parent: HTMLElement, previous: Mounted[], nodes: GuiNode[], bounds: Rect, root: boolean, index: Map<string, HTMLElement>, composing: HTMLInputElement | null): Mounted[] {
   const keyed = new Map(previous.flatMap((dom) => dom.key ? [[dom.key, dom] as const] : []))
   const unkeyed = previous.filter(({ key }) => !key)
   let ordinal = 0
@@ -610,13 +310,13 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
   let mounted: Mounted[] = []
   let elements = new Map<string, HTMLElement>()
   let pressing: { id: string; pointer: number; x: number; y: number; click: Click; moved: boolean; long: boolean; timer?: ReturnType<typeof setTimeout> } | null = null
-  let ignored: { id: string; until: number } | null = null
+  let ignored: string | null = null
   const clicks = new Map<string, Click>()
   const changes = new Map<string, boolean | number>()
   const keys = new Map<string, string[]>()
   let edits = new Map<string, { model: string; value: string }>()
   const draggables = new Set<string>()
-  let buttons = new Map<string, NonNullable<Node['button']>>()
+  let buttons = new Map<string, NonNullable<GuiNode['button']>>()
   const pointer = { x: 0, y: 0, inside: false }
   let over: string | null = null
   let since = 0
@@ -643,6 +343,7 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
     touched = true
   }
   const updatePointer = (event: PointerEvent) => {
+    if (pressing && pressing.pointer !== event.pointerId) return
     const inside = targetInLayer(event.target) || (!!pressing && targetInLayer(targetAt(event.clientX, event.clientY)))
     if (!pointer.inside && !inside && !pressing) return
     const { x, y } = layer.getBoundingClientRect()
@@ -651,7 +352,7 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
     pointer.y = event.clientY - y
     pointer.inside = inside
     touch = event.pointerType === 'touch'
-    if (!pressing || pressing.pointer !== event.pointerId) return
+    if (!pressing) return
     if (Math.hypot(pointer.x - pressing.x, pointer.y - pressing.y) > HOLD_SLOP) {
       pressing.moved = true
       clearTimeout(pressing.timer)
@@ -663,13 +364,23 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
     pressing = null
     touched = true
   }
+  const interrupt = () => {
+    if (!pressing) return
+    // Браузер может прислать click после возвращения окна, когда исходное нажатие уже отменено.
+    ignored = pressing.id
+    cancel()
+  }
+  const hidden = () => { if (document.hidden) interrupt() }
+  const pointerCancel = (event: PointerEvent) => {
+    if (pressing?.pointer === event.pointerId) interrupt()
+  }
   const secondTouch = (event: PointerEvent) => {
     if (event.pointerType !== 'touch' || event.isPrimary || !pressing) return
-    ignored = { id: pressing.id, until: performance.now() + 500 }
-    cancel()
+    interrupt()
   }
   const down = (event: PointerEvent) => {
     if (event.pointerType === 'touch' && !event.isPrimary) return
+    if (pressing && pressing.pointer !== event.pointerId) return
     const control = ownId(event.target)
     if (!control?.dataset.uiId || !targetInLayer(control)) return
     updatePointer(event)
@@ -680,10 +391,10 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
     pressing = press
     if (event.button !== 0) return
     if (draggables.has(id)) control.setPointerCapture(event.pointerId)
-    if (touch && buttons.has(id)) {
+    if (touch && (buttons.has(id) || draggables.has(id))) {
       press.timer = setTimeout(() => {
         press.long = true
-        clicks.set(id, { ...press.click, button: 2, long: true })
+        if (!draggables.has(id)) clicks.set(id, { ...press.click, button: 2, long: true })
         refresh()
       }, HOLD_MS)
     }
@@ -692,10 +403,10 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
     if (!pressing || event.pointerId !== pressing.pointer) return
     updatePointer(event)
     const { id, moved, long, click: action } = pressing
-    if (long || (touch && moved)) ignored = { id, until: performance.now() + 500 }
+    if (long || (touch && moved)) ignored = id
     cancel()
-    if (action.button === 2 && !moved && ownId(targetAt(event.clientX, event.clientY))?.dataset.uiId === id) {
-      clicks.set(id, modifiers(event, 2))
+    if ((action.button === 2 || (long && draggables.has(id))) && !moved && ownId(targetAt(event.clientX, event.clientY))?.dataset.uiId === id) {
+      clicks.set(id, modifiers(event, 2, long))
       refresh()
     }
   }
@@ -703,7 +414,7 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
     const control = ownId(event.target)
     const id = control?.dataset.uiId
     if (!id || control instanceof HTMLInputElement) return
-    if (ignored?.id === id && performance.now() < ignored.until) return
+    if (ignored === id && event.detail !== 0) return
     const button = buttons.get(id)
     if (button) sound({ ...button, hover: false })
     if (button?.disabled) return
@@ -761,8 +472,9 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
   window.addEventListener('pointermove', updatePointer)
   window.addEventListener('pointerdown', secondTouch, true)
   window.addEventListener('pointerup', up)
-  window.addEventListener('pointercancel', cancel)
-  window.addEventListener('blur', cancel)
+  window.addEventListener('pointercancel', pointerCancel)
+  window.addEventListener('blur', interrupt)
+  document.addEventListener('visibilitychange', hidden)
 
   return {
     covers(x, y) {
@@ -774,8 +486,8 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
     frame(width, height, build) {
       touched = false
       const now = performance.now()
-      const top: Node[] = []
-      const stack: Node[] = []
+      const top: GuiNode[] = []
+      const stack: GuiNode[] = []
       const tips: { content: string | (() => void); anchor?: Anchor }[] = []
       const frameClicks = new Map(clicks)
       clicks.clear()
@@ -793,14 +505,13 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
         const button = overId && buttons.get(overId)
         if (button && !button.disabled) sound({ ...button, hover: true })
       }
-      const nextButtons = new Map<string, NonNullable<Node['button']>>()
+      const nextButtons = new Map<string, NonNullable<GuiNode['button']>>()
       const nextEdits = new Map<string, { model: string; value: string }>()
       draggables.clear()
       let focus: string | null = null
-      const add = (node: Node) => (stack.length ? stack[stack.length - 1].children : top).push(node)
-      const make = (style: BoxStyle, leaf: Leaf | null = null): Node => ({ style, leaf, children: [], want: { width: 0, height: 0 }, rect: { x: 0, y: 0, width: 0, height: 0 }, content: 0 })
-      const textLeaf = (text: string, style: TextStyle = {}): Leaf => ({ kind: 'text', text, font: style.font ?? 'body', color: style.color ?? '#d6e6f5', shadow: style.shadow, lift: style.lift ?? 1, wrap: style.wrap, ellipsis: style.ellipsis, lines: [text] })
-      const withChildren = (node: Node, children?: () => void) => {
+      const add = (node: GuiNode) => (stack.length ? stack[stack.length - 1].children : top).push(node)
+      const textLeaf = (text: string, style: TextStyle = {}): GuiLeaf => ({ kind: 'text', text, font: style.font ?? 'body', color: style.color ?? '#d6e6f5', shadow: style.shadow, lift: style.lift ?? 1, wrap: style.wrap, ellipsis: style.ellipsis, lines: [text] })
+      const withChildren = (node: GuiNode, children?: () => void) => {
         add(node)
         if (!children) return
         stack.push(node)
@@ -818,10 +529,10 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
         pointer: { ...pointer },
         now,
         box(style, children) {
-          withChildren(make(style), children)
+          withChildren(makeBox(style), children)
         },
         text(text, style = {}) {
-          add(make({}, textLeaf(text, style)))
+          add(makeBox({}, textLeaf(text, style)))
         },
         flow(runs, style) {
           // Куски — словами и значками; строка переносится, когда следующий кусок не влезает в ширину.
@@ -847,7 +558,7 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
               if (!word) continue
               const space = /^\s+$/.test(word)
               const shown = space ? ' ' : word
-              pieces.push({ width: textWidth(font, shown), space, build: () => add(make({}, textLeaf(shown, { font, color, shadow: style.shadow, lift: style.lift }))) })
+              pieces.push({ width: textWidth(font, shown), space, build: () => add(makeBox({}, textLeaf(shown, { font, color, shadow: style.shadow, lift: style.lift }))) })
             }
           }
           const lines: (typeof pieces)[] = [[]]
@@ -869,23 +580,23 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
           })
         },
         image(image, width, height, options = {}) {
-          add(make({}, { kind: 'image', image, width, height, smooth: options.smooth ?? false, live: options.live ?? false }))
+          add(makeBox({}, { kind: 'image', image, width, height, smooth: options.smooth ?? false, live: options.live ?? false }))
         },
         space(width = 0, height = 0, grow) {
-          add(make({ width, height, grow }, { kind: 'space' }))
+          add(makeBox({ width, height, grow }, { kind: 'space' }))
         },
 
         button(id, { active, disabled, group, progress, ...style }, children) {
           const info = {
             active: !!active, disabled: !!disabled, group: group ?? false,
-            progress: progress !== undefined && Number.isFinite(progress) ? clamp(progress, 0, 1) : undefined,
+            progress: progress !== undefined && Number.isFinite(progress) ? fraction(progress) : undefined,
           }
           nextButtons.set(id, info)
           const hover = !disabled && overId === id
           const held = !disabled && pressing?.id === id
           const primary = style.skin === 'button-primary'
           const skin: SkinName = disabled ? 'button-disabled' : active || held ? 'button-active' : hover ? (primary ? 'button-primary-hover' : 'button-hover') : (style.skin ?? 'button')
-          const node = make({ direction: 'row', align: 'center', justify: 'center', padding: [4, 10], gap: 6, ...style, id, skin })
+          const node = makeBox({ direction: 'row', align: 'center', justify: 'center', padding: [4, 10], gap: 6, ...style, id, skin })
           node.button = info
           withChildren(node, children)
           const action = frameClicks.get(id)
@@ -899,10 +610,10 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
         },
         held(id) {
           draggables.add(id)
-          if (pressing?.id !== id || pressing.click.button !== 0) return null
+          if (pressing?.id !== id || pressing.click.button !== 0 || (touch && !pressing.moved)) return null
           const rect = rectOf(id)
           if (!rect || !rect.width || !rect.height) return null
-          return { u: clamp((pointer.x - rect.x) / rect.width, 0, 1), v: clamp((pointer.y - rect.y) / rect.height, 0, 1), click: pressing.click }
+          return { u: fraction((pointer.x - rect.x) / rect.width), v: fraction((pointer.y - rect.y) / rect.height), click: pressing.click }
         },
         tip(id, content, anchor) {
           if (overId !== id || !content || pressing) return
@@ -921,20 +632,20 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
           const next = options.maxLength && field !== composing ? clean.slice(0, options.maxLength) : clean
           if (options.focus && !focused) focus = id
           const look = options.background ? { background: options.background, outline: options.outline } : { skin: 'well' as const, outline: options.outline }
-          add(make({ id, label: options.label ?? label(), width: options.width, grow: options.width === undefined ? 1 : undefined, minWidth: 40, height: 32, ...look }, { kind: 'input', options, value: next }))
+          add(makeBox({ id, label: options.label ?? label(), width: options.width, grow: options.width === undefined ? 1 : undefined, minWidth: 40, height: 32, ...look }, { kind: 'input', options, value: next }))
           nextEdits.set(id, { model: value, value: next })
           return { value: next, focused, keys: fieldKeys }
         },
         range(id, value, options) {
           const change = frameChanges.get(id)
           const next = typeof change === 'number' && Number.isFinite(change) && !options.disabled ? change : value
-          add(make({ id, label: label() ?? id, width: options.width, height: 24 }, { kind: 'range', value: next, options }))
+          add(makeBox({ id, label: label() ?? id, width: options.width, height: 24 }, { kind: 'range', value: next, options }))
           return next
         },
         checkbox(id, value, label, disabled) {
           const change = frameChanges.get(id)
           const checked = typeof change === 'boolean' && !disabled ? change : value
-          add(make({ id, label, width: 20, height: 20 }, { kind: 'checkbox', checked, disabled }))
+          add(makeBox({ id, label, width: 20, height: 20 }, { kind: 'checkbox', checked, disabled }))
           return checked
         },
         rect: rectOf,
@@ -942,27 +653,15 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
       build(ui)
 
       for (const tip of tips.slice(-1)) {
-        const node = make({ direction: 'column', gap: 2, padding: [6, 10], skin: 'panel', passive: true, maxHeight: height - 16, clip: true })
+        const node = makeBox({ direction: 'column', gap: 2, padding: [6, 10], skin: 'panel', passive: true, maxHeight: height - 16, clip: true })
         stack.push(node)
         if (typeof tip.content === 'string') ui.text(tip.content, { wrap: TIP_WIDTH })
         else tip.content()
         stack.pop()
-        measure(node, width - 16)
-        const { want } = node
-        let x = pointer.x + 14
-        if (x + want.width > width - 8) x = pointer.x - 14 - want.width
-        let y = pointer.y - want.height - 12
-        if (y < 8) y = pointer.y + 20
-        const rect = tip.anchor ? anchored({ ...node, style: { ...node.style, anchor: tip.anchor } }, width, height)
-          : { x, y, width: want.width, height: want.height }
-        node.style.anchor = { left: clamp(rect.x, 8, width - 8 - rect.width), top: clamp(rect.y, 8, height - 8 - rect.height) }
+        positionTooltip(node, width, height, pointer, tip.anchor)
         top.push(node)
       }
-      for (const node of top) {
-        const anchor = node.style.anchor ?? {}
-        measure(node, width - (anchor.left ?? 0) - (anchor.right ?? 0))
-        place(node, anchored(node, width, height))
-      }
+      for (const node of top) layoutPanel(node, width, height)
       buttons = nextButtons
       edits = nextEdits
       const index = new Map<string, HTMLElement>()
@@ -976,8 +675,9 @@ export function createGui(root: HTMLElement, refresh: () => void): Gui {
       window.removeEventListener('pointermove', updatePointer)
       window.removeEventListener('pointerdown', secondTouch, true)
       window.removeEventListener('pointerup', up)
-      window.removeEventListener('pointercancel', cancel)
-      window.removeEventListener('blur', cancel)
+      window.removeEventListener('pointercancel', pointerCancel)
+      window.removeEventListener('blur', interrupt)
+      document.removeEventListener('visibilitychange', hidden)
     },
   }
 }

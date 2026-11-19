@@ -33,7 +33,7 @@ export const COLORS = {
 export const SHADOW: TextStyle = { shadow: INK, lift: 1 }
 
 /** Значок груза в строке: картинка 15×15 (пиксель маски — полтора пикселя экрана, как у страницы). */
-export const GOOD = 15
+const GOOD = 15
 
 /** Монета кредитов. */
 export const coin = (ui: Ui, size = 16) => ui.image(skins().coin, size, size)

@@ -1,11 +1,12 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { createHost, type HostSave, type Peer } from '@kharos/host'
+import { createHost, NoStartingSite, type Caller, type HostSave, type Peer } from '@kharos/host'
 import { clientAddress, createGate } from '@kharos/host/limits'
-import { LANGS, hostText, loadLang, t, textOf, type Text } from '@kharos/i18n'
+import { hostText, isLang, loadLang, t, textOf, type Text } from '@kharos/i18n'
 import { PROTOCOL_VERSION, type ServerMessage } from '@kharos/protocol'
 import { createSim } from '@kharos/sim-ts'
-import { decodeSave, encodeSave, readJson } from '@kharos/protocol/save'
+import { decodeSave, extraSections, readJson, type Sections } from '@kharos/protocol/save'
+import { createWorldWriter } from './worldFile'
 import { defaultSettings, mergeSettings, type ServerSettings } from './settings'
 import { TLS_CHECK_INTERVAL, TLS_MODES, obtainCertificate, readCertificate, tlsDomain, type Certificate } from './tls'
 
@@ -32,7 +33,7 @@ function readSettings(): ServerSettings {
 
 const settings = readSettings()
 // Словарь догружается: до него сервер не может ни ответить в консоль, ни подписать игрока.
-await loadLang(LANGS.some(({ lang }) => lang === settings.lang) ? settings.lang : 'ru')
+await loadLang(isLang(settings.lang) ? settings.lang : 'ru')
 // Переменные окружения сильнее файла: так удобнее в docker и systemd.
 const port = Number(process.env.PORT) || settings.port
 const SAVE_PATH = process.env.SAVE || settings.save
@@ -41,12 +42,19 @@ const SAVE_PATH = process.env.SAVE || settings.save
  * Мир из сохранения, поднятый до этой версии игры. Файл, который не читается (прежний JSON, более новая версия,
  * повреждён), откладывается в сторону, и мир начинается заново: молча перезаписать его значило бы потерять старый.
  */
-async function load(): Promise<HostSave | undefined> {
-  if (!existsSync(SAVE_PATH)) return undefined
+async function load(): Promise<{ state: HostSave; extras: Sections } | undefined> {
+  // Отказ файловой системы не делает файл повреждённым. При нём запуск прерывается до подмены мира.
+  let bytes: Uint8Array
   try {
-    const { save, sections } = await decodeSave(new Uint8Array(readFileSync(SAVE_PATH)))
+    bytes = readFileSync(SAVE_PATH)
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
+    throw error
+  }
+  try {
+    const { save, sections } = await decodeSave(bytes)
     const host = readJson<Omit<HostSave, 'sim'>>(sections.get('HOST')) ?? { players: {}, names: {} }
-    return { ...host, sim: save }
+    return { state: { ...host, sim: save }, extras: extraSections(sections) }
   } catch (error) {
     const aside = `${SAVE_PATH}.${Date.now()}.old`
     renameSync(SAVE_PATH, aside)
@@ -55,27 +63,25 @@ async function load(): Promise<HostSave | undefined> {
   }
 }
 
-/** Идущая запись: следующая ждёт её, чтобы файлы не легли вперемешку. */
-let storing: Promise<void> = Promise.resolve()
-
-/** Пишет во временный файл и подменяет им сохранение: упавший посреди записи сервер не оставит половину файла. */
-function store() {
-  const { sim, ...rest } = host.save()
-  storing = storing
-    .then(async () => {
-      const temporary = `${SAVE_PATH}.tmp`
-      writeFileSync(temporary, await encodeSave(sim, { HOST: rest }))
-      renameSync(temporary, SAVE_PATH)
-    })
-    // Не вышло записать — следующая запись всё равно пойдёт: отказ не должен остаться в цепочке навсегда.
-    .catch((error) => console.log(`мир не сохранён: ${error instanceof Error ? error.message : error}`))
-    // Снимок мира и его JSON — десятки мегабайт мусора разом; сам сборщик до них добирается не сразу, и на
-    // сервере с малой памятью несколько сохранений подряд её съедают.
-    .then(() => Bun.gc(true))
-  return storing
+const saveRequests: Caller[] = []
+async function store(): Promise<boolean> {
+  const callers = saveRequests.splice(0)
+  try {
+    await writeWorld(host.save())
+    for (const caller of callers) caller.reply(hostText('worldSaved', { path: SAVE_PATH }))
+    return true
+  } catch (error) {
+    console.error(`мир не сохранён: ${error instanceof Error ? error.message : error}`)
+    return false
+  } finally {
+    // Снимок большого мира временно занимает десятки мегабайт.
+    Bun.gc(true)
+  }
 }
 
-const saved = await load()
+const loaded = await load()
+const saved = loaded?.state
+const writeWorld = createWorldWriter(SAVE_PATH, loaded?.extras)
 // Карта и погода у сохранённого мира свои, а правила — из настроек: их можно менять между запусками.
 const { generator, size, fog, weather, rules } = settings
 const host = createHost(saved ? createSim({ ...saved.sim, rules }) : createSim({ generator, size, fog, weather, rules }), undefined, saved, {
@@ -88,6 +94,7 @@ if (saved) console.log(`мир загружен из ${SAVE_PATH}: тик ${save
 else console.log(`новый мир ${size}×${size}, seed ${generator.seed}`)
 
 type SocketData = { id?: string; name?: string; password: string; version: number; address: string; peer?: Peer }
+let stopping = false
 
 const gate = createGate(settings.limits)
 /** Длиннее сообщение от клиента сокет не принимает; хост режет по той же мерке, см. MESSAGE_MOST. */
@@ -107,6 +114,7 @@ const listen = (certificate?: Certificate) => Bun.serve<SocketData>({
   port,
   tls: certificate,
   fetch(request, server) {
+    if (stopping) return new Response('Kharos: сервер останавливается\n', { status: 503 })
     const query = new URL(request.url).searchParams
     // Перед сервером может стоять nginx: тогда настоящий адрес — в заголовке, который он дописал.
     const address = clientAddress(server.requestIP(request)?.address, request.headers.get('x-forwarded-for'))
@@ -143,11 +151,18 @@ const listen = (certificate?: Certificate) => Bun.serve<SocketData>({
         console.log(`× слишком много новых игроков с ${socket.data.address}`)
         return
       }
-      socket.data.peer = host.join((text) => socket.send(text), socket.data.id, socket.data.name, () => socket.close(1000, 'kick'))
+      try {
+        socket.data.peer = host.join((text) => socket.send(text), socket.data.id, socket.data.name, () => socket.close(1000, 'kick'))
+      } catch (error) {
+        if (!(error instanceof NoStartingSite)) throw error
+        socket.send(JSON.stringify({ type: 'refused', reason: hostText('noStartingSite') } satisfies ServerMessage))
+        socket.close(1008, 'no starting site')
+        return
+      }
       console.log(`+ игрок ${socket.data.peer.player} ${socket.data.name ?? ''}`)
     },
     message(socket, text) {
-      if (typeof text === 'string') socket.data.peer?.receive(text)
+      if (!stopping && typeof text === 'string') socket.data.peer?.receive(text)
     },
     close(socket) {
       gate.closed(socket.data.address)
@@ -187,11 +202,13 @@ setInterval(() => {
   const now = performance.now()
   const seconds = (now - last) / 1000
   last = now
-  ticks += host.advance(seconds)
+  if (stopping) return
+  const advanced = host.advance(seconds)
+  ticks += advanced
   busy += performance.now() - now
 
   sinceSave += seconds
-  if (sinceSave >= SAVE_INTERVAL) {
+  if (advanced && (sinceSave >= SAVE_INTERVAL || saveRequests.length)) {
     sinceSave = 0
     void store()
   }
@@ -210,7 +227,14 @@ setInterval(() => {
 
 /** Сохраняет мир и выходит. */
 async function stop() {
-  await store()
+  if (stopping) return
+  stopping = true
+  // Последние принятые приказы хранятся до ближайшего тика. Они должны попасть в итоговый снимок.
+  host.advance(host.sim.time.step)
+  if (!(await store())) {
+    stopping = false
+    return
+  }
   console.log(`мир сохранён в ${SAVE_PATH}`)
   process.exit(0)
 }
@@ -221,10 +245,8 @@ host.addCommand({
   name: 'save',
   args: [],
   console: true,
-  run: async (_args, _rest, caller) => {
-    await store()
-    caller.reply(hostText('worldSaved', { path: SAVE_PATH }))
-  },
+  // Снимок следующего завершённого тика уже включает все принятые до запроса приказы.
+  run: (_args, _rest, caller) => { saveRequests.push(caller) },
 })
 host.addCommand({ name: 'stop', args: [], console: true, run: () => void stop() })
 
@@ -232,7 +254,7 @@ host.addCommand({ name: 'stop', args: [], console: true, run: () => void stop() 
 // закрыт, и цикл просто кончается.
 const operator = { admin: true, reply: (text: Text) => console.log(textOf(text)) }
 void (async () => {
-  for await (const line of console) if (line.trim()) host.command(line.trim(), operator)
+  for await (const line of console) if (!stopping && line.trim()) host.command(line.trim(), operator)
 })()
 
-console.log(`Kharos слушает ${current ? `wss://${domain ?? 'localhost'}` : 'ws://localhost'}:${port}`)
+console.log(`Kharos слушает ${current ? `wss://${domain ?? 'localhost'}` : 'ws://localhost'}:${server.port}`)

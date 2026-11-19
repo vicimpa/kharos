@@ -12,7 +12,7 @@ const listeners = new Set<(share: number) => void>()
 export function loadArt(onProgress?: (share: number) => void): Promise<Art> {
   if (onProgress) listeners.add(onProgress)
   const done = () => onProgress && listeners.delete(onProgress)
-  loading ??= new Promise<Art>((resolve) => {
+  loading ??= new Promise<Art>((resolve, reject) => {
     const finish = (result: Art) => {
       art = result
       listeners.forEach((listener) => listener(1))
@@ -21,7 +21,7 @@ export function loadArt(onProgress?: (share: number) => void): Promise<Art> {
     let worker: Worker | undefined
     const fallback = () => {
       worker?.terminate()
-      finish(drawArt())
+      try { finish(drawArt()) } catch (reason) { reject(reason) }
     }
     try {
       worker = new Worker(new URL('./art.worker.ts', import.meta.url), { type: 'module', name: 'kharos-art' })
@@ -33,7 +33,11 @@ export function loadArt(onProgress?: (share: number) => void): Promise<Art> {
       worker.terminate()
       finish(data.art)
     }
-    worker.onerror = fallback
+    worker.onerror = event => {
+      event.preventDefault()
+      fallback()
+    }
+    worker.onmessageerror = fallback
   })
   return loading.finally(done)
 }

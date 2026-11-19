@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Entity } from '@kharos/ecs'
+import { decodeSave, encodeSave } from '@kharos/protocol/save'
 import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
 import { Health, Inventory, Path, Position, amountOf, canPlace, createSim, type Rules, type Sim } from '@kharos/sim-ts'
 import { placeBuilding } from '@kharos/sim-ts/buildings'
@@ -255,4 +256,129 @@ test('пустая авиация летит к машине снабжения,
   until(sim, () => ammo(sim, drone) >= magazineOf('drone') - 1e-6)
   expect(stock(sim, bunker)).toBe(200)
   expect(cargo(sim, supplier)).toBeCloseTo(100 - magazineOf('drone'))
+})
+
+test('при пустом складе в своей сети машина снабжения заправляет танк рядом с собой', () => {
+  const { sim, bunker, x, y } = base(0)
+  const supplier = spawnAt(sim, 'supplier', 1, x, y + 4)
+  const tank = spawnAt(sim, 'tank', 1, x + 2, y + 4)
+  sim.world.get(tank, Magazine)!.ammo = 0
+  sim.world.get(supplier, Inventory)!.items.ammo = 23.5
+  sim.send(1, { type: 'stance', units: [tank], stance: 'hold' })
+  seconds(sim, 6)
+  expect(ammo(sim, tank)).toBeCloseTo(23.5)
+  expect(cargo(sim, supplier)).toBeCloseTo(0)
+  expect(stock(sim, bunker)).toBe(0)
+})
+
+test('опустевший на пути склад не запирает частично заправленный танк в режиме снабжения', () => {
+  const { sim, x, y } = base(6)
+  const tank = spawnAt(sim, 'tank', 1, x + 30, y + 4)
+  const home = { ...sim.world.get(tank, Position)! }
+  sim.world.get(tank, Magazine)!.ammo = 0
+  until(sim, () => !!sim.world.get(tank, Tactics)?.resupply)
+  until(sim, () => ammo(sim, tank) >= 6)
+  seconds(sim, 40)
+  expect(sim.world.get(tank, Tactics)?.resupply).toBe(false)
+  const position = sim.world.get(tank, Position)!
+  expect(Math.hypot(position.x - home.x, position.y - home.y)).toBeLessThan(2)
+})
+
+test('две станции у границы ячеек заполняют последнее место в кузове в порядке тайлов', () => {
+  const sim = createSim({ size: 96, generator: { ...DEFAULT_SETTINGS.generator, blank: true } })
+  const lower = placeBuilding(sim.world, 'supplyDepot', 18, 17, 1)
+  const upper = placeBuilding(sim.world, 'supplyDepot', 13, 14, 1)
+  for (const entity of [lower, upper]) sim.world.get(entity, Inventory)!.items.ammo = 10
+  const rig = spawnUnit(sim, 'supplier', 1, 16, 16)
+  const stock = sim.world.get(rig, Inventory)!
+  stock.items.ammo = stock.capacity - 1
+  sim.advance(TICK)
+  expect(cargo(sim, lower)).toBe(10)
+  expect(cargo(sim, upper)).toBe(9)
+  expect(cargo(sim, rig)).toBe(stock.capacity)
+})
+
+test('после загрузки воздушный отряд у пустого аэродрома получает точный остаток из машины снабжения', async () => {
+  const { sim, x, y, bunker } = base(0)
+  const field = airfieldNear(sim, x, y)
+  const position = sim.world.get(field, Position)!
+  const supplier = spawnAt(sim, 'supplier', 1, position.x, position.y)
+  const drone = spawnUnit(sim, 'drone', 1, position.x + 1, position.y + 1)
+  sim.world.get(drone, Magazine)!.ammo = 0
+  sim.world.get(supplier, Inventory)!.items.ammo = 13.5
+  sim.send(1, { type: 'stance', units: [drone], stance: 'hold' })
+  until(sim, () => ammo(sim, drone) > 0)
+  expect(cargo(sim, supplier)).toBeGreaterThan(0)
+  const restored = createSim((await decodeSave(await encodeSave(sim.save()))).save)
+  for (const match of [sim, restored]) {
+    seconds(match, 10)
+    expect(ammo(match, drone)).toBeCloseTo(13.5)
+    expect(cargo(match, supplier)).toBe(0)
+    expect(stock(match, bunker)).toBe(0)
+    match.destroy()
+  }
+})
+
+test('после опустошения склада танк пополняется у другой машины и возвращается на исходную позицию', async () => {
+  const { sim, bunker, x, y } = base(6)
+  const tank = spawnAt(sim, 'tank', 1, x + 30, y + 4)
+  const home = { ...sim.world.get(tank, Position)! }
+  sim.world.get(tank, Magazine)!.ammo = 0
+  until(sim, () => ammo(sim, tank) === 6)
+  expect(sim.world.get(tank, Tactics)?.resupply).toBe(true)
+  const rig = spawnAt(sim, 'supplier', 1, x + 40, y + 4)
+  sim.world.get(rig, Inventory)!.items.ammo = magazineOf('tank')
+  // В прежних файлах поездка сохранялась без списка опробованных источников.
+  const saved = sim.save()
+  const previous = saved.world.entities.find(([id]) => id === tank)![1]
+  delete (previous.Tactics as { supplyTried?: number[] }).supplyTried
+  const restored = createSim((await decodeSave(await encodeSave(saved))).save)
+  for (const match of [sim, restored]) {
+    until(match, () => ammo(match, tank) === magazineOf('tank'))
+    expect(stock(match, bunker)).toBe(0)
+    expect(cargo(match, rig)).toBeCloseTo(6)
+    until(match, () => {
+      const at = match.world.get(tank, Position)!
+      return Math.hypot(at.x - home.x, at.y - home.y) < 2
+    })
+    expect(match.world.get(tank, Tactics)?.resupply).toBe(false)
+    match.destroy()
+  }
+})
+
+test('после двух недоступных источников танк находит третий по другую сторону своей позиции', async () => {
+  const sim = createSim({ size: 64, generator: { ...DEFAULT_SETTINGS.generator, blank: true } })
+  for (let y = sim.bounds.top; y < sim.bounds.bottom; y++) placeBuilding(sim.world, 'wall', 0, y, 1)
+  const blocked = [spawnUnit(sim, 'supplier', 1, 9, 0), spawnUnit(sim, 'supplier', 1, 9, 6)]
+  const backup = spawnUnit(sim, 'supplier', 1, -25, 0)
+  const tank = spawnUnit(sim, 'tank', 1, -4, 0)
+  for (const rig of [...blocked, backup]) sim.world.get(rig, Inventory)!.items.ammo = 80
+  sim.world.get(tank, Magazine)!.ammo = 0
+  until(sim, () => (sim.world.get(tank, Tactics)?.supplyTried.length ?? 0) === 2)
+  expect(ammo(sim, tank)).toBe(0)
+  const restored = createSim((await decodeSave(await encodeSave(sim.save()))).save)
+  for (const match of [sim, restored]) {
+    seconds(match, 60)
+    expect(ammo(match, tank)).toBeCloseTo(magazineOf('tank'))
+    for (const rig of blocked) expect(cargo(match, rig)).toBe(80)
+    expect(cargo(match, backup)).toBeCloseTo(80 - magazineOf('tank'))
+    expect(match.world.get(tank, Position)!.x).toBeCloseTo(-3.5)
+    match.destroy()
+  }
+})
+
+test('после открытия проезда танк повторно находит прежнюю машину снабжения', () => {
+  const sim = createSim({ size: 64, generator: { ...DEFAULT_SETTINGS.generator, blank: true } })
+  for (let y = sim.bounds.top; y < sim.bounds.bottom; y++) placeBuilding(sim.world, 'wall', 0, y, 1)
+  const rig = spawnUnit(sim, 'supplier', 1, 10, 0)
+  const tank = spawnUnit(sim, 'tank', 1, -4, 0)
+  sim.world.get(rig, Inventory)!.items.ammo = magazineOf('tank')
+  sim.world.get(tank, Magazine)!.ammo = 0
+  seconds(sim, 18)
+  expect(ammo(sim, tank)).toBe(0)
+  expect(cargo(sim, rig)).toBe(magazineOf('tank'))
+  for (let y = -1; y <= 1; y++) sim.world.destroy(sim.occupancy.at(0, y)!)
+  until(sim, () => ammo(sim, tank) === magazineOf('tank'))
+  expect(cargo(sim, rig)).toBe(0)
+  sim.destroy()
 })

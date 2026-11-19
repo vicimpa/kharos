@@ -363,8 +363,6 @@ export function createSelectionPass(gl: WebGL2RenderingContext, scene: Scene, ar
     },
     destroy() {
       sprites.destroy()
-      program.destroy()
-      atlas.texture.destroy()
     },
   }
 }

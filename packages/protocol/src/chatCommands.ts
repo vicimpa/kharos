@@ -22,7 +22,7 @@ export interface CommandInfo {
 export const PLAYER_ARG = '<player>'
 
 /** Слова строки: через пробел, а в двойных кавычках — вместе с пробелами, как ник «Игрок 3». */
-export function splitWords(text: string): string[] {
+function splitWords(text: string): string[] {
   return [...text.matchAll(/"([^"]*)"?|(\S+)/g)].map((match) => match[1] ?? match[2])
 }
 

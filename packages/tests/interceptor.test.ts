@@ -69,8 +69,8 @@ function standoff(distance = 260, loaded = 1) {
   return { sim, attacker, defender, center }
 }
 
-const missiles = (sim: Sim) => [...sim.world.query(Missile)].map(([entity]) => entity)
-const chasers = (sim: Sim) => [...sim.world.query(Chaser)].map(([entity]) => entity)
+const missiles = (sim: Sim) => Array.from(sim.world.query(Missile), ([entity]) => entity)
+const chasers = (sim: Sim) => Array.from(sim.world.query(Chaser), ([entity]) => entity)
 
 /** Пускает ракету игрока 1 в тайл (x, y) и ждёт старта. */
 function fire(sim: Sim, silo: Entity, x: number, y: number) {

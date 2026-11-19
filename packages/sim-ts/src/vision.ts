@@ -1,12 +1,11 @@
 import type { Entity, World } from '@kharos/ecs'
 import { tileKey } from '@kharos/shared/terrain'
 import { alliesIn } from './allies'
-import { BUILDINGS, buildingSpec } from './buildings'
+import { BUILDINGS, buildingSpec } from './buildingTypes'
 import { Attached, Batch, Building, Chaser, Glare, Mark, Missile, Off, Owner, Player, Position, Scan, Shot, Site, Unit } from './components'
-import type { Sim } from './sim'
-import type { Bounds } from './sim'
+import type { Bounds, Sim } from './sim'
 import { TURRETS } from './turrets'
-import { unitSpec, type UnitType } from './units'
+import { unitSpec, type UnitType } from './unitTypes'
 import { WEAPONS, type UnitClass } from './weapons'
 
 /** Сколько тайлов от своего центра видит юнит каждого класса, если у вида нет своего числа. */
@@ -18,7 +17,7 @@ const BUILDING_SIGHT = 4
 const SITE_SIGHT = 2
 /** Вспышка разведки радара: радиус в тайлах и сколько тиков она светит (20 тиков в секунду), см. radar.ts. */
 export const SCAN_SIZE = 6
-export const SCAN_TICKS = 30
+const SCAN_TICKS = 30
 /** Раз во сколько тиков пересчитывается обзор игрока. */
 const VISION_TICKS = 4
 
@@ -26,7 +25,7 @@ const VISION_TICKS = 4
 function longestRange(weapon: keyof typeof WEAPONS | undefined, mounts: { turret: keyof typeof TURRETS }[] = []) {
   let range = weapon ? WEAPONS[weapon].range : 0
   for (const { turret } of mounts) {
-    const own = (TURRETS[turret] as { weapon?: keyof typeof WEAPONS }).weapon
+    const own = TURRETS[turret].weapon
     if (own) range = Math.max(range, WEAPONS[own].range)
   }
   return range

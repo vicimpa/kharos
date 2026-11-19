@@ -4,10 +4,12 @@ import type { Scene } from './scene'
 
 /** Насколько мимо юнита можно щёлкнуть, чтобы всё равно попасть в него. В пикселях экрана. */
 const PICK_MARGIN = 6
+/** Допуск касания пальцем в пикселях CSS при любом масштабе карты. */
+const TOUCH_MARGIN = 18
 
 /** Юнит под точкой в тайлах: ближайший из тех, в чей круг она попала. own — среди своих или среди чужих. */
 export function unitUnder(scene: Scene, x: number, y: number, own = true) {
-  return unitNear(scene.sim, scene.player, x, y, own, PICK_MARGIN / scene.camera.zoom)
+  return unitNear(scene.sim, scene.player, x, y, own, (scene.touch ? TOUCH_MARGIN : PICK_MARGIN) / scene.camera.zoom, !own && !scene.edit)
 }
 
 /**

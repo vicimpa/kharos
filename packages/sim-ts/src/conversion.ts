@@ -1,19 +1,19 @@
 import type { Entity } from '@kharos/ecs'
-import { BUILDINGS, CORE, canPlace, placeBuilding } from './buildings'
+import { BUILDINGS, CORE, placeBuilding } from './buildings'
 import { clearDrops } from './drops'
 import { isOwn, onTurn, ownerOf } from './common'
 import { Building, Converting, Deploys, Health, Path, Position, Producer, Unit } from './components'
 import { reward } from './economy'
 import type { Sim } from './sim'
 import { clearGround, inBounds, orderMove, spawnUnit } from './units'
-import { inForeignZone } from './zones'
+import { canSettle } from './zones'
 
 /** Сколько секунд MCV разворачивается в главное здание и сколько здание сворачивается обратно. */
 export const DEPLOY_SECONDS = 3
 export const PACK_SECONDS = 10
 
 /** Где встанет главное здание, если MCV развернётся на месте: левый верхний тайл основания. */
-export function siteUnder(sim: Sim, entity: Entity) {
+function siteUnder(sim: Sim, entity: Entity) {
   const position = sim.world.get(entity, Position)!
   const { width, height } = BUILDINGS[CORE]
   return { x: Math.floor(position.x) - Math.floor(width / 2), y: Math.floor(position.y) - Math.floor(height / 2) }
@@ -30,8 +30,7 @@ export function deploySite(sim: Sim, entity: Entity) {
  * там свободная скала или фундамент и не чужая зона.
  */
 export function canDeployAt(sim: Sim, player: number, entity: Entity, x: number, y: number) {
-  if (!canSendDeploy(sim, player, entity) || !canPlace(sim, CORE, x, y)) return false
-  return !inForeignZone(sim, player, x, y, BUILDINGS[CORE].width, BUILDINGS[CORE].height)
+  return canSendDeploy(sim, player, entity) && canSettle(sim, player, x, y)
 }
 
 /** Может ли игрок развернуть этот MCV прямо на месте. */
@@ -190,7 +189,7 @@ export function convert(sim: Sim) {
     if (world.has(entity, Unit)) {
       const site = deploySite(sim, entity)
       // За время разворачивания место могли занять. Тогда MCV остаётся машиной.
-      if (!canPlace(sim, CORE, site.x, site.y)) {
+      if (!canSettle(sim, player, site.x, site.y)) {
         world.remove(entity, Deploys)
         continue
       }

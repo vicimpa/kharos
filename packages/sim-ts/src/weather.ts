@@ -56,7 +56,7 @@ function perlin(t: number, seed: number, channel: number) {
 /** Два слоя шума: крупные перемены и мелкая рябь поверх. */
 const drift = (t: number, seed: number, channel: number) => perlin(t, seed, channel) * 0.75 + perlin(t * 3.1, seed, channel + 7) * 0.25
 
-export const weatherOptionsOf = (options: SimOptions): WeatherOptions => ({ ...DEFAULT_WEATHER, ...options.weather })
+const weatherOptionsOf = (options: SimOptions): WeatherOptions => ({ ...DEFAULT_WEATHER, ...options.weather })
 
 /** Погода мира с параметрами options через seconds секунд игры от его начала. */
 export function weatherAt(options: SimOptions, seconds: number): Weather {

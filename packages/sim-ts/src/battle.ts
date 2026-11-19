@@ -1,11 +1,10 @@
 import type { Entity } from '@kharos/ecs'
-import { TRAINING_PLAYER, orderAttack, weaponOf } from './combat'
+import { TRAINING_PLAYER, orderAttack } from './combat'
 import { Armed, Owner, Path, Position, Unit } from './components'
 import { setStance } from './tactics'
-import { turretsOf } from './turrets'
+import { canHitLayer, turretsOf } from './turrets'
 import type { Sim } from './sim'
 import { UNITS, UNIT_TYPES, canStand, flies, spawnUnit, isFighter, unitSpec, type UnitType } from './units'
-import { WEAPONS, type WeaponSpec } from './weapons'
 
 /** Сколько кредитов стоит армия одной стороны показательного боя. */
 const ARMY_BUDGET = 3500
@@ -92,37 +91,33 @@ export function spawnBattle(sim: Sim, player: number, x: number, y: number, own 
 export function driveBattle(sim: Sim, player: number) {
   const { world } = sim
   const units: { entity: Entity; player: number; x: number; y: number; air: boolean; hitsGround: boolean; hitsAir: boolean }[] = []
-  const byEntity = new Map<Entity, (typeof units)[number]>()
   for (const [entity, unit, position, owner] of world.query(Unit, Position, Owner)) {
-    const weapons = [entity, ...turretsOf(sim, entity)].map((gunner) => weaponOf(sim, gunner)).filter((weapon) => weapon !== undefined)
-    const hitsAir = weapons.some((weapon) => WEAPONS[weapon].air)
-    const item = { entity, player: owner.player, x: position.x, y: position.y, air: flies(unit.type), hitsGround: weapons.some((weapon) => !(WEAPONS[weapon] as WeaponSpec).onlyAir), hitsAir }
-    units.push(item)
-    byEntity.set(entity, item)
+    units.push({
+      entity, player: owner.player, x: position.x, y: position.y, air: flies(unit.type),
+      hitsGround: canHitLayer(sim, entity, false), hitsAir: canHitLayer(sim, entity, true),
+    })
   }
-  // Свободен тот, кто стоит, а ни у него, ни у его турелей нет цели. Идущего не трогают: его ведёт приказ игрока.
-  const idle: Entity[] = []
-  for (const { entity } of units) {
-    if (world.has(entity, Path)) continue
-    const targets = [entity, ...turretsOf(sim, entity)].flatMap((gunner) => world.get(gunner, Armed)?.target ?? [])
-    if (targets.length && !targets.some((target) => world.has(target as Entity, Position))) idle.push(entity)
+  const engaged = (gunner: Entity) => {
+    const armed = world.get(gunner, Armed)
+    return !!armed && world.has(armed.target as Entity, Position)
   }
-  for (const entity of idle) {
-    const self = byEntity.get(entity)
-    if (!self || (!self.hitsGround && !self.hitsAir)) continue
+  const reaches = (from: (typeof units)[number], to: (typeof units)[number]) =>
+    from.player !== to.player && (to.air ? from.hitsAir : from.hitsGround)
+  for (const self of units) {
+    if ((!self.hitsGround && !self.hitsAir) || world.has(self.entity, Path)) continue
+    // Уже занятый стрелок или его турель продолжает бой с прежней целью.
+    if (engaged(self.entity) || turretsOf(sim, self.entity).some(engaged)) continue
     let nearest: Entity | null = null
     let best = Infinity
     for (const other of units) {
-      if (other.player === self.player || !(other.air ? self.hitsAir : self.hitsGround)) continue
+      if (!reaches(self, other)) continue
       const distance = (other.x - self.x) ** 2 + (other.y - self.y) ** 2
       if (distance < best) {
         best = distance
         nearest = other.entity
       }
     }
-    if (nearest !== null) orderAttack(sim, self.player, [entity], nearest)
+    if (nearest !== null) orderAttack(sim, self.player, [self.entity], nearest)
   }
-  // Кто-то из одной стороны может достать кого-то из другой: наземного бьёт любое оружие, летающего — только air.
-  const reaches = (from: (typeof units)[number], to: (typeof units)[number]) => from.player !== to.player && (to.air ? from.hitsAir : from.hitsGround)
   return units.some((unit) => unit.player === player) && units.some((unit) => unit.player !== player) && units.some((from) => units.some((to) => reaches(from, to)))
 }

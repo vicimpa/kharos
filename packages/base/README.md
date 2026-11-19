@@ -8,8 +8,8 @@
 
 | Файл | Что | Тип в `sim-ts` |
 |---|---|---|
-| `units.json` | виды юнитов | `UnitSpec` (`units.ts`) |
-| `buildings.json` | виды зданий, дерево технологий, меню строителя | `BuildingSpec` (`buildings.ts`) |
+| `units.json` | виды юнитов | `UnitSpec` (`unitTypes.ts`) |
+| `buildings.json` | виды зданий, дерево технологий, меню строителя | `BuildingSpec` (`buildingTypes.ts`) |
 | `weapons.json` | оружие | `WeaponSpec` (`weapons.ts`) |
 | `turrets.json` | турели на юнитах и зданиях | `TurretSpec` (`turrets.ts`) |
 | `resources.json` | ресурсы: цена продажи, закупка с орбиты | `ResourceSpec` (`resources.ts`) |

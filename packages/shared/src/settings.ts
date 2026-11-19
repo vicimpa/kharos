@@ -63,15 +63,12 @@ export const DEFAULT_BATTLE_CONFIG: BattleConfig = {
   gunship: 1,
 }
 
-/** Правила симуляции: меняются на ходу, мир при этом не начинается заново. */
-export type RulesConfig = Rules
-
 export interface MapSettings {
   generator: GeneratorConfig
   world: WorldConfig
   render: RenderConfig
   battle: BattleConfig
-  rules: RulesConfig
+  rules: Rules
 }
 
 export const DEFAULT_SETTINGS: MapSettings = {

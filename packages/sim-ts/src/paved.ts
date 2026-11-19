@@ -1,5 +1,5 @@
 import type { Entity, World } from '@kharos/ecs'
-import { tileKey } from '@kharos/shared/terrain'
+import { keyTile, tileKey } from '@kharos/shared/terrain'
 import { Owner, Pave, Position } from './components'
 import type { Sim } from './sim'
 
@@ -25,9 +25,6 @@ export const NO_PAVE = 0
 export const paveCode = (kind: PaveKind, owner: number) => owner * 2 + PAVE_KINDS.indexOf(kind) + 2
 export const paveKindOf = (code: number): PaveKind => PAVE_KINDS[(code - 2) % 2]
 export const paveOwnerOf = (code: number) => Math.floor((code - 2) / 2)
-
-/** Тайл по ключу tileKey. */
-export const keyTile = (key: number) => ({ x: (key % 65536) - 32768, y: Math.floor(key / 65536) - 32768 })
 
 /**
  * Покрытие мира. Готовое — слой карты: тайл → код (paveCode). Его на большой базе десятки тысяч тайлов, и сущностями

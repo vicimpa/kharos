@@ -49,3 +49,13 @@ test('второй палец или pointercancel отменяют начату
   expect(gesture.update('up', b)).toEqual([])
   expect(gesture.active).toBe(false)
 })
+
+test('плавный щипок включает и первые миллиметры движения обоих пальцев', () => {
+  const gesture = new TouchGesture()
+  gesture.update('down', point(1, 100, 100, 0))
+  gesture.update('down', point(2, 200, 100, 5))
+  expect(gesture.update('move', point(1, 96, 100, 20))).toEqual([])
+  expect(gesture.update('move', point(2, 206, 100, 35))).toEqual([])
+  const actions = gesture.update('move', point(2, 210, 100, 50))
+  expect(actions).toMatchObject([{ kind: 'pinch', from: { x: 150, y: 100 }, to: { x: 153, y: 100 }, scale: 1.14 }])
+})

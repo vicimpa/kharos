@@ -9,11 +9,14 @@
  */
 
 import { WEAPONS, type WeaponType } from '@kharos/sim-ts/weapons'
+import type { Shot } from '@kharos/sim-ts/components'
 
 /** Сколько долей тайла в единице координаты: 1/256 тайла глазу не видна. */
 export const POSITION = 256
 /** Сколько долей радиана в единице поворота: ±π укладывается в int16. */
 export const FACING = 10000
+/** Дробные поля JSON и координаты двоичного выстрела округляются до тысячных. */
+export const WIRE_PRECISION = 1000
 
 const DELTA = 1
 /** Кадр с картой мира: тип (1 байт), затем карта saveLand, сжатая deflate. */
@@ -37,11 +40,10 @@ export type Motion = [x: number, y: number, facing: number | null]
  * fromX, fromY, toX, toY (int32, в тысячных тайла — как округляет JSON, см. wire.ts), тик рождения (4 байта), срок
  * в тиках (варинт). Клиенту он приходит так же, как пришёл бы в set.
  */
-export type ShotRecord = [id: number, shot: { weapon: WeaponType; player: number; source: number; target: number; fromX: number; fromY: number; toX: number; toY: number; life: number; blocked: boolean; air: boolean }, born: number]
+type WireShot = Omit<ReturnType<typeof Shot.create>, 'prevX' | 'prevY' | 'age'>
+export type ShotRecord = [id: number, shot: WireShot, born: number]
 const WEAPON_TYPES = Object.keys(WEAPONS) as WeaponType[]
 const WEAPON_INDEX = new Map(WEAPON_TYPES.map((weapon, index) => [weapon, index]))
-/** Сколько долей тайла в единице координаты выстрела. */
-const SHOT_POSITION = 1000
 const BLOCKED = 1
 const AIR = 2
 /** Самая длинная запись выстрела в байтах: под неё берётся место. */
@@ -96,10 +98,10 @@ export function encodeDelta(tick: number, motions: [id: number, motion: Motion, 
     varint(shot.player)
     varint(shot.source + 1)
     varint(shot.target + 1)
-    view.setInt32(at, Math.round(shot.fromX * SHOT_POSITION))
-    view.setInt32(at + 4, Math.round(shot.fromY * SHOT_POSITION))
-    view.setInt32(at + 8, Math.round(shot.toX * SHOT_POSITION))
-    view.setInt32(at + 12, Math.round(shot.toY * SHOT_POSITION))
+    view.setInt32(at, Math.round(shot.fromX * WIRE_PRECISION))
+    view.setInt32(at + 4, Math.round(shot.fromY * WIRE_PRECISION))
+    view.setInt32(at + 8, Math.round(shot.toX * WIRE_PRECISION))
+    view.setInt32(at + 12, Math.round(shot.toY * WIRE_PRECISION))
     view.setInt32(at + 16, born)
     at += 20
     varint(shot.life)
@@ -117,18 +119,20 @@ export function decodeDelta(bytes: Uint8Array) {
   let at = 0
   const varint = () => {
     let value = 0
-    let shift = 0
-    for (;;) {
-      const byte = bytes[at++]
+    for (let shift = 0; shift <= 28; shift += 7) {
+      const byte = view.getUint8(at++)
+      if (shift === 28 && byte > 15) break
       value += (byte & 0x7f) * 2 ** shift
       if (byte < 0x80) return value
-      shift += 7
     }
+    throw new RangeError('Число не помещается в поле сетевого кадра')
   }
   if (bytes[at++] !== DELTA) throw new Error('Неизвестный двоичный кадр')
   const tick = view.getUint32(at)
   at += 4
   const count = varint()
+  // Даже без поворота запись содержит номер, флаги и две координаты.
+  if (count > (bytes.byteLength - at) / 10) throw new RangeError('Неполный кадр движения')
   const motion: number[] = new Array(count * MOTION_FIELDS)
   for (let i = 0; i < count; i++) {
     const record = i * MOTION_FIELDS
@@ -151,8 +155,8 @@ export function decodeDelta(bytes: Uint8Array) {
     const player = varint()
     const source = varint() - 1
     const target = varint() - 1
-    const coordinate = (offset: number) => view.getInt32(at + offset) / SHOT_POSITION
-    const shot = { weapon, player, source, target, fromX: coordinate(0), fromY: coordinate(4), toX: coordinate(8), toY: coordinate(12), life: 0, blocked: !!(flags & BLOCKED), air: !!(flags & AIR), born: view.getInt32(at + 16) }
+    const coordinate = (offset: number) => view.getInt32(at + offset) / WIRE_PRECISION
+    const shot: WireShot & { born: number } = { weapon, player, source, target, fromX: coordinate(0), fromY: coordinate(4), toX: coordinate(8), toY: coordinate(12), life: 0, blocked: !!(flags & BLOCKED), air: !!(flags & AIR), born: view.getInt32(at + 16) }
     at += 20
     shot.life = varint()
     shots.push([id, { Shot: shot }])

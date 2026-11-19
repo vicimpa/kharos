@@ -1,4 +1,4 @@
-import { createTexture, isShared, shared, type Texture } from '../gl'
+import { contextStillCurrent, createTexture, isShared, shared, type TextureView } from '../gl'
 import { Pixmap } from './pixmap'
 
 /** Место картинки в атласе, в долях текстуры: левый верхний угол и размер. */
@@ -81,9 +81,9 @@ export function packAtlas(sprites: Sprite[], drawn: () => void = () => {}): Pack
   return { width: atlasWidth, height, data, frames }
 }
 
-/** Атлас на видеокарте. Текстура общая на контекст: её destroy ничего не освобождает. */
+/** Атлас на видеокарте. Общей текстурой владеет контекст, проходы получают доступ для чтения. */
 export interface UploadedAtlas {
-  texture: Texture
+  readonly texture: TextureView
   frames: AtlasFrame[]
 }
 
@@ -105,27 +105,26 @@ const stripRows = (atlas: PackedAtlas) => Math.max(1, Math.floor(STRIP_BYTES / (
 export function* uploadAtlasSlowly(gl: WebGL2RenderingContext, atlas: PackedAtlas): Generator<void, UploadedAtlas> {
   if (isShared(gl, atlas)) return uploadAtlas(gl, atlas)
   const { width, height, data } = atlas
+  const current = contextStillCurrent(gl)
   const texture = createTexture(gl, { width, height, fixed: true })
-  const rows = stripRows(atlas)
-  for (let y = 0; y < height; y += rows) {
-    const count = Math.min(rows, height - y)
-    texture.write(data.subarray(y * width * 4, (y + count) * width * 4), 0, y, width, count)
-    yield
+  let published = false
+  try {
+    const rows = stripRows(atlas)
+    for (let y = 0; y < height; y += rows) {
+      const count = Math.min(rows, height - y)
+      texture.write(data.subarray(y * width * 4, (y + count) * width * 4), 0, y, width, count)
+      yield
+      if (!current()) throw new Error('Контекст WebGL потерян во время заливки атласа')
+    }
+    return shared(gl, atlas, () => {
+      published = true
+      return { texture, frames: atlas.frames }
+    })
+  } finally {
+    // Отменённая заливка или дубль уже опубликованного атласа освобождает свою текстуру.
+    if (!published && current()) texture.destroy()
   }
-  // Кто-то успел залить атлас целиком, пока шли полосы: общий — его, эта копия лишняя.
-  if (isShared(gl, atlas)) texture.destroy()
-  return shared(gl, atlas, () => ({ texture: lasting(texture), frames: atlas.frames }))
 }
-
-/** Та же текстура, которую нельзя уничтожить: ею пользуются все игры контекста. */
-const lasting = (texture: Texture): Texture => ({
-  handle: texture.handle,
-  width: texture.width,
-  height: texture.height,
-  write: texture.write,
-  resize: texture.resize,
-  destroy() {},
-})
 
 /**
  * Атлас на видеокарте, общий на контекст: заливается при первом обращении, целиком и сразу. На экране загрузки
@@ -134,7 +133,7 @@ const lasting = (texture: Texture): Texture => ({
  */
 export function uploadAtlas(gl: WebGL2RenderingContext, atlas: PackedAtlas): UploadedAtlas {
   return shared(gl, atlas, () => ({
-    texture: lasting(createTexture(gl, { width: atlas.width, height: atlas.height, data: atlas.data, fixed: true })),
+    texture: createTexture(gl, { width: atlas.width, height: atlas.height, data: atlas.data, fixed: true }),
     frames: atlas.frames,
   }))
 }

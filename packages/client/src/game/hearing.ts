@@ -1,4 +1,25 @@
+import type { Entity } from '@kharos/ecs'
+import { Building, Position, buildingSpec, type Sim } from '@kharos/sim-ts'
+import type { Replica } from '../net/replica'
 import type { Scene } from './scene'
+import type { SoundName } from '../audio/sounds'
+
+export type SoundScene = Pick<Scene, 'player' | 'camera'> & { sim: Sim & Partial<Pick<Replica, 'chat'>> }
+export const HEARING = 0.6
+export const NOTICE_VOLUME = 0.4
+
+export interface SoundOutput {
+  play(name: SoundName, x: number, y: number, reach?: number, volume?: number): void
+  notice(name: SoundName, volume?: number): void
+}
+
+export function soundCenter(sim: Sim, entity: Entity) {
+  const position = sim.world.get(entity, Position)!
+  const building = sim.world.get(entity, Building)
+  if (!building) return position
+  const spec = buildingSpec(building.type)
+  return { x: position.x + spec.width / 2, y: position.y + spec.height / 2 }
+}
 
 /** Издалека слышно тише: при таком масштабе (пикселей на тайл) громкость полная, при вдвое меньшем — вдвое тише. */
 const NEAR_ZOOM = 32
@@ -7,7 +28,7 @@ const NEAR_ZOOM = 32
  * Насколько слышно то, что в (x, y): 1 — на экране вблизи, 0 — далеко за краем или с большой высоты. За краем экрана
  * звук стихает на расстоянии reach, в долях полуширины экрана.
  */
-export function nearness(scene: Scene, x: number, y: number, reach: number) {
+export function nearness(scene: Pick<Scene, 'camera'>, x: number, y: number, reach: number) {
   const { camera } = scene
   const halfWidth = camera.width / 2 / camera.zoom
   const halfHeight = camera.height / 2 / camera.zoom
@@ -16,7 +37,7 @@ export function nearness(scene: Scene, x: number, y: number, reach: number) {
 }
 
 /** В какой стороне (x, y): -1 — у левого края экрана, 1 — у правого, дальше — за ними. */
-export function sideOf(scene: Scene, x: number) {
+export function sideOf(scene: Pick<Scene, 'camera'>, x: number) {
   const { camera } = scene
   return (x - camera.x) / (camera.width / 2 / camera.zoom)
 }

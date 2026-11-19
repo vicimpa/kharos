@@ -2,11 +2,14 @@ import { expect, test } from 'bun:test'
 import type { Entity } from '@kharos/ecs'
 import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
 import { Terrain, isCliffFoot, terrainAt } from '@kharos/shared/terrain'
-import { BUILDINGS, Builds, Fetch, Inventory, Site, Unit, amountOf, createSim, siteAt, spawnStartingUnits, type Sim } from '@kharos/sim-ts'
+import { BUILDINGS, Builds, Fetch, Inventory, Owner, Position, Site, Unit, amountOf, createSim, offerAlliance, siteAt, spawnStartingUnits, type Sim } from '@kharos/sim-ts'
 import { placeBuilding } from '@kharos/sim-ts/buildings'
+import { addCredits } from '@kharos/sim-ts/economy'
+import { apply } from '@kharos/sim-ts/commands'
 import { put } from '@kharos/sim-ts/inventory'
 import { networkOf } from '@kharos/sim-ts/zones'
 import { incomingTo } from '@kharos/sim-ts/logistics'
+import { fetchMaterials } from '@kharos/sim-ts/fetching'
 import { addBuilders } from './builders'
 import { throughJson } from './throughJson'
 
@@ -49,6 +52,32 @@ function start() {
   }
   throw new Error('В мире не нашлось места под базу')
 }
+
+test('два строителя с готовым грузом делят недостачу одной площадки', () => {
+  const { sim, builder, site } = start()
+  const [other] = addBuilders(sim, 1, site.x + 2, site.y + 2, 1)
+  expect(apply(sim, 1, { type: 'build', building: 'spaceport', ...site, builders: [builder, other] })).toBe(true)
+  const target = siteAt(sim, site.x, site.y)!
+  put(sim.world.get(target, Inventory)!, 'metal', BUILDINGS.spaceport.materials!.metal! - 7)
+  for (const id of [builder, other]) put(sim.world.get(id, Inventory)!, 'metal', 5)
+  fetchMaterials(sim)
+  expect(incomingTo(sim, target, 'metal')).toBe(7)
+})
+
+test('частичная разгрузка строителя уменьшает обещанный остаток и переживает сохранение', () => {
+  const { sim, builder, site } = start()
+  expect(apply(sim, 1, { type: 'build', building: 'spaceport', ...site, builders: [builder] })).toBe(true)
+  const target = siteAt(sim, site.x, site.y)!
+  put(sim.world.get(builder, Inventory)!, 'metal', 5)
+  sim.world.set(builder, Position, { x: site.x - 0.5, y: site.y + 0.5 })
+  sim.world.add(builder, Fetch({ from: -1, to: target, resource: 'metal', amount: 2, full: true }))
+  fetchMaterials(sim)
+  const unloaded = amountOf(sim.world.get(target, Inventory)!, 'metal')
+  expect(unloaded).toBeGreaterThan(0)
+  expect(unloaded).toBeLessThan(2)
+  const loaded = createSim(throughJson(sim.save()))
+  expect(incomingTo(loaded, target, 'metal')).toBeCloseTo(2 - unloaded)
+})
 
 test('строитель сам возит материал со склада на свою стройку, рейсами по кузову, и достраивает её', () => {
   const { sim, builder, yard, site } = start()
@@ -109,4 +138,24 @@ test('поручение строителя переживает сохране�
   expect(fetch).toBeDefined()
   const copy = createSim(throughJson(sim.save()))
   expect(copy.world.get(builder, Fetch)).toEqual(fetch!)
+})
+
+test('передача гружёного строителя снимает поручение прежней стройки и сохраняет груз', () => {
+  const { sim, builder, yard, site } = start()
+  addCredits(sim, 2, 0)
+  offerAlliance(sim, 1, 2)
+  expect(offerAlliance(sim, 2, 1)).toBe('allied')
+  sim.send(1, { type: 'build', building: 'spaceport', ...site, builders: [builder] })
+  for (let i = 0; i < 1200 && !sim.world.get(builder, Fetch)?.full; i++) sim.advance(TICK)
+  const building = siteAt(sim, site.x, site.y)!
+  const cargo = amountOf(sim.world.get(builder, Inventory)!, 'metal')
+  expect(cargo).toBeGreaterThan(0)
+  expect(incomingTo(sim, building, 'metal')).toBeCloseTo(cargo)
+  expect(apply(sim, 1, { type: 'gift', units: [builder], to: 2 })).toBe(true)
+  expect(sim.world.get(builder, Owner)?.player).toBe(2)
+  expect(sim.world.has(builder, Fetch)).toBe(false)
+  expect(sim.world.has(builder, Builds)).toBe(false)
+  expect(incomingTo(sim, building, 'metal')).toBe(0)
+  expect(amountOf(sim.world.get(builder, Inventory)!, 'metal')).toBeCloseTo(cargo)
+  expect(amountOf(sim.world.get(yard, Inventory)!, 'metal') + cargo).toBeCloseTo(50)
 })

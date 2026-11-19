@@ -1,4 +1,4 @@
-import { loop, type Noises } from './flight'
+import { loop, type NoiseBuffer } from './flight'
 import { random, type DistantName } from './synth'
 
 /**
@@ -133,7 +133,7 @@ export interface Ambience {
 export function createAmbience(
   context: BaseAudioContext,
   output: AudioNode,
-  noises: Noises,
+  noise: NoiseBuffer,
   impulse: AudioBuffer,
   distant: Map<DistantName, AudioBuffer[]>,
 ): Ambience {
@@ -167,14 +167,14 @@ export function createAmbience(
   // Ветер — бурый шум, у которого порывами то открываются, то закрываются верха.
   const windFilter = filter('lowpass', 400)
   const windGain = gain()
-  loop(context, noises.brown, 0).connect(windFilter).connect(windGain).connect(bus)
+  loop(context, noise('brown'), 0).connect(windFilter).connect(windGain).connect(bus)
 
   // Гулы — розовый шум сквозь узкую полосу: ветер воет в пустых коробках зданий.
   const howls = HOWLS.map((howl, i) => {
     const band = filter('bandpass', howl.frequency, howl.q)
     const level = gain()
     const panner = context.createStereoPanner()
-    loop(context, noises.pink, 2.1 + i * 3.3).connect(band).connect(level).connect(panner)
+    loop(context, noise('pink'), 2.1 + i * 3.3).connect(band).connect(level).connect(panner)
     panner.connect(bus)
     panner.connect(reverb)
     return { ...howl, band, level, panner }
@@ -182,7 +182,7 @@ export function createAmbience(
 
   // Шорох непогоды — белый шум без низов и самых верхов: песок по железу или дождь.
   const hissGain = gain()
-  loop(context, noises.white, 0.7).connect(filter('highpass', 1500)).connect(filter('lowpass', 6500)).connect(hissGain).connect(bus)
+  loop(context, noise('white'), 0.7).connect(filter('highpass', 1500)).connect(filter('lowpass', 6500)).connect(hissGain).connect(bus)
 
   // Подложка: ноты всплывают и тают, сквозь мягкий фильтр, в основном через эхо.
   const padFilter = filter('lowpass', 900)

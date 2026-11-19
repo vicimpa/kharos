@@ -2,7 +2,7 @@
 // сеть, настройки, об игре. Перенесено со страницы (packages/client/src/ui/Menu.tsx) как было: те же окна, поля и кнопки.
 
 import { createMenuMusic, type MenuMusic } from '../../audio/music'
-import { createSlot, deleteSave, exportSave, importSave, listSaves, renameSave, storeSave, type SaveSlot } from '../../game/storage'
+import { createSlot, deleteSave, exportSave, importSave, listSaves, renameSave, storeSave, slotHasFile, type SaveSlot } from '../../game/storage'
 import { t, currentLang, type Key } from '@kharos/i18n'
 import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
 import { DEFAULT_CONFIG, PEAK_RADIUS_LIMIT, type GeneratorConfig } from '@kharos/shared/terrain'
@@ -89,7 +89,7 @@ const knobValue = (knob: Knob, config: GeneratorConfig) => Math.max(0, Math.min(
 /** Отличия местности от генератора по умолчанию, без зерна: их и хранит слот. */
 function generatorChanges(config: GeneratorConfig) {
   const changes: Partial<GeneratorConfig> = {}
-  for (const key of Object.keys(DEFAULT_CONFIG) as (keyof GeneratorConfig)[]) if (key !== 'seed' && config[key] !== DEFAULT_CONFIG[key]) Object.assign(changes, { [key]: config[key] })
+  for (const key of Object.keys(DEFAULT_CONFIG) as (keyof typeof DEFAULT_CONFIG)[]) if (key !== 'seed' && config[key] !== DEFAULT_CONFIG[key]) changes[key] = config[key]
   return changes
 }
 
@@ -169,6 +169,7 @@ export interface Menu {
 /** Главное меню. play — начать игру (или редактор) с этим запуском. */
 export function createMenu(play: (launch: Launch) => void): Menu {
   let screen: Screen = 'main'
+  const removing = new Set<string>()
   let saves = listSaves()
   const refresh = () => (saves = listSaves())
   const home = () => (screen = 'main')
@@ -202,11 +203,11 @@ export function createMenu(play: (launch: Launch) => void): Menu {
 
   const open = (next: Screen) => {
     screen = next
+    error = ''
     if (next === 'new') game = fresh()
     if (next === 'world') world = freshWorld()
     if (next === 'saves') {
       refresh()
-      error = ''
       confirming = null
       renaming = null
     }
@@ -279,6 +280,7 @@ export function createMenu(play: (launch: Launch) => void): Menu {
     const back = menuWindow(ui, { id: 'menu:new', title: t('menu.newGame'), width, anchor, back: t('common.back'), actions: () => {
       if (menuButton(ui, 'menu:new:start', t('menu.start'), { primary: true })) start = true
     } }, () => {
+      if (error) ui.text(error, { color: COLORS.bad, wrap: true })
       const fields = () => ui.box({ direction: 'column', align: 'stretch', gap: 10, width: form }, () => {
         above(ui, t('menu.name'), () => {
           const name = textField(ui, 'menu:new:name', game.name, { maxLength: 40 })
@@ -336,7 +338,11 @@ export function createMenu(play: (launch: Launch) => void): Menu {
     if (back) home()
     if (start) {
       const changes = generatorChanges(game.generator)
-      play({ kind: 'save', slot: createSlot(game.name.trim() || t('menu.gameName', { number: saves.length + 1 }), game.size, game.generator.seed, game.weather, Object.keys(changes).length ? changes : undefined) })
+      try {
+        play({ kind: 'save', slot: createSlot(game.name.trim() || t('menu.gameName', { number: saves.length + 1 }), game.size, game.generator.seed, game.weather, Object.keys(changes).length ? changes : undefined) })
+      } catch (reason) {
+        error = reason instanceof Error ? reason.message : String(reason)
+      }
     }
   }
 
@@ -360,16 +366,29 @@ export function createMenu(play: (launch: Launch) => void): Menu {
       world.busy = true
       const config: GeneratorConfig = { ...world.generator, ...(world.blank && { blank: true }) }
       const changes = generatorChanges(config)
-      const slot = createSlot(world.name.trim() || t('menu.mapName', { number: saves.length + 1 }), world.width, config.seed, undefined, Object.keys(changes).length ? changes : undefined, world.height)
-      // В редактор — мир без игроков, сохранённый сразу; в игру — его заведёт воркер со стартовым набором.
-      if (edit) await storeSave(slot.id, createSim({ generator: config, size: world.width, height: world.height }).save())
-      play({ kind: edit ? 'editor' : 'save', slot: listSaves().find((other) => other.id === slot.id) ?? slot } as Launch)
+      let slot: SaveSlot | undefined
+      try {
+        slot = createSlot(world.name.trim() || t('menu.mapName', { number: saves.length + 1 }), world.width, config.seed, undefined, Object.keys(changes).length ? changes : undefined, world.height)
+        // Редактор открывает пустой мир, игре стартовый набор выдаст воркер.
+        if (edit) await storeSave(slot.id, createSim({ generator: config, size: world.width, height: world.height }).save())
+        play(edit ? { kind: 'editor', slot } : { kind: 'save', slot })
+      } catch (reason) {
+        world.busy = false
+        error = reason instanceof Error ? reason.message : String(reason)
+        if (slot) {
+          try { await deleteSave(slot.id) } catch {
+            // Доступ к индексу мог пропасть уже после создания слота. Исходная ошибка видна в окне.
+            refresh()
+          }
+        }
+      }
     }
     const anchor = place(ui, width)
     const back = menuWindow(ui, { id: 'menu:world', title: t('menu.newMap'), width, anchor, back: t('common.back'), actions: () => {
       if (menuButton(ui, 'menu:world:play', t('common.play'), { disabled: world.busy })) void create(false)
       if (menuButton(ui, 'menu:world:edit', t('menu.toEditor'), { primary: true, disabled: world.busy })) void create(true)
     } }, () => {
+      if (error) ui.text(error, { color: COLORS.bad, wrap: true })
       const fields = () => ui.box({ direction: 'column', align: 'stretch', gap: 10, width: form }, () => {
         above(ui, t('menu.name'), () => {
           world.name = textField(ui, 'menu:world:name', world.name, { maxLength: 40 }).value
@@ -446,29 +465,42 @@ export function createMenu(play: (launch: Launch) => void): Menu {
           const field = textField(ui, `${id}:name`, renaming.name, { width: width - 24, maxLength: 40, focus: true })
           renaming.name = field.value
           if (field.keys.includes('Enter') && renaming.name.trim()) {
-            renameSave(slot.id, renaming.name.trim())
-            renaming = null
-            refresh()
+            try {
+              renameSave(slot.id, renaming.name.trim())
+              renaming = null
+              error = ''
+              refresh()
+            } catch (reason) {
+              error = reason instanceof Error ? reason.message : String(reason)
+            }
           } else if (field.keys.includes('Escape') || field.keys.includes('Blur')) renaming = null
         } else ui.text(slot.name, { color: COLORS.bright, wrap: true })
         const size = slot.height && slot.height !== slot.size ? `${slot.size}×${slot.height}` : slot.size
         ui.text(`${date(slot.updated)} · ${playtime(slot.tick)} · ${t('menu.mapOf', { size })} · ${t('menu.seedOf', { seed: slot.seed })}`, { font: 'small', color: COLORS.muted, wrap: true })
       })
+      const busy = !!slot.deleting || removing.has(slot.id)
       ui.box({ direction: 'row', gap: 6, wrap: true }, () => {
-        if (menuButton(ui, `${id}:play`, t('common.play'), { primary: true })) play({ kind: 'save', slot })
-        if (menuButton(ui, `${id}:editor`, t('menu.editor'), { disabled: slot.updated === slot.created, tip: t('menu.editorTip') })) play({ kind: 'editor', slot })
-        if (menuButton(ui, `${id}:rename`, t('menu.rename'))) renaming = { id: slot.id, name: slot.name }
-        if (menuButton(ui, `${id}:file`, t('menu.file'), { tip: t('menu.fileTip') })) {
+        if (menuButton(ui, `${id}:play`, t('common.play'), { primary: true, disabled: busy })) play({ kind: 'save', slot })
+        if (menuButton(ui, `${id}:editor`, t('menu.editor'), { disabled: busy || !slotHasFile(slot), tip: t('menu.editorTip') })) play({ kind: 'editor', slot })
+        if (menuButton(ui, `${id}:rename`, t('menu.rename'), { disabled: busy })) renaming = { id: slot.id, name: slot.name }
+        if (menuButton(ui, `${id}:file`, t('menu.file'), { disabled: busy, tip: t('menu.fileTip') })) {
           void exportSave(slot.id).then((file) => {
             if (file) download(`${slot.name}.kharos`, file)
             else error = t('menu.notSavedYet')
-          })
+          }).catch((reason: unknown) => { error = reason instanceof Error ? reason.message : String(reason) })
         }
-        if (confirming === slot.id) {
-          if (menuButton(ui, `${id}:sure`, t('menu.sure'), { danger: true })) {
-            deleteSave(slot.id)
-            confirming = null
-            refresh()
+        if (confirming === slot.id || slot.deleting) {
+          if (menuButton(ui, `${id}:sure`, t('menu.sure'), { danger: true, disabled: removing.has(slot.id) })) {
+            removing.add(slot.id)
+            void deleteSave(slot.id).then(() => {
+              confirming = null
+              error = ''
+            }).catch((reason: unknown) => {
+              error = reason instanceof Error ? reason.message : String(reason)
+            }).finally(() => {
+              removing.delete(slot.id)
+              refresh()
+            })
           }
         } else if (menuButton(ui, `${id}:remove`, t('menu.remove'))) confirming = slot.id
       })

@@ -1,5 +1,5 @@
 import type { Entity, World } from '@kharos/ecs'
-import { BUILDINGS, CORE, UNDERGROUND_REACH, buildingSpec, type BuildingSpec, type BuildingType } from './buildings'
+import { BUILDINGS, CORE, UNDERGROUND_REACH, buildingSpec, canPlace, type BuildingSpec, type BuildingType } from './buildings'
 import { Building, Inventory, Owner, Position, Site } from './components'
 import type { Sim } from './sim'
 
@@ -219,7 +219,7 @@ function computeZones(sim: Sim): Map<number, Zone[]> {
  * Соседи здания по сторонам основания: здания, что занимают тайлы вплотную к нему слева, справа, сверху и снизу,
  * каждое один раз. По углу соседом не считаются.
  */
-export function neighbours(sim: Sim, entity: Entity, position: { x: number; y: number }, type: BuildingType): Entity[] {
+function neighbours(sim: Sim, entity: Entity, position: { x: number; y: number }, type: BuildingType): Entity[] {
   const { width, height } = BUILDINGS[type]
   const found: Entity[] = []
   const see = (x: number, y: number) => {
@@ -332,4 +332,10 @@ export function inForeignZone(sim: Sim, player: number, x: number, y: number, wi
     }
   }
   return false
+}
+
+/** Основание главного здания должно целиком помещаться на площадке и не пересекать чужую зону. */
+export function canSettle(sim: Sim, player: number, x: number, y: number) {
+  const { width, height } = BUILDINGS[CORE]
+  return canPlace(sim, CORE, x, y) && !inForeignZone(sim, player, x, y, width, height)
 }

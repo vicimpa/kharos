@@ -4,10 +4,14 @@ import { graphics } from '../render/graphics'
 import type { Pass } from '../render/renderer'
 import { TEXELS_PER_TILE, blitTexelGrid, createBlitProgram, createTexelGrid, fitTexelGrid } from '../render/texelGrid'
 import { WINDOW, wrap, type LandWindow } from './landWindow'
+import { MAP_FRAGMENT_HEADER } from './mapShader'
 import fragment from './terrain.frag?raw'
 
-/** Сколько раз в секунду шагает анимация болот. Должно совпадать с ней в terrain.frag. */
+/** Сколько раз в секунду шагает анимация болот. */
 const SWAMP_FPS = 5
+/** Масштаб, при котором сглаживание земли уступает отрисовке в сетке текселей. */
+const CLOSE_FROM = 2
+const TERRAIN_FRAGMENT = MAP_FRAGMENT_HEADER + `const float SMOOTH_BELOW_PIXELS = float(${CLOSE_FROM});\n` + fragment
 /** Сколько точек усредняется в пикселе издалека на каждом уровне детализации земли. */
 const SAMPLES = [1, 2, 4]
 
@@ -25,7 +29,7 @@ const GRID = `
  * шаг анимации болот те же: стоящая камера почти ничего не стоит.
  */
 export function createTerrainPass(gl: WebGL2RenderingContext, scene: Scene, landWindow: LandWindow): Pass {
-  const program = createProgram(gl, SCREEN_VERTEX, fragment)
+  const program = createProgram(gl, SCREEN_VERTEX, TERRAIN_FRAGMENT)
   const blit = createBlitProgram(gl, GRID, 'uniform vec2 uCamera; uniform float uZoom; uniform float uGrid;')
   const target = createTarget(gl)
   const grid = createTexelGrid()
@@ -45,7 +49,7 @@ export function createTerrainPass(gl: WebGL2RenderingContext, scene: Scene, land
       uniforms.uDunes[2] = duneMargin
 
       // Тексель мельче двух пикселей экрана шейдер усредняет по нескольким точкам пикселя — там карта в пикселях экрана.
-      fitTexelGrid(grid, frame, 2)
+      fitTexelGrid(grid, frame, CLOSE_FROM)
       uniforms.uCamera[0] = wrap(grid.centerX, WINDOW)
       uniforms.uCamera[1] = wrap(grid.centerY, WINDOW)
       uniforms.uScreenSize[0] = grid.close ? grid.width : frame.width
@@ -71,8 +75,6 @@ export function createTerrainPass(gl: WebGL2RenderingContext, scene: Scene, land
       blitTexelGrid(gl, blit, grid, frame, target.texture, blitUniforms)
     },
     destroy() {
-      program.destroy()
-      blit.destroy()
       target.destroy()
     },
   }

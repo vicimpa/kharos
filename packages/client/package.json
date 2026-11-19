@@ -11,7 +11,6 @@
     "./style.css": "./src/style.css"
   },
   "dependencies": {
-    "@kharos/data": "*",
     "@kharos/ecs": "*",
     "@kharos/host": "*",
     "@kharos/i18n": "*",

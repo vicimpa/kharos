@@ -1,11 +1,10 @@
 import type { Entity, Time } from '@kharos/ecs'
-import { isReady, isSwitchable } from './buildings'
+import { isStore, isReady, isSwitchable } from './buildings'
 import { Assembly, Building, Hauler, Inventory, Off, Owner, Site } from './components'
 import { powerSupply } from './income'
 import { amountOf, put, roomFor, take } from './inventory'
 import { entriesOf, productSpec, totalOf, type Product, type Resource } from './resources'
 import type { Sim } from './sim'
-import { isStore } from './trade'
 import { zonesOf, type Zone } from './zones'
 
 /**
@@ -84,7 +83,7 @@ export function assemble(sim: Sim, time: Time) {
  * Сколько изделия уже есть у зоны цеха: в хранилищах и на складах всех её цехов, а ещё в кузовах грузовиков
  * игрока. Цех вне зон считает только свой склад и грузовики.
  */
-export function stockedIn(sim: Sim, zones: readonly Zone[], entity: Entity, product: Product) {
+function stockedIn(sim: Sim, zones: readonly Zone[], entity: Entity, product: Product) {
   const { world } = sim
   const zone = zones.find((item) => item.buildings.includes(entity))
   let total = 0

@@ -1,16 +1,18 @@
 import type { Entity, Time } from '@kharos/ecs'
 import { tileKey } from '@kharos/shared/terrain'
-import { BUILDINGS, buildingSpec, missingBuildings, type BuildingType } from './buildings'
+import { buildingSpec, missingBuildings, type BuildingType } from './buildings'
 import { isOwn, ownerOf } from './common'
 import { Building, Converting, Inventory, Owner, Position, Producer, Site, Unit } from './components'
 import { addCredits, pay, reward } from './economy'
 import { powerSupply } from './income'
-import { put, take } from './inventory'
-import { missingFor } from './logistics'
+import { unloadCargo } from './drops'
+import { take } from './inventory'
+import { MAX_UNIT_RADIUS } from './unitTypes'
+import { missingFor } from './cargoRequests'
 import { hasResearch, type Topic } from './topics'
 import { entriesOf } from './resources'
 import type { Sim } from './sim'
-import { SUPPLY, UNITS, freeTilesNear, orderGroupMove, spawnUnit, unitSpec, type UnitType } from './units'
+import { SUPPLY, UNITS, canStand, flies, onFoot, orderGroupMove, spawnUnit, unitSpec, type UnitType } from './units'
 
 const NOTHING: UnitType[] = []
 
@@ -40,9 +42,6 @@ export function missingResearch(sim: Sim, player: number, unit: UnitType): Topic
 
 /** Сколько заказов помещается в очередь. */
 export const QUEUE_LIMIT = 5
-
-/** Среди скольких ближайших тайлов ищется свободный выход для готового юнита. */
-const EXIT_CANDIDATES = 24
 
 /** Сколько места в лимите армии занято у игрока: его юниты и заказы во всех его очередях, см. Rules.armyLimit. */
 export function armyOf(sim: Sim, player: number) {
@@ -84,8 +83,7 @@ export function cancelUnit(sim: Sim, player: number, entity: Entity) {
   if (!producer.queue.length) producer.progress = 0
   addCredits(sim, player, UNITS[unit].cost)
   // Начатый заказ уже забрал материалы: они возвращаются на склад производителя.
-  const inventory = sim.world.get(entity, Inventory)
-  if (started && inventory) for (const [resource, amount] of entriesOf(unitSpec(unit).materials ?? {})) put(inventory, resource, amount)
+  if (started) unloadCargo(sim, entity, unitSpec(unit).materials ?? {})
   return true
 }
 
@@ -96,31 +94,99 @@ export function cancelUnit(sim: Sim, player: number, entity: Entity) {
 export function refundQueue(sim: Sim, player: number, entity: Entity) {
   const producer = sim.world.get(entity, Producer)
   if (!producer?.queue.length) return
-  const inventory = sim.world.get(entity, Inventory)
-  if (producer.progress > 0 && inventory) for (const [resource, amount] of entriesOf(unitSpec(producer.queue[0]).materials ?? {})) put(inventory, resource, amount)
+  if (producer.progress > 0) unloadCargo(sim, entity, unitSpec(producer.queue[0]).materials ?? {})
   for (const unit of producer.queue) addCredits(sim, player, UNITS[unit].cost)
   producer.queue.length = 0
   producer.progress = 0
 }
 
-/** Тайл, вокруг которого появляются произведённые юниты: центр здания или место машины. */
-function exitOf(sim: Sim, entity: Entity) {
-  const position = sim.world.get(entity, Position)!
-  const building = sim.world.get(entity, Building)
-  if (!building) return { x: Math.floor(position.x), y: Math.floor(position.y) }
-  const { width, height } = BUILDINGS[building.type]
-  return { x: position.x + Math.floor(width / 2), y: position.y + Math.floor(height / 2) }
+interface Exit {
+  x: number
+  y: number
+  radius: number
+  air: boolean
+  blocked: boolean
 }
 
-/** Ближайший к точке проходимый тайл, в котором не стоит другой юнит; сама точка не в счёт. */
-function emptyTileNear(sim: Sim, x: number, y: number) {
-  const taken = new Set<number>()
-  for (const [, position] of sim.world.query(Position, Unit)) taken.add(tileKey(Math.floor(position.x), Math.floor(position.y)))
-  const tiles = freeTilesNear(sim, x, y, EXIT_CANDIDATES, 1)
-  for (let i = 0; i < tiles.length; i += 2) {
-    if (!taken.has(tileKey(tiles[i], tiles[i + 1]))) return { x: tiles[i], y: tiles[i + 1] }
+/** Тайлы выхода хранятся в ячейках 4×4. Проверяем только ячейки, которых может достать юнит. */
+const EXIT_CELL = 4
+
+/** Готовые заказы выпускаются в порядке очередей ECS. Каждый вышедший занимает место в этом же тике. */
+function releaseUnits(sim: Sim, ready: Entity[]) {
+  const { world } = sim
+  const cells = new Map<number, Exit[]>()
+  let open = 0
+  const exits = ready.map(entity => {
+    const { x, y } = world.get(entity, Position)!
+    const { width, height } = buildingSpec(world.get(entity, Building)!.type)
+    const type = world.get(entity, Producer)!.queue[0]
+    const radius = UNITS[type].radius
+    const air = flies(type)
+    const foot = onFoot(type)
+    const candidates: Exit[] = []
+    const add = (x: number, y: number) => {
+      if (!canStand(sim, air, x, y, foot)) return
+      const tile = { x, y, radius, air, blocked: false }
+      candidates.push(tile)
+      open++
+      const key = tileKey(Math.floor(x / EXIT_CELL), Math.floor(y / EXIT_CELL))
+      const cell = cells.get(key)
+      if (cell) cell.push(tile)
+      else cells.set(key, [tile])
+    }
+    for (let dx = 0; dx < width; dx++) {
+      add(x + dx, y - 1)
+      add(x + dx, y + height)
+    }
+    for (let dy = 0; dy < height; dy++) {
+      add(x - 1, y + dy)
+      add(x + width, y + dy)
+    }
+    return { entity, candidates }
+  })
+  if (!open) return
+
+  const occupy = (x: number, y: number, type: UnitType) => {
+    const radius = UNITS[type].radius
+    const air = flies(type)
+    const reach = radius + MAX_UNIT_RADIUS
+    const left = Math.floor((x - reach) / EXIT_CELL)
+    const right = Math.floor((x + reach) / EXIT_CELL)
+    const bottom = Math.floor((y + reach) / EXIT_CELL)
+    for (let cy = Math.floor((y - reach) / EXIT_CELL); cy <= bottom; cy++) {
+      for (let cx = left; cx <= right; cx++) {
+        const candidates = cells.get(tileKey(cx, cy))
+        if (!candidates) continue
+        for (const tile of candidates) {
+          if (tile.blocked || tile.air !== air) continue
+          const dx = tile.x + 0.5 - x
+          const dy = tile.y + 0.5 - y
+          const clearance = radius + tile.radius
+          if (dx * dx + dy * dy < clearance * clearance) {
+            tile.blocked = true
+            open--
+          }
+        }
+      }
+    }
   }
-  return undefined
+  // Идущие тоже занимают место. Воздушный и наземный слои независимы.
+  for (const [, position, unit] of world.query(Position, Unit)) {
+    occupy(position.x, position.y, unit.type)
+    if (!open) return
+  }
+  for (const { entity, candidates } of exits) {
+    const tile = candidates.find(exit => !exit.blocked)
+    if (!tile) continue
+    const producer = world.get(entity, Producer)!
+    const type = producer.queue.shift()!
+    const player = ownerOf(sim, entity)
+    const unit = spawnUnit(sim, type, player, tile.x, tile.y)
+    occupy(tile.x + 0.5, tile.y + 0.5, type)
+    if (producer.rally.length) orderGroupMove(sim, [unit], producer.rally[0], producer.rally[1])
+    reward(sim, player, 'unit')
+    producer.progress = 0
+  }
 }
 
 /** Раз в тик: продвигает производство и выпускает готовых юнитов рядом с производителем. */
@@ -158,17 +224,5 @@ export function produceUnits(sim: Sim, time: Time) {
   }
 
   // Юниты создаются после обхода: во время него состав мира менять нельзя.
-  for (const entity of ready) {
-    const producer = world.get(entity, Producer)!
-    const exit = exitOf(sim, entity)
-    const tile = emptyTileNear(sim, exit.x, exit.y)
-    // Выйти некуда — готовый юнит ждёт внутри, очередь стоит.
-    if (!tile) continue
-    const player = ownerOf(sim, entity)
-    const unit = spawnUnit(sim, producer.queue.shift()!, player, tile.x, tile.y)
-    // Есть точка сбора — готовый едет туда, на свободное место рядом с ней.
-    if (producer.rally.length) orderGroupMove(sim, [unit], producer.rally[0], producer.rally[1])
-    reward(sim, player, 'unit')
-    producer.progress = 0
-  }
+  if (ready.length) releaseUnits(sim, ready)
 }

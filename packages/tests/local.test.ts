@@ -14,10 +14,12 @@ const battle = DEFAULT_SETTINGS.battle
 /** Вкладка, подключённая к локальному серверу: сообщения ходят так же, как через postMessage. */
 function tab(server: LocalServer, save: SimSave | null = null, mode: 'play' | 'battle' = 'play') {
   const saves: SimSave[] = []
+  let received = 0
   let sim: Replica | undefined
   const port: LocalPort = {
     onmessage: null,
     postMessage(data) {
+      received++
       if (typeof data !== 'string' && !(data instanceof Uint8Array)) return void saves.push((data as LocalNotice).save)
       const message = decodeServer(data)
       if (sim) sim.receive(message)
@@ -28,7 +30,7 @@ function tab(server: LocalServer, save: SimSave | null = null, mode: 'play' | 'b
   const control = (message: LocalControl) => port.onmessage!({ data: message })
   control({ type: 'start', options, mode, battle, save })
   sim!.advance(0)
-  return { sim: sim!, saves, control }
+  return { sim: sim!, saves, control, get received() { return received } }
 }
 
 /** Массив строки обхода один на весь обход — собираем сущности сразу, а не переиспользованные строки. */
@@ -139,4 +141,77 @@ test('вошедший в слот без игроков получает мир
   addCredits(sim, 7, 100)
   back.control({ type: 'reload', save: sim.save() })
   expect(creditsOf(server.host!.sim, 7)).toBe(600)
+})
+
+test('сохранение и уход в тот же тик включают только что принятый приказ', () => {
+  for (const type of ['save', 'leave'] as const) {
+    const server = createLocalServer()
+    const { sim, saves, control } = tab(server)
+    const [unit] = units(sim)
+    sim.send(1, { type: 'scuttle', units: [unit] })
+    control({ type })
+    server.advance(STEP)
+    expect(saves).toHaveLength(1)
+    expect(saves[0].world.entities.some(([id]) => id === unit)).toBe(false)
+  }
+})
+
+test('BFCache останавливает одиночную игру после последнего приказа и продолжает её с того же тика', () => {
+  const server = createLocalServer()
+  const first = tab(server)
+  const [unit] = units(first.sim)
+  first.sim.send(1, { type: 'scuttle', units: [unit] })
+  first.control({ type: 'suspend' })
+  first.control({ type: 'suspend' })
+  expect(server.host!.peers).toBe(0)
+  expect(first.saves).toHaveLength(1)
+  const save = first.saves[0]
+  expect(save.world.entities.some(([id]) => id === unit)).toBe(false)
+  for (let n = 0; n < 100; n++) server.advance(STEP)
+  expect(server.host!.sim.time.tick).toBe(save.tick)
+  first.control({ type: 'resume', sequence: 1 })
+  first.control({ type: 'resume', sequence: 1 })
+  expect(server.host!.peers).toBe(1)
+  first.sim.advance(0)
+  expect(first.sim.time.tick).toBe(save.tick)
+  expect(units(first.sim)).not.toContain(unit)
+})
+
+test('вкладка в BFCache освобождает peer, активная пишет сохранение, возврат получает изменения за время отсутствия', () => {
+  const server = createLocalServer()
+  const first = tab(server)
+  const other = tab(server)
+  const received = first.received
+  first.control({ type: 'save' })
+  first.control({ type: 'suspend' })
+  expect(server.host!.peers).toBe(1)
+  expect(other.saves).toHaveLength(1)
+  const [unit] = units(other.sim)
+  other.sim.send(1, { type: 'scuttle', units: [unit] })
+  for (let n = 0; n < 120; n++) server.advance(STEP)
+  expect(other.saves).toHaveLength(2)
+  expect(first.received).toBe(received)
+  first.control({ type: 'resume', sequence: 1 })
+  first.sim.advance(0)
+  expect(units(first.sim)).not.toContain(unit)
+  expect(server.host!.peers).toBe(2)
+  first.control({ type: 'suspend' })
+  other.control({ type: 'leave' })
+  expect(server.host!.peers).toBe(0)
+})
+
+test('новая вкладка со старым файлом продолжает приостановленный мир, а явная правка редактора применяется', () => {
+  const server = createLocalServer()
+  const first = tab(server)
+  const old = server.host!.sim.save()
+  const [unit] = units(first.sim)
+  first.sim.send(1, { type: 'scuttle', units: [unit] })
+  first.control({ type: 'suspend' })
+  const next = tab(server, old)
+  expect(units(next.sim)).not.toContain(unit)
+  next.control({ type: 'suspend' })
+  first.control({ type: 'reload', save: old })
+  first.control({ type: 'resume', sequence: 1 })
+  first.sim.advance(0)
+  expect(units(first.sim)).toContain(unit)
 })

@@ -6,30 +6,20 @@
  * ждут loadLang. Русский словарь — исходный: по нему выводится тип ключей, а остальные обязаны повторить каждую его
  * строку и её подстановки — это проверяет tests/i18n.test.ts.
  */
-export type Lang = 'ru' | 'en' | 'es' | 'fr' | 'de' | 'pt' | 'uk' | 'uz'
+const languages = [
+  { lang: 'ru', name: 'Русский', load: () => import('./ru.json') },
+  { lang: 'en', name: 'English', load: () => import('./en.json') },
+  { lang: 'es', name: 'Español', load: () => import('./es.json') },
+  { lang: 'fr', name: 'Français', load: () => import('./fr.json') },
+  { lang: 'de', name: 'Deutsch', load: () => import('./de.json') },
+  { lang: 'pt', name: 'Português', load: () => import('./pt.json') },
+  { lang: 'uk', name: 'Українська', load: () => import('./uk.json') },
+  { lang: 'uz', name: "O'zbekcha", load: () => import('./uz.json') },
+] as const
+export type Lang = typeof languages[number]['lang']
 
-/** Языки с названиями на них самих: список в настройках читается, пока словарь ещё не загружен. */
-export const LANGS: readonly { lang: Lang; name: string }[] = [
-  { lang: 'ru', name: 'Русский' },
-  { lang: 'en', name: 'English' },
-  { lang: 'es', name: 'Español' },
-  { lang: 'fr', name: 'Français' },
-  { lang: 'de', name: 'Deutsch' },
-  { lang: 'pt', name: 'Português' },
-  { lang: 'uk', name: 'Українська' },
-  { lang: 'uz', name: "O'zbekcha" },
-]
-
-const LOADERS: Record<Lang, () => Promise<{ default: unknown }>> = {
-  ru: () => import('./ru.json'),
-  en: () => import('./en.json'),
-  es: () => import('./es.json'),
-  fr: () => import('./fr.json'),
-  de: () => import('./de.json'),
-  pt: () => import('./pt.json'),
-  uk: () => import('./uk.json'),
-  uz: () => import('./uz.json'),
-}
+/** Названия доступны до загрузки словаря. Порядок задаёт меню языка. */
+export const LANGS: readonly { lang: Lang; name: string }[] = languages
 
 type Dict = typeof import('./ru.json')
 type Paths<T, P extends string = ''> = { [K in keyof T & string]: T[K] extends string ? `${P}${K}` : Paths<T[K], `${P}${K}.`> }[keyof T & string]
@@ -46,12 +36,11 @@ const page = globalThis as {
   document?: { documentElement: { lang: string } }
 }
 
-const isLang = (value: unknown): value is Lang => LANGS.some(({ lang }) => lang === value)
+export const isLang = (value: unknown): value is Lang => languages.some(entry => entry.lang === value)
 
 let current: Lang = 'ru'
 /** Строки текущего языка по ключу. */
 let strings = new Map<string, string>()
-const listeners = new Set<() => void>()
 
 const flatten = (dict: object, prefix = '', out = new Map<string, string>()) => {
   for (const [key, value] of Object.entries(dict)) {
@@ -78,13 +67,14 @@ export function preferredLang(): Lang {
 
 export const currentLang = () => current
 
-/** Загружает словарь языка и делает его текущим. Подписчики onLang узнают, что строки поменялись. */
+/** Загружает словарь языка и делает его текущим. */
 export async function loadLang(lang: Lang): Promise<void> {
-  const dict = (await LOADERS[lang]()).default
-  strings = flatten(dict as object)
+  const entry = languages.find(entry => entry.lang === lang)
+  if (!entry) throw new RangeError(`Неизвестный язык: ${lang}`)
+  const dict = (await entry.load()).default
+  strings = flatten(dict)
   current = lang
   if (page.document) page.document.documentElement.lang = lang
-  for (const listener of [...listeners]) listener()
 }
 
 /** Язык по выбору игрока: загружается и запоминается. */
@@ -95,12 +85,6 @@ export async function chooseLang(lang: Lang): Promise<void> {
   } catch {
     // Без хранилища выбор живёт до перезагрузки.
   }
-}
-
-/** Зовёт listener, когда язык поменялся; возвращает отписку. */
-export function onLang(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
 }
 
 /** Есть ли такая строка в словаре: для ключей, собранных из того, что пришло по сети. */

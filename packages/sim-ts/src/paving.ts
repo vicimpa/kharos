@@ -1,37 +1,20 @@
 import type { Entity } from '@kharos/ecs'
 import { Terrain, isCliffFoot, isPassable, terrainAt, tileKey } from '@kharos/shared/terrain'
-import { BUILDINGS, CORE, siteAt, type BuildingType } from './buildings'
+import { BUILDINGS, CORE, siteAt } from './buildings'
 import { isOwn } from './common'
 import { Building, Owner, Pave, Position, Repair, Site, Unit } from './components'
-import { assignBuilders, cancelBuild, demolish, workTicks } from './construction'
+import { cancelBuild, demolish } from './construction'
+import { PAVE_LIMIT, assignBuilders, paveCost, workTicks } from './worksites'
 import { pipeAt } from './piping'
 import { cancelDig } from './earthworks'
 import { addCredits, pay } from './economy'
 import type { Sim } from './sim'
 import { inForeignZone } from './zones'
 import { PAVE_RESEARCH, hasResearch } from './topics'
-import { NO_PAVE, PAVE_KINDS, isPaved, paveKindOf, paveOwnerOf, type PaveKind } from './paved'
+import { NO_PAVE, PAVE_KINDS, paveKindOf, paveOwnerOf, type PaveKind } from './paved'
 
-export { FOUNDATION_SPEED, NO_PAVE, PAVE_KINDS, ROAD_SPEED, createPaving, isPaved, paveCode, paveKindOf, paveOwnerAt, paveOwnerOf, type PaveKind, type Paving } from './paved'
-
-/** Цена тайла фундамента. */
-export const FOUNDATION_COST = 15
-/** Цена тайла дороги. */
-export const ROAD_COST = 5
-/** Цена тайла моста — дороги по болоту. */
-export const BRIDGE_COST = 20
-/** Во сколько раз быстрее строится здание на фундаменте на скале. */
-export const FOUNDATION_ROCK = 2
-/** Скорость стройки на фундаменте на песке — доля скорости на голой скале. */
-export const FOUNDATION_SAND = 0.8
-/** Сколько тайлов можно заложить одной командой. */
-export const PAVE_LIMIT = 400
-
-/** Что стоит тайл покрытия: дорога по болоту — мост — дороже. */
-export function paveCost(sim: Sim, kind: PaveKind, x: number, y: number) {
-  if (kind === 'foundation') return FOUNDATION_COST
-  return terrainAt(sim.land, x, y) === Terrain.Swamp ? BRIDGE_COST : ROAD_COST
-}
+export { BRIDGE_COST, FOUNDATION_COST, PAVE_LIMIT, ROAD_COST, buildSpeed, paveCost } from './worksites'
+export { FOUNDATION_SPEED, NO_PAVE, ROAD_SPEED, isPaved, paveCode, paveKindOf, paveOwnerAt, type PaveKind } from './paved'
 
 /**
  * Можно ли игроку заложить покрытие в тайл: внутри карты, не в чужой зоне и не у подножия обрыва; на тайле нет
@@ -90,15 +73,15 @@ export function removePave(sim: Sim, player: number, tiles: readonly number[], u
   if (!builders.length) return false
   let first: Entity | undefined
   let count = 0
-  const taken: Entity[] = []
+  const taken = new Set<Entity>()
   const covered = new Set<number>()
   for (let i = 0; i + 1 < tiles.length && i < PAVE_LIMIT * 2; i += 2) covered.add(tileKey(tiles[i], tiles[i + 1]))
   for (let i = 0; i + 1 < tiles.length && i < PAVE_LIMIT * 2; i += 2) {
     // Трубу снимают, даже если рамка задела её одним тайлом: она сама в тайл.
     const pipe = pipeAt(sim, player, tiles[i], tiles[i + 1])
-    if (pipe !== undefined && !taken.includes(pipe)) taken.push(pipe)
+    if (pipe !== undefined) taken.add(pipe)
     const building = buildingWithin(sim, player, tiles[i], tiles[i + 1], covered)
-    if (building !== undefined && !taken.includes(building)) taken.push(building)
+    if (building !== undefined) taken.add(building)
     // Землеройную работу отменяют с возвратом, как недостроенное покрытие.
     if (cancelDig(sim, player, tiles[i], tiles[i + 1])) count++
     const entity = sim.paving.at(tiles[i], tiles[i + 1])
@@ -122,7 +105,8 @@ export function removePave(sim: Sim, player: number, tiles: readonly number[], u
     count++
     const kind = paveKindOf(code)
     const work = workTicks(paveCost(sim, kind, tiles[i], tiles[i + 1]), sim.time.step)
-    first ??= sim.world.spawn(Position({ x: tiles[i], y: tiles[i + 1] }), Pave({ kind, work, done: true, remove: true }), Owner({ player }))
+    const removal = sim.world.spawn(Position({ x: tiles[i], y: tiles[i + 1] }), Pave({ kind, work, done: true, remove: true }), Owner({ player }))
+    first ??= removal
   }
   for (const entity of taken) {
     count++
@@ -153,20 +137,4 @@ export function buildingWithin(sim: Sim, player: number, x: number, y: number, c
     for (let tx = position.x; tx < position.x + width; tx++) if (!covered.has(tileKey(tx, ty))) return undefined
   }
   return entity
-}
-
-/**
- * Во сколько раз быстрее голой скалы строится здание на этом месте: по самому медленному тайлу основания.
- * Фундамент на скале ускоряет, на песке — разрешает стройку, но чуть медленнее скалы.
- */
-export function buildSpeed(sim: Sim, type: BuildingType, x: number, y: number) {
-  const { width, height } = BUILDINGS[type]
-  let speed = Infinity
-  for (let tileY = y; tileY < y + height; tileY++) {
-    for (let tileX = x; tileX < x + width; tileX++) {
-      if (!isPaved(sim, 'foundation', tileX, tileY)) speed = Math.min(speed, 1)
-      else speed = Math.min(speed, terrainAt(sim.land, tileX, tileY) === Terrain.Sand ? FOUNDATION_SAND : FOUNDATION_ROCK)
-    }
-  }
-  return speed === Infinity ? 1 : speed
 }

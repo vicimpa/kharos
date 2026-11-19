@@ -45,8 +45,8 @@ export class TouchGesture {
     this.possiblePairTap = false
   }
 
-  private pair() {
-    const [a, b] = this.contacts.values()
+  private pair(contacts = this.contacts) {
+    const [a, b] = contacts.values()
     return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: distance(a, b) } : null
   }
 
@@ -71,6 +71,7 @@ export class TouchGesture {
     }
 
     if (!previous) return []
+    const wasPairTap = this.possiblePairTap
     const origin = this.pairOrigins.get(point.id)
     if (origin && distance(origin, point) > SLOP) this.possiblePairTap = false
     if (phase === 'up') {
@@ -87,13 +88,14 @@ export class TouchGesture {
       return [{ kind: 'release' }]
     }
 
-    const before = this.pair()
+    const before = this.pair(wasPairTap ? this.pairOrigins : this.contacts)
     this.contacts.set(point.id, point)
     if (this.mode === 'pair') {
       if (this.possiblePairTap) return []
       const after = this.pair()
       if (before && after) return [{ kind: 'pinch', from: before, to: after, scale: before.distance && after.distance ? after.distance / before.distance : 1 }]
-      return this.contacts.size === 1 ? [{ kind: 'pan', dx: point.x - previous.x, dy: point.y - previous.y }] : []
+      const from = wasPairTap && origin ? origin : previous
+      return this.contacts.size === 1 ? [{ kind: 'pan', dx: point.x - from.x, dy: point.y - from.y }] : []
     }
     if (this.mode === 'stroke') return [{ kind: 'strokeMove', point }]
     if (this.mode === 'box') return [{ kind: 'boxMove', point }]

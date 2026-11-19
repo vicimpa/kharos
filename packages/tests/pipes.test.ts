@@ -6,7 +6,8 @@ import { Assembly, BUILDINGS, Batch, Building, Builds, Inventory, Orders, Site, 
 import { placeBuilding, siteAt } from '@kharos/sim-ts/buildings'
 import { amountOf, put } from '@kharos/sim-ts/inventory'
 import { powerSupply } from '@kharos/sim-ts/income'
-import { BATCH } from '@kharos/sim-ts/pipes'
+import { BATCH, pipeFlow } from '@kharos/sim-ts/pipes'
+import { Hauler } from '@kharos/sim-ts/components'
 import { networkOf, type Zone } from '@kharos/sim-ts/zones'
 import { pipeStroke, pipeSwap, wellPartners } from '@kharos/sim-ts/piping'
 import { addCredits } from '@kharos/sim-ts/economy'
@@ -147,6 +148,59 @@ test('пачка идёт тайл за тик и приходит на скла
   const next = []
   for (const [, item] of sim.world.query(Batch)) next.push({ ...item })
   expect(next.some((item) => item.sent > batch.sent && item.to === plant)).toBe(true)
+})
+
+test('труба отправляет только груз, оставшийся после резерва ручного рейса', () => {
+  const sim = createSim(options)
+  const { x, y } = rock(sim, 24, 6)
+  const yard = placeBuilding(sim.world, 'metalYard', x, y, 1)
+  const plant = placeBuilding(sim.world, 'blockPlant', x + 14, y, 1)
+  const destination = placeBuilding(sim.world, 'metalYard', x, y + 6, 1)
+  lay(sim, x, y + 2, 16)
+  const truck = spawnUnit(sim, 'truck', 1, x + 2, y + 5)
+  put(sim.world.get(yard, Inventory)!, 'metal', 7)
+  sim.world.get(plant, Assembly)!.on = true
+  expect(apply(sim, 1, { type: 'carry', units: [truck], from: yard, to: destination, resource: 'metal', amount: 5 })).toBe(true)
+  expect(sim.world.get(truck, Hauler)!.order?.left).toBe(5)
+  pipeFlow(sim)
+  expect(amountOf(sim.world.get(yard, Inventory)!, 'metal')).toBe(5)
+  const shipments: number[] = []
+  for (const [, batch] of sim.world.query(Batch)) if (batch.to === plant) shipments.push(batch.amount)
+  expect(shipments).toEqual([2])
+})
+
+test('пачки разных ресурсов делят общее место станции в момент отправки', () => {
+  const sim = createSim(options)
+  const { x, y } = rock(sim, 24, 6)
+  const yard = placeBuilding(sim.world, 'metalYard', x, y, 1)
+  const bunker = placeBuilding(sim.world, 'ammoBunker', x + 7, y + 1, 1)
+  const station = placeBuilding(sim.world, 'requestStation', x + 14, y, 1)
+  lay(sim, x, y + 2, 16)
+  put(sim.world.get(yard, Inventory)!, 'metal', 10)
+  put(sim.world.get(bunker, Inventory)!, 'ammo', 10)
+  const stock = sim.world.get(station, Inventory)!
+  put(stock, 'parts', stock.capacity - 7)
+  for (const resource of ['metal', 'ammo'] as const) {
+    expect(apply(sim, 1, { type: 'want', buildings: [station], resource, amount: 6 })).toBe(true)
+  }
+  pipeFlow(sim)
+  const shipments: number[] = []
+  for (const [, batch] of sim.world.query(Batch)) if (batch.to === station) shipments.push(batch.amount)
+  expect(shipments.sort((a, b) => b - a)).toEqual([5, 2])
+})
+
+test('вывоз избытка станции оставляет заказанный запас с учётом обещанного рейса', () => {
+  const sim = createSim(options)
+  const { x, y } = rock(sim, 24, 6)
+  const yard = placeBuilding(sim.world, 'metalYard', x, y, 1)
+  const station = placeBuilding(sim.world, 'requestStation', x + 14, y, 1)
+  lay(sim, x, y + 2, 16)
+  const truck = spawnUnit(sim, 'truck', 1, x, y + 5)
+  put(sim.world.get(station, Inventory)!, 'metal', 40)
+  expect(apply(sim, 1, { type: 'want', buildings: [station], resource: 'metal', amount: 33 })).toBe(true)
+  expect(apply(sim, 1, { type: 'carry', units: [truck], from: station, to: yard, resource: 'metal', amount: 5 })).toBe(true)
+  pipeFlow(sim)
+  expect(amountOf(sim.world.get(station, Inventory)!, 'metal')).toBe(38)
 })
 
 test('перерезанная труба: пачка на ней пропадает', () => {

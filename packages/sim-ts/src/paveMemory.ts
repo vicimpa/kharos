@@ -1,5 +1,5 @@
-import { tileKey } from '@kharos/shared/terrain'
-import { NO_PAVE, keyTile, paveOwnerOf } from './paved'
+import { keyTile, tileKey } from '@kharos/shared/terrain'
+import { NO_PAVE, paveOwnerOf } from './paved'
 import { createRecall, updateRecall, type Recall, type RecallLayer } from './recall'
 import type { Sim } from './sim'
 
@@ -44,7 +44,7 @@ function flatOf(known: ReadonlyMap<number, number>, keys: Iterable<number>) {
 }
 
 /** Покрытие как запоминаемый слой: общее — покрытия нет, у покрытия есть хозяин. */
-export const paveLayer = (sim: Sim): RecallLayer => ({
+const paveLayer = (sim: Sim): RecallLayer => ({
   actual: (x, y) => sim.paving.laid(x, y),
   common: () => NO_PAVE,
   owner: (code) => (code === NO_PAVE ? undefined : paveOwnerOf(code)),

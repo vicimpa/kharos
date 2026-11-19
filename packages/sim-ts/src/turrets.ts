@@ -1,11 +1,11 @@
 import type { Entity, World } from '@kharos/ecs'
 import turrets from '@kharos/base/turrets.json'
-import { BUILDINGS, buildingSpec } from './buildings'
+import { BUILDINGS, buildingSpec } from './buildingTypes'
 import { NONE, turnToward, wrap } from './common'
 import { Armed, Attached, Building, Carrier, Owner, Position, Repair, Turret, Unit } from './components'
 import type { Sim } from './sim'
-import { UNITS, unitSpec } from './units'
-import type { WeaponType } from './weapons'
+import { UNITS, unitSpec } from './unitTypes'
+import { WEAPONS, hitsLayer, type WeaponType } from './weapons'
 
 /**
  * Что симуляция знает о виде турели. Турель — отдельная сущность, прикреплённая к носителю (Attached):
@@ -87,11 +87,49 @@ export const carrierOf = (sim: Sim, entity: Entity): Entity => (sim.world.get(en
 /** Турели носителя; у сущности без них — пусто. */
 export const turretsOf = (sim: Sim, entity: Entity): readonly Entity[] => (sim.world.get(entity, Carrier)?.turrets ?? []) as Entity[]
 
+/** Оружие юнита или турели; undefined — безоружен. */
+export const weaponOf = (sim: Sim, entity: Entity): WeaponType | undefined => {
+  const type = sim.world.get(entity, Unit)?.type
+  if (type) return unitSpec(type).weapon
+  const turret = sim.world.get(entity, Turret)?.type
+  return turret && TURRETS[turret].weapon
+}
+
+/** Состояние стрелка, которому можно назначить цель в этом слое. */
+export function gunForLayer(sim: Sim, gunner: Entity, air: boolean) {
+  const weapon = weaponOf(sim, gunner)
+  return weapon && hitsLayer(WEAPONS[weapon], air) ? sim.world.get(gunner, Armed) : undefined
+}
+
+/** Слой доступен, если по нему стреляет сам носитель или одна из его турелей. */
+export function canHitLayer(sim: Sim, entity: Entity, air: boolean) {
+  if (gunForLayer(sim, entity, air)) return true
+  for (const turret of turretsOf(sim, entity)) if (gunForLayer(sim, turret, air)) return true
+  return false
+}
+
+/** Снимает с юнита и его турелей цель: они снова бьют только тех, до кого достают с места. */
+export function stopAttack(sim: Sim, entity: Entity) {
+  for (const gunner of [entity, ...turretsOf(sim, entity)]) {
+    const armed = sim.world.get(gunner, Armed)
+    if (!armed) continue
+    armed.target = NONE
+    armed.chase = false
+    armed.ordered = false
+  }
+}
+
+export interface Turner {
+  body: { facing: number }
+  turn: number
+  radius: number
+}
+
 /**
  * То, что поворачивается само: юнит или турель. body.facing можно менять, turn — скорость поворота в радианах
  * в секунду, radius — радиус в тайлах. undefined — сущность не поворачивается: например, здание.
  */
-export function turnerOf(sim: Sim, entity: Entity): { body: { facing: number }; turn: number; radius: number } | undefined {
+export function turnerOf(sim: Sim, entity: Entity): Turner | undefined {
   const unit = sim.world.get(entity, Unit)
   if (unit) return { body: unit, turn: UNITS[unit.type].turn, radius: UNITS[unit.type].radius }
   const turret = sim.world.get(entity, Turret)

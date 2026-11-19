@@ -72,7 +72,7 @@ function spot(sim: Sim, fromX: number, fromY: number, type: BuildingType = 'gene
   throw new Error('Не нашлось места')
 }
 
-const missiles = (sim: Sim) => [...sim.world.query(Missile)].map(([entity]) => entity)
+const missiles = (sim: Sim) => Array.from(sim.world.query(Missile), ([entity]) => entity)
 /** Метки вида kind. Строка обхода — один массив на весь обход: собирать надо по ходу, а не разворачивая обход. */
 const marks = (sim: Sim, kind: 'launch' | 'strike') => {
   const found: Entity[] = []

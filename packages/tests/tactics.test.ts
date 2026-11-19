@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Entity } from '@kharos/ecs'
+import { decodeSave, encodeSave } from '@kharos/protocol/save'
 import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
 import { Terrain, terrainAt } from '@kharos/shared/terrain'
 import { Armed, Carrier, Health, Orders, Path, Position, Tactics, createSim, type Sim } from '@kharos/sim-ts'
@@ -80,6 +81,8 @@ test('в обороне юнит не гонится дальше поводка
   const ours = put(sim, 'lancer', 1, x + 3, y)
   const foe = put(sim, 'buggy', 2, x + 12, y)
   sim.send(2, { type: 'stance', units: [foe], stance: 'passive' })
+  // Союзный обзор открывает дорогу целиком, поэтому причину окончания погони можно проверить отдельно от тумана.
+  for (const dx of [13, 23, 33]) put(sim, 'truck', 1, x + dx, y + 3)
   // Враг ранит нашего и уезжает далеко: наш погонится, бросит у края поводка и вернётся.
   sim.world.get(ours, Armed)!.target = foe
   sim.world.get(ours, Armed)!.chase = true
@@ -333,4 +336,74 @@ test('патрульный под огнём издалека отвечает �
     if (sim.world.get(ours, Armed)?.target === foe) answered = true
   }
   expect(answered).toBe(true)
+})
+
+test('смена автоматической погони на удержание позиции останавливает юнита, заданный вручную путь сохраняется', () => {
+  const { sim, x, y } = field()
+  const ours = put(sim, 'infantry', 1, x + 5, y)
+  const foe = put(sim, 'infantry', 2, x + 11, y)
+  sim.send(2, { type: 'stance', units: [foe], stance: 'passive' })
+  sim.send(1, { type: 'stance', units: [ours], stance: 'aggressive' })
+  for (let i = 0; i < 80 && !sim.world.has(ours, Path); i++) sim.advance(TICK)
+  expect(sim.world.get(ours, Armed)).toMatchObject({ target: foe, chase: true, ordered: false })
+  expect(sim.world.has(ours, Path)).toBe(true)
+  const stood = { ...at(sim, ours) }
+  sim.send(1, { type: 'stance', units: [ours], stance: 'hold' })
+  seconds(sim, 3)
+  expect(at(sim, ours)).toEqual(stood)
+  sim.send(1, { type: 'move', units: [ours], x: x + 1, y })
+  sim.send(1, { type: 'stance', units: [ours], stance: 'hold' })
+  seconds(sim, 3)
+  expect(at(sim, ours).x).toBeCloseTo(x + 1.5)
+})
+
+test('новый патруль отменяет прежнюю явную атаку даже у носителя с несколькими башнями', () => {
+  const { sim, x, y } = field()
+  const carrier = put(sim, 'carrier', 1, x + 15, y)
+  const foe = put(sim, 'truck', 2, x + 35, y)
+  const guns = sim.world.get(carrier, Carrier)!.turrets as Entity[]
+  sim.send(1, { type: 'stance', units: [carrier], stance: 'passive' })
+  sim.send(1, { type: 'attack', units: [carrier], target: foe })
+  seconds(sim, 1)
+  expect(guns.some(id => sim.world.get(id, Armed)?.ordered)).toBe(true)
+  sim.send(1, { type: 'patrol', units: [carrier], points: [x + 4, y] })
+  seconds(sim, 3)
+  expect(guns.some(id => sim.world.get(id, Armed)?.ordered)).toBe(false)
+  expect(at(sim, carrier).x).toBeLessThan(x + 15.5)
+})
+
+test('после загрузки в середине погони отмена огня возвращает отряд на заданный игроком маршрут', async () => {
+  const { sim, x, y } = field()
+  const ours = put(sim, 'infantry', 1, x + 2, y)
+  const foe = put(sim, 'infantry', 2, x + 12, y + 3)
+  sim.send(2, { type: 'stance', units: [foe], stance: 'passive' })
+  sim.send(1, { type: 'stance', units: [ours], stance: 'aggressive' })
+  sim.send(1, { type: 'move', units: [ours], x: x + 27, y })
+  for (let i = 0; i < 100 && !sim.world.get(ours, Armed)?.chase; i++) sim.advance(TICK)
+  expect(sim.world.get(ours, Armed)).toMatchObject({ target: foe, chase: true, ordered: false })
+  const saved = sim.save()
+  const restored = createSim((await decodeSave(await encodeSave(saved))).save)
+  const previous = saved.world.entities.find(([id]) => id === ours)![1]
+  delete (previous.Tactics as { march?: boolean }).march
+  const legacy = createSim((await decodeSave(await encodeSave(saved))).save)
+  for (const match of [sim, restored, legacy]) {
+    match.send(1, { type: 'stance', units: [ours], stance: 'passive' })
+    seconds(match, 20)
+    expect(at(match, ours).x).toBeCloseTo(x + 27.5)
+    expect(at(match, ours).y).toBeCloseTo(y + 0.5)
+    expect(match.world.get(foe, Health)?.value).toBe(1)
+    match.destroy()
+  }
+})
+
+test('удержание останавливает автоматический возврат после потери цели', () => {
+  const { sim, x, y } = field()
+  const ours = put(sim, 'infantry', 1, x + 8, y)
+  sim.world.add(ours, Tactics({ away: true, homeX: x + 2, homeY: y }))
+  for (let i = 0; i < 20 && !sim.world.has(ours, Path); i++) sim.advance(TICK)
+  expect(sim.world.get(ours, Path)?.goalX).toBe(x + 2)
+  const from = { ...at(sim, ours) }
+  sim.send(1, { type: 'stance', units: [ours], stance: 'hold' })
+  seconds(sim, 5)
+  expect(at(sim, ours)).toEqual(from)
 })

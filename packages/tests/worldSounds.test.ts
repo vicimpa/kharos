@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test'
-import type { Audio } from '@kharos/client/audio/audio'
 import type { LoopName, SoundName } from '@kharos/client/audio/sounds'
 import { Camera } from '@kharos/client/game/camera'
-import type { Scene } from '@kharos/client/game/scene'
+import type { ChatLine } from '@kharos/protocol'
 import { createWorldSounds } from '@kharos/client/game/worldSounds'
 import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
 import { Building, Glare, Off, Owner, Position, Shield, Site, Trade, createSim } from '@kharos/sim-ts'
@@ -19,12 +18,13 @@ function setup() {
   camera.centerOn(0, 0)
   const played: SoundName[] = []
   const loops = new Map<LoopName, number>()
-  const audio = { play: (name: SoundName) => played.push(name), loop: (name: LoopName, volume: number) => loops.set(name, volume) } as unknown as Audio
-  const sounds = createWorldSounds({ sim, player: 1, camera } as unknown as Scene, audio)
+  const audio = { play: (name: SoundName) => played.push(name), loop: (name: LoopName, volume: number) => loops.set(name, volume) }
+  const scene = { sim: Object.assign(sim, { chat: [] as (ChatLine & { at: number })[] }), player: 1, camera }
+  const sounds = createWorldSounds(scene, audio)
   // Мир сначала устаканивается: всё, что есть в первые секунды, — не события.
   const update = (seconds = 0.1) => sounds.update(seconds)
   for (let i = 0; i < 30; i++) update()
-  return { sim, played, loops, update }
+  return { sim, scene, played, loops, update }
 }
 
 test('стройка: стучит, пока движется, и звенит, достроившись', () => {
@@ -78,4 +78,24 @@ test('рубильник, корабль с покупкой, подарок', (
   sim.world.get(factory, Owner)!.player = 1
   update()
   expect(played).toEqual(['powerOff', 'shipLand', 'delivered', 'gift'])
+})
+
+test('замена мира на том же тике начинает новую историю звука', () => {
+  const { scene, played, update } = setup()
+  const next = createSim({ generator: DEFAULT_SETTINGS.generator, size: 256 })
+  next.world.spawn(Position({ x: 2, y: 1 }), Glare({ radius: 12, until: 1000 }))
+  scene.sim = Object.assign(next, { chat: [] })
+  update()
+  expect(played).toEqual([])
+})
+
+test('звук чата различает новые строки, когда заполненная история сдвигается', () => {
+  const { scene, played, update } = setup()
+  const line = (player: number, at: number) => ({ player, name: String(player), text: 'тест', at })
+  scene.sim.chat = [line(1, 1), line(1, 2)]
+  update()
+  scene.sim.chat = [scene.sim.chat[1], line(2, 3)]
+  update()
+  update()
+  expect(played).toEqual(['chat'])
 })

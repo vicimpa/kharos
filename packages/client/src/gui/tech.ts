@@ -7,7 +7,7 @@ import type { TechState, TopicView } from '../game/hud'
 import { goodCanvas } from '../game/goodIcons'
 import { buildingCanvas, levelCanvas, paveCanvas, unitCanvas } from '../game/portraits'
 import { t } from '@kharos/i18n'
-import type { Command, LabLack, Topic } from '@kharos/sim-ts'
+import { ORE_OF, type Command, type LabLack, type Topic } from '@kharos/sim-ts'
 import type { Ui } from './ui'
 import { COLORS, SHADOW, coin, res } from './widgets'
 
@@ -31,14 +31,11 @@ const STATUS_COLORS: Record<TopicView['status'], { line: string; back: string }>
 }
 const TEXT_COLORS: Record<TopicView['status'], string> = { available: COLORS.good, soon: COLORS.gold, locked: COLORS.bad, done: COLORS.dim }
 
-/** Руда, которую находит открытие месторождения: её значок и рисуется на теме. */
-const FOUND = { metal: 'metalOre', silicon: 'siliconOre', fuel: 'fuelOre', kharite: 'khariteOre', lithium: 'lithiumOre', uranium: 'uraniumOre' } as const
-
 /** Значок темы: модернизация — здание со стрелками уровня, находка — руда, научный метод — лаборатория, иначе — первое, что тема открывает. */
 function iconOf(view: TopicView, size: number): HTMLCanvasElement {
   if (view.topic === 'levels2' || view.topic === 'levels3') return levelCanvas(view.topic === 'levels2' ? 2 : 3, size)
-  if (view.trigger && view.trigger in FOUND) return goodCanvas(FOUND[view.trigger as keyof typeof FOUND])
   if (view.trigger === 'lab') return buildingCanvas('lab', size)
+  if (view.trigger && view.trigger !== 'deposit' && view.trigger !== 'refined') return goodCanvas(ORE_OF[view.trigger])
   if (view.paves.length) return paveCanvas(view.paves[0], size)
   if (view.buildings.length) return buildingCanvas(view.buildings[0], size)
   if (view.units.length) return unitCanvas(view.units[0], size)

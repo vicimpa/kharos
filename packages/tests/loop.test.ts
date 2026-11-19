@@ -70,3 +70,23 @@ test('изменения раздаются после каждого тика �
   loop.advance(0)
   expect(seen).toEqual([1, 2, 10])
 })
+
+test('за минуту при обычной частоте монитора проходит ровно 1200 тиков', () => {
+  for (const fps of [20, 30, 60, 120, 144]) {
+    const loop = new Loop({ world: new World() })
+    for (let frame = 0; frame < 60 * fps; frame++) loop.advance(1 / fps)
+    expect(loop.time.tick).toBe(1200)
+    expect(loop.time.alpha).toBeCloseTo(0)
+  }
+})
+
+test('ошибка источника времени не останавливает последующие кадры', () => {
+  const loop = new Loop({ world: new World() })
+  loop.advance(0.025)
+  for (const delta of [NaN, Infinity, -Infinity, -10]) {
+    expect(loop.advance(delta)).toBe(0)
+    expect(loop.time.delta).toBe(0)
+    expect(loop.time.alpha).toBeCloseTo(0.5)
+  }
+  expect(loop.advance(0.025)).toBe(1)
+})

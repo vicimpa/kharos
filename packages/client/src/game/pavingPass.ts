@@ -2,13 +2,12 @@ import { setBlend } from '../gl'
 import { Terrain, peakOf, terrainAt } from '@kharos/shared/terrain'
 import { ready, uploadAtlas, type PackedAtlas, type Sprite } from '../render/atlas'
 import { Pixmap } from '../render/pixmap'
+import { TEXELS_PER_TILE } from '../render/tileScale'
 import type { Pass } from '../render/renderer'
 import { createSpriteProgram, createSprites } from '../render/sprites'
 import { Dig, NO_PAVE, Pave, Position, paveKindOf, peakTiles, type PaveKind, type Sim } from '@kharos/sim-ts'
 import type { Scene } from './scene'
 
-/** Пикселей спрайта на тайл, как у местности. */
-const ART_TILE = 16
 /** Недостроенное и разбираемое покрытие просвечивает: видно, что над ним работают. */
 const UNFINISHED_ALPHA = 0.45
 /** Тайлы землеройной работы: плита фундамента в оранжевом, полупрозрачная (множители уже умножены на альфу). */
@@ -28,67 +27,67 @@ function noise(a: number, b: number) {
 
 /** Фундамент: бетонная плита со швами по краю и болтами по углам. Соседние плиты сливаются в площадку. */
 function drawFoundation(mask: number) {
-  const image = new Pixmap(ART_TILE, ART_TILE)
-  image.rect(0, 0, ART_TILE, ART_TILE, 0x8d8a82)
+  const image = new Pixmap(TEXELS_PER_TILE, TEXELS_PER_TILE)
+  image.rect(0, 0, TEXELS_PER_TILE, TEXELS_PER_TILE, 0x8d8a82)
   for (let i = 0; i < 18; i++) image.rect(Math.floor(noise(i, 1) * 16), Math.floor(noise(i, 2) * 16), 1, 1, noise(i, 3) < 0.5 ? 0x7d7a73 : 0x9c998f)
   // Шов между плитами — тонкий, край площадки — тёмный бордюр.
   const edge = (open: boolean) => (open ? 0x4f4c47 : 0x77746d)
-  image.rect(0, 0, ART_TILE, 1, edge(!(mask & UP)))
-  image.rect(0, ART_TILE - 1, ART_TILE, 1, edge(!(mask & DOWN)))
-  image.rect(0, 0, 1, ART_TILE, edge(!(mask & LEFT)))
-  image.rect(ART_TILE - 1, 0, 1, ART_TILE, edge(!(mask & RIGHT)))
+  image.rect(0, 0, TEXELS_PER_TILE, 1, edge(!(mask & UP)))
+  image.rect(0, TEXELS_PER_TILE - 1, TEXELS_PER_TILE, 1, edge(!(mask & DOWN)))
+  image.rect(0, 0, 1, TEXELS_PER_TILE, edge(!(mask & LEFT)))
+  image.rect(TEXELS_PER_TILE - 1, 0, 1, TEXELS_PER_TILE, edge(!(mask & RIGHT)))
   for (const [x, y] of [[3, 3], [12, 3], [3, 12], [12, 12]]) image.rect(x, y, 1, 1, 0x5d5a54)
   return image
 }
 
 /** Дорога: укатанное покрытие с зернистостью, по открытым сторонам — бордюр. */
 function drawRoad(mask: number) {
-  const image = new Pixmap(ART_TILE, ART_TILE)
-  image.rect(0, 0, ART_TILE, ART_TILE, 0x45403b)
+  const image = new Pixmap(TEXELS_PER_TILE, TEXELS_PER_TILE)
+  image.rect(0, 0, TEXELS_PER_TILE, TEXELS_PER_TILE, 0x45403b)
   for (let i = 0; i < 24; i++) image.rect(Math.floor(noise(i, 7) * 16), Math.floor(noise(i, 8) * 16), 1, 1, noise(i, 9) < 0.5 ? 0x3a3632 : 0x524c46)
   const curb = 0x8c8273
-  if (!(mask & UP)) image.rect(0, 0, ART_TILE, 2, curb)
-  if (!(mask & DOWN)) image.rect(0, ART_TILE - 2, ART_TILE, 2, curb)
-  if (!(mask & LEFT)) image.rect(0, 0, 2, ART_TILE, curb)
-  if (!(mask & RIGHT)) image.rect(ART_TILE - 2, 0, 2, ART_TILE, curb)
+  if (!(mask & UP)) image.rect(0, 0, TEXELS_PER_TILE, 2, curb)
+  if (!(mask & DOWN)) image.rect(0, TEXELS_PER_TILE - 2, TEXELS_PER_TILE, 2, curb)
+  if (!(mask & LEFT)) image.rect(0, 0, 2, TEXELS_PER_TILE, curb)
+  if (!(mask & RIGHT)) image.rect(TEXELS_PER_TILE - 2, 0, 2, TEXELS_PER_TILE, curb)
   return image
 }
 
 /** Мост: настил из досок поперёк хода на сваях, по открытым сторонам — перила. */
 function drawBridge(mask: number) {
-  const image = new Pixmap(ART_TILE, ART_TILE)
+  const image = new Pixmap(TEXELS_PER_TILE, TEXELS_PER_TILE)
   const across = !(mask & (LEFT | RIGHT)) && !!(mask & (UP | DOWN))
-  for (let i = 0; i < ART_TILE; i += 4) {
+  for (let i = 0; i < TEXELS_PER_TILE; i += 4) {
     const tone = i % 8 ? 0x6e4b2c : 0x7d5733
-    if (across) image.rect(0, i, ART_TILE, 3, tone)
-    else image.rect(i, 0, 3, ART_TILE, tone)
+    if (across) image.rect(0, i, TEXELS_PER_TILE, 3, tone)
+    else image.rect(i, 0, 3, TEXELS_PER_TILE, tone)
   }
   // Щели между досками.
-  for (let i = 3; i < ART_TILE; i += 4) {
-    if (across) image.rect(0, i, ART_TILE, 1, 0x3b2a1a)
-    else image.rect(i, 0, 1, ART_TILE, 0x3b2a1a)
+  for (let i = 3; i < TEXELS_PER_TILE; i += 4) {
+    if (across) image.rect(0, i, TEXELS_PER_TILE, 1, 0x3b2a1a)
+    else image.rect(i, 0, 1, TEXELS_PER_TILE, 0x3b2a1a)
   }
   const rail = 0x2f2a26
   const post = 0x8f8a80
   if (!(mask & UP)) {
-    image.rect(0, 0, ART_TILE, 2, rail)
+    image.rect(0, 0, TEXELS_PER_TILE, 2, rail)
     image.rect(1, 0, 2, 2, post)
-    image.rect(ART_TILE - 3, 0, 2, 2, post)
+    image.rect(TEXELS_PER_TILE - 3, 0, 2, 2, post)
   }
   if (!(mask & DOWN)) {
-    image.rect(0, ART_TILE - 2, ART_TILE, 2, rail)
-    image.rect(1, ART_TILE - 2, 2, 2, post)
-    image.rect(ART_TILE - 3, ART_TILE - 2, 2, 2, post)
+    image.rect(0, TEXELS_PER_TILE - 2, TEXELS_PER_TILE, 2, rail)
+    image.rect(1, TEXELS_PER_TILE - 2, 2, 2, post)
+    image.rect(TEXELS_PER_TILE - 3, TEXELS_PER_TILE - 2, 2, 2, post)
   }
   if (!(mask & LEFT)) {
-    image.rect(0, 0, 2, ART_TILE, rail)
+    image.rect(0, 0, 2, TEXELS_PER_TILE, rail)
     image.rect(0, 1, 2, 2, post)
-    image.rect(0, ART_TILE - 3, 2, 2, post)
+    image.rect(0, TEXELS_PER_TILE - 3, 2, 2, post)
   }
   if (!(mask & RIGHT)) {
-    image.rect(ART_TILE - 2, 0, 2, ART_TILE, rail)
-    image.rect(ART_TILE - 2, 1, 2, 2, post)
-    image.rect(ART_TILE - 2, ART_TILE - 3, 2, 2, post)
+    image.rect(TEXELS_PER_TILE - 2, 0, 2, TEXELS_PER_TILE, rail)
+    image.rect(TEXELS_PER_TILE - 2, 1, 2, 2, post)
+    image.rect(TEXELS_PER_TILE - 2, TEXELS_PER_TILE - 3, 2, 2, post)
   }
   return image
 }
@@ -163,8 +162,6 @@ export function createPavingPass(gl: WebGL2RenderingContext, scene: Scene, art: 
     },
     destroy() {
       sprites.destroy()
-      program.destroy()
-      atlas.texture.destroy()
     },
   }
 }

@@ -1,5 +1,5 @@
 import type { Entity } from '@kharos/ecs'
-import { CLIFF_BIT, DUNE_SHIFT, Terrain, batchLand, peakOf, tileBytes, tileKey, type Dunes } from '@kharos/shared/terrain'
+import { CLIFF_BIT, DUNE_SHIFT, Terrain, batchLand, peakOf, tileBytes, keyTile, tileKey, type Dunes } from '@kharos/shared/terrain'
 import { isOwn } from './common'
 import { Dig, Owner, Position } from './components'
 import { addCredits, pay } from './economy'
@@ -51,7 +51,7 @@ export function peakTiles(sim: Sim, peak: { x: number; y: number; radius: number
 }
 
 /** Кромка ли обрыва тайл: обрывистая, а рядом есть тайл ниже — подножие под ней. */
-export function isCliffEdge(sim: Sim, x: number, y: number) {
+function isCliffEdge(sim: Sim, x: number, y: number) {
   if (!inside(sim, x, y)) return false
   const [terrain, , , relief] = tileBytes(sim.land, x, y)
   if (terrain === Terrain.Mountain || !(relief & CLIFF_BIT)) return false
@@ -66,7 +66,7 @@ export function isCliffEdge(sim: Sim, x: number, y: number) {
  * Тайлы кромки, которые сгладит рамка tiles (x и y подряд): кромки в рамке и кромки над подножиями в ней — стенку
  * обрыва рисуют на подножии, и рамку игрок тянет по ней. Ключи tileKey, по порядку.
  */
-export function cliffEdgesIn(sim: Sim, tiles: readonly number[]): number[] {
+function cliffEdgesIn(sim: Sim, tiles: readonly number[]): number[] {
   const found = new Set<number>()
   for (let i = 0; i + 1 < tiles.length; i += 2) {
     const x = tiles[i]
@@ -101,8 +101,7 @@ export function digsIn(sim: Sim, player: number, kind: DigKind, tiles: readonly 
   const jobs: { x: number; y: number; peakX: number; peakY: number; cost: number }[] = []
   if (kind === 'cliff') {
     for (const key of cliffEdgesIn(sim, tiles)) {
-      const x = (key % 65536) - 32768
-      const y = Math.floor(key / 65536) - 32768
+      const { x, y } = keyTile(key)
       if (canDig(sim, player, kind, x, y)) jobs.push({ x, y, peakX: 0, peakY: 0, cost: CLIFF_COST })
     }
     return jobs

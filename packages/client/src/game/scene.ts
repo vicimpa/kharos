@@ -2,7 +2,7 @@ import type { Alerts } from './alerts'
 import type { Entity } from '@kharos/ecs'
 import type { MapSettings } from '@kharos/shared/settings'
 import type { BuildingType, DepositKind, DigKind, Good, PaveKind, Sim, Weather } from '@kharos/sim-ts'
-import type { Camera } from './camera'
+import type { Camera, Point } from './camera'
 
 /** Прямоугольник в тайлах, заданный двумя противоположными углами. */
 export interface Box {
@@ -19,6 +19,16 @@ export interface SelectionBox extends Box {
 
 /** Ручной приказ грузовикам, который игрок набирает: 'source' — откуда взять; иначе — что и откуда везти; null — ничего. */
 export type CarryPick = 'source' | { from: number; resource: Good; amount: number } | null
+
+/** Приказ, для которого ещё нужна точка на карте. У маршрута важен порядок остановок. */
+export type Targeting =
+  | { type: 'place'; building: BuildingType }
+  | { type: 'pave'; tool: PaveTool; from: Point | null }
+  | { type: 'route' | 'serve'; buildings: Entity[] }
+  | { type: 'carry'; pick: NonNullable<CarryPick> }
+  | { type: 'patrol' }
+  | { type: 'aim'; silo: Entity }
+  | { type: 'deploy'; unit: Entity }
 
 /**
  * Состояние клиента, общее для проходов отрисовки и управления.
@@ -43,29 +53,9 @@ export interface Scene {
   groups: Map<string, Entity[]>
   /** Рамка выделения, пока игрок тянет её мышью. */
   selectionBox: SelectionBox | null
-  /** Здание, для которого игрок сейчас выбирает место; null — обычный режим. */
-  placing: BuildingType | null
-  /** Покрытие, которое игрок сейчас кладёт мышью, или снятие покрытия; null — обычный режим. */
-  paving: PaveTool | null
-  /** Остановки маршрута, который игрок сейчас набирает щелчками по зданиям для выбранных грузовиков; null — не набирает. */
-  routing: Entity[] | null
-  /** Здания, которые игрок сейчас отмечает щелчками, чтобы выбранные грузовики их обслуживали; null — не отмечает. */
-  serving: Entity[] | null
-  /**
-   * Ручной приказ выбранным грузовикам: 'source' — игрок выбирает щелчком, откуда взять; иначе — куда отвезти amount
-   * груза resource со склада from. null — не выбирает. См. carrying.ts.
-   */
-  carrying: CarryPick
+  targeting: Targeting | null
   /** Здание, по которому открыто окно приказа выбранным грузовикам (правый щелчок); null — окна нет. */
   truckMenu: Entity | null
-  /** Игрок выбирает точку патруля выбранным бойцам: щелчок — патруль до неё, Shift+щелчок — ещё точка к патрулю. */
-  patrolling: boolean
-  /** Шахта, чью готовую боеголовку игрок наводит: щелчок по карте — пуск туда; null — не наводит. */
-  aiming: Entity | null
-  /** MCV, которому игрок выбирает место: щелчок — он едет туда и разворачивается; null — не выбирает. */
-  deploying: Entity | null
-  /** Откуда игрок тянет укладку покрытия: тайл, где зажал кнопку; null — ещё не зажал. */
-  paveFrom: { x: number; y: number } | null
   /** Показывать ли сетку тайлов. */
   grid: boolean
   /** Границы зон строительства видны и без выбора места, пока зажат Alt. */
@@ -86,6 +76,13 @@ export interface Scene {
   weather: Weather
 }
 
+/** Новый приказ с выбором цели заменяет весь предыдущий незавершённый приказ. */
+export function setTargeting(scene: Scene, targeting: Targeting | null) {
+  scene.targeting = targeting
+  scene.truckMenu = null
+  scene.touchPing = false
+}
+
 /** Инструмент редактора на холсте: нажатие, протяжка и отпускание левой кнопки, указатель — каждый кадр. Точки — в тайлах. */
 export interface SceneEdit {
   press(point: { x: number; y: number }, phase: 'down' | 'drag' | 'up', shift: boolean): void
@@ -96,7 +93,6 @@ export interface SceneEdit {
   hover(tile: { x: number; y: number } | null): void
 }
 
-/** Чем работает игрок на покрытии: кладёт фундамент или дорогу, или снимает своё. */
 /** Инструмент протяжки: покрытие, его снятие, наземная труба, пара колодцев или стена. */
 export type PaveTool = PaveKind | DigKind | 'remove' | 'pipe' | 'well' | 'wall' | 'gate'
 

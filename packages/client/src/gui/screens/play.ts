@@ -27,7 +27,10 @@ export function createPlay(launch: PlayLaunch, settings: MapSettings, gui: Gui, 
   /** Сервер просит пароль: wrong — введённый не подошёл. Окно спрашивает снова, пока не пустят или не отменят. */
   let asking: { wrong: boolean } | null = null
   let password = ''
-  let connecting = launch.kind === 'server'
+  let saveWorld: (() => Promise<void>) | undefined
+  let saving = false
+  let saveError: unknown = null
+  let connecting = true
   /** Открыто меню поверх игры. Игра за ним идёт дальше; управление выключено, звук тише. */
   let paused = false
   let settingsOpen = false
@@ -40,9 +43,8 @@ export function createPlay(launch: PlayLaunch, settings: MapSettings, gui: Gui, 
   /** Последнее состояние игры: по нему экран отвечает, сколько с краёв закрыто панелями. */
   let lastState: HudState | null = null
 
-  // Интерфейс игрока — раньше игры: его клавиши должны идти раньше клавиш управления (Esc закрывает окна).
-  const hud = createHud(() => game!, gui)
   const pause = (on: boolean) => {
+    if (saving) return
     paused = on
     settingsOpen = false
     surrendering = false
@@ -52,11 +54,13 @@ export function createPlay(launch: PlayLaunch, settings: MapSettings, gui: Gui, 
 
   // Пока открыто меню, горячие клавиши панели и игры молчат; Escape его закрывает.
   const onKey = (event: KeyboardEvent) => {
-    if (!paused || gui.typing) return
+    if ((!paused && !game?.graphicsLost) || gui.typing) return
     event.stopImmediatePropagation()
-    if (event.code === 'Escape') pause(false)
+    if (event.code === 'Escape' && !event.repeat) pause(!paused)
   }
   window.addEventListener('keydown', onKey, true)
+  // Приоритет клавиш сверху вниз: меню, HUD, игровое поле.
+  const hud = createHud(() => game!, gui)
 
   /** Игра остановилась на ошибке: экран её показывает, а журнал хранит стек — по нему видно, где упало. */
   const stopped = (reason: unknown) => {
@@ -65,12 +69,18 @@ export function createPlay(launch: PlayLaunch, settings: MapSettings, gui: Gui, 
   }
 
   const attempt = (secret?: string) => {
-    connecting = launch.kind === 'server'
-    startSession(launch.kind === 'server' && secret !== undefined ? { ...launch, password: secret } : launch, settings, abort.signal)
+    connecting = true
+    startSession(launch.kind === 'server' && secret !== undefined ? { ...launch, password: secret } : launch, settings, abort.signal, (reason) => { saveError = reason })
       .then((session) => {
         connecting = false
         if (closed) return session.sim.destroy()
-        game = createGame(stage(), settings, stopped, session, { slot: launch.kind === 'save' ? launch.slot.id : undefined, overlay })
+        saveWorld = session.local?.save
+        try {
+          game = createGame(stage(), settings, stopped, session, { slot: launch.kind === 'save' ? launch.slot.id : undefined, overlay })
+        } catch (reason) {
+          session.sim.destroy()
+          throw reason
+        }
         game.onMenu = () => pause(true)
       })
       .catch((reason: unknown) => {
@@ -142,8 +152,11 @@ export function createPlay(launch: PlayLaunch, settings: MapSettings, gui: Gui, 
         }
         return
       }
-      if (connecting && launch.kind === 'server') {
-        notice(ui, t('game.connecting'), () => ui.text(launch.url, { color: COLORS.soft }), () => {
+      if (connecting) {
+        const remote = launch.kind === 'server'
+        notice(ui, t(remote ? 'game.connecting' : 'game.loadingWorld'), () => {
+          if (remote) ui.text(launch.url, { color: COLORS.soft })
+        }, () => {
           if (menuButton(ui, 'play:abort', t('common.cancel'))) exit()
         })
         return
@@ -151,6 +164,13 @@ export function createPlay(launch: PlayLaunch, settings: MapSettings, gui: Gui, 
       if (!game) return
       const state = game.hud()
       lastState = state
+      if (paused) return pauseMenu(ui, state.defeated)
+      if (game.graphicsLost) {
+        notice(ui, t('game.graphicsLost'), () => {}, () => {
+          if (menuButton(ui, 'play:graphics:menu', t('game.menu'))) pause(true)
+        })
+        return
+      }
       hud.draw(ui, state)
       // Живой редактор мира: хост держит игрока в нём, пока тот не наберёт /editor ещё раз.
       if (state.editor) {
@@ -181,7 +201,9 @@ export function createPlay(launch: PlayLaunch, settings: MapSettings, gui: Gui, 
           })
         })
       }
-      if (paused) pauseMenu(ui, state.defeated)
+      if (saveError) {
+        ui.box({ anchor: { centerX: 0, top: topHeight(ui.width) + 8 }, skin: 'panel', padding: 8, passive: true }, () => ui.text(t('errors.saveFailed'), { color: COLORS.bad }))
+      }
     },
     destroy() {
       closed = true
@@ -204,24 +226,31 @@ export function createPlay(launch: PlayLaunch, settings: MapSettings, gui: Gui, 
     }
     // Кнопки — списком через 6, как в главном меню.
     menuWindow(ui, { id: 'pause', title: t('game.menu'), width: Math.min(300, ui.width - 32) }, () => ui.box({ direction: 'column', align: 'stretch', gap: 6 }, () => {
-      if (menuButton(ui, 'pause:resume', t('common.resume'), { primary: true })) pause(false)
+      if (menuButton(ui, 'pause:resume', t('common.resume'), { primary: true, disabled: saving })) pause(false)
       if (launch.kind === 'battle' || launch.kind === 'sandbox') {
         if (menuButton(ui, 'pause:restart', launch.kind === 'battle' ? t('game.newBattle') : t('game.restart'))) {
           game?.restart()
           pause(false)
         }
       }
-      if (menuButton(ui, 'pause:settings', t('common.settings'))) settingsOpen = true
+      if (menuButton(ui, 'pause:settings', t('common.settings'), { disabled: saving })) settingsOpen = true
       if (real && !defeated) {
         // Сдаться — дважды: первое нажатие спрашивает, второе подтверждает.
-        if (menuButton(ui, 'pause:surrender', surrendering ? `${t('game.surrender')}?` : t('game.surrender'), { danger: true, tip: surrendering ? t('game.surrenderConfirm') : undefined })) {
+        if (menuButton(ui, 'pause:surrender', surrendering ? `${t('game.surrender')}?` : t('game.surrender'), { danger: true, disabled: saving, tip: surrendering ? t('game.surrenderConfirm') : undefined })) {
           if (surrendering) {
             game?.send({ type: 'surrender' })
             pause(false)
           } else surrendering = true
         }
       }
-      if (menuButton(ui, 'pause:exit', launch.kind === 'save' ? t('game.saveAndExit') : t('game.exitToMenu'))) exit()
+      if (saveError) ui.text(t('errors.saveFailed'), { color: COLORS.bad, wrap: true })
+      if (menuButton(ui, 'pause:exit', launch.kind === 'save' ? t('game.saveAndExit') : t('game.exitToMenu'), { disabled: saving })) {
+        if (!saveWorld) exit()
+        else {
+          saving = true
+          void saveWorld().then(() => { if (!closed) exit() }).catch((reason: unknown) => { saveError = reason }).finally(() => { saving = false })
+        }
+      }
     }))
   }
 }

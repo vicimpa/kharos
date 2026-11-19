@@ -1,6 +1,5 @@
-import { patchSavedTile, saveLand, setTile, tileBytes, tileKey, type TileEdit } from '@kharos/shared/terrain'
+import { patchSavedTile, saveLand, setTile, tileBytes, keyTile, tileKey, type TileEdit } from '@kharos/shared/terrain'
 import { prepareDeposits } from './deposits'
-import { keyTile } from './paved'
 import { createRecall, knownValue, updateRecall, type Recall, type RecallLayer } from './recall'
 import type { Sim } from './sim'
 
@@ -27,7 +26,7 @@ export interface LandMemorySave {
 
 /** Хранимые байты тайла одним числом и обратно. */
 export const packTile = (tile: readonly number[]) => (tile[0] | (tile[1] << 8) | (tile[2] << 16) | (tile[3] << 24)) >>> 0
-export const unpackTile = (value: number) => [value & 255, (value >>> 8) & 255, (value >>> 16) & 255, value >>> 24]
+const unpackTile = (value: number) => [value & 255, (value >>> 8) & 255, (value >>> 16) & 255, value >>> 24]
 
 export function createLandMemory(save?: LandMemorySave): LandMemory {
   const memory: LandMemory = { ...createRecall(), original: new Map(), edited: new Set() }
@@ -60,7 +59,7 @@ export function saveLandMemory(memory: LandMemory): LandMemorySave {
 }
 
 /** Земля как запоминаемый слой: общее — тайл до первой правки, правки ничьи. */
-export const landLayer = (sim: Sim): RecallLayer => ({
+const landLayer = (sim: Sim): RecallLayer => ({
   actual: (x, y) => packTile(tileBytes(sim.land, x, y)),
   common(key, actual) {
     const original = sim.landMemory.original.get(key)

@@ -1,3 +1,4 @@
+import { keyTile } from '@kharos/shared/terrain'
 import type { Entity, Time, WorldSnapshot } from '@kharos/ecs'
 import { BUILDING_TYPES, RESEARCH_FOR, buildingSpec, isReady } from './buildings'
 import { Building, Inventory, Off, Owner, Player, Position, Research, Site } from './components'
@@ -118,8 +119,7 @@ function learn(sim: Sim, entity: Entity, topic: Topic) {
 function depositsSeen(sim: Sim, player: number) {
   const kinds = new Set<string>()
   for (const key of sim.vision.seenCells(player, DEPOSIT_CELL)) {
-    const cellX = (key % 65536) - 32768
-    const cellY = Math.floor(key / 65536) - 32768
+    const { x: cellX, y: cellY } = keyTile(key)
     for (const spot of depositsIn(sim, cellX, cellY)) if (sim.vision.sees(player, spot.x, spot.y)) kinds.add(spot.kind)
   }
   return kinds
@@ -199,14 +199,6 @@ const PICK_SECONDS = 1
 
 /** Как давно головная тема игрока без сырья: head — о какой теме речь, since — с какого тика (-1 — сырьё есть), checked — когда сверяли. */
 const stalls = new WeakMap<Sim, Map<number, { head: Topic; since: number; checked: number }>>()
-
-/** Ставит простой головной темы игрока, посчитанный другой стороной — Rust, см. docs/boundary.md; undefined — снять. */
-export function setStall(sim: Sim, player: number, stall: { head: Topic; since: number; checked: number } | undefined) {
-  let byPlayer = stalls.get(sim)
-  if (!byPlayer) stalls.set(sim, (byPlayer = new Map()))
-  if (stall) byPlayer.set(player, stall)
-  else byPlayer.delete(player)
-}
 
 /** Есть ли под рукой хоть у одной из лабораторий всё сырьё темы: на её складе или в её сети труб. Теме без сырья оно не нужно. */
 function supplied(sim: Sim, topic: Topic, labs: readonly Entity[]) {

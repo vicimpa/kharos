@@ -1,73 +1,12 @@
 import type { Entity } from '@kharos/ecs'
-import { apply, type Command } from './commands'
-import { NONE, isOwn } from './common'
-import { Armed, Builds, Converting, Hauler, Orders, Owner, Path, Tactics, Unit } from './components'
-import { orderBuild } from './construction'
+import { apply, recipientFilter } from './commands'
+import type { QueuedOrder } from './playerCommand'
+import { NONE } from './common'
+import { Armed, Builds, Converting, Hauler, Orders, Owner, Path, Tactics } from './components'
 import type { Sim } from './sim'
 import { turretsOf } from './turrets'
 
-/** Приказы, которые можно ставить в очередь, — у них есть конец или их дело ведёт юнит сам. */
-const QUEUED = new Set<Command['type']>(['move', 'attack', 'assist', 'build', 'haul', 'pickup', 'supply'])
-
-export const canQueue = (command: Command) => QUEUED.has(command.type)
-
-/** Сколько приказов может ждать в очереди юнита: дальше новые не встают. */
-export const ORDERS_LIMIT = 32
-
-/** Юниты, которым адресован приказ: units, а у стройки — builders. */
-export function unitsOf(command: Command): Entity[] {
-  const units = 'units' in command ? command.units : 'builders' in command ? command.builders : null
-  return Array.isArray(units) ? (units as Entity[]) : []
-}
-
-/** Приказ без Shift забывает очередь. */
-export function clearOrders(sim: Sim, units: Entity[]) {
-  for (const entity of units) sim.world.get(entity, Orders)?.list.splice(0)
-}
-
-let lastTick = -1
-let seq = 0
-/** Номер группы: в пределах тика — по порядку; разным тикам номера не пересекаются. */
-const nextGroup = (sim: Sim) => {
-  if (sim.time.tick !== lastTick) {
-    lastTick = sim.time.tick
-    seq = 0
-  }
-  return sim.time.tick * 1024 + seq++
-}
-
-/**
- * Ставит приказ своим юнитам в конец очереди. Стройку закладывает сразу — место и кредиты заняты, — а строителям
- * в очередь идёт помощь на ней: так строитель получает список построек.
- */
-export function queueOrder(sim: Sim, player: number, command: Command) {
-  if (!canQueue(command)) return false
-  const { world } = sim
-  const full = (entity: Entity) => (world.get(entity, Orders)?.list.length ?? 0) >= ORDERS_LIMIT
-  const units = [...new Set(unitsOf(command))].filter((entity) => world.has(entity, Unit) && isOwn(sim, player, entity) && !full(entity))
-  // Стройку закладывать некому: очереди всех строителей полны.
-  if (command.type === 'build' && !units.length && unitsOf(command).length) return false
-  if (command.type === 'build') {
-    const site = orderBuild(sim, player, command.building, command.x, command.y, [])
-    if (site === undefined) return false
-    command = { type: 'assist', units, site }
-  }
-  if (!units.length) return command.type === 'assist'
-  const group = nextGroup(sim)
-  // Кому приказ, решает номер группы: юнитов followOrders собирает сам. Список юнитов в каждом приказе каждого юнита
-  // раздувал бы мир квадратом от их числа.
-  const queued = { ...command, units: [], queue: false } as Command
-  for (const entity of units) {
-    if (!world.has(entity, Orders)) world.add(entity, Orders())
-    world.get(entity, Orders)!.list.push({ group, command: { ...queued } })
-  }
-  return true
-}
-
-/** Строитель на работе, которую дал ему игрок, или с приказами в очереди: новую стройку из меню он берёт в очередь. */
-export function isBusyBuilder(sim: Sim, entity: Entity) {
-  return !!sim.world.get(entity, Builds)?.ordered || !!sim.world.get(entity, Orders)?.list.length
-}
+export { ORDERS_LIMIT } from './orderQueue'
 
 /**
  * Занят делом, у которого нет конца: грузовик на маршруте, при шахте или зданиях, боец в патруле. Ждать, пока оно
@@ -97,6 +36,14 @@ function idle(sim: Sim, entity: Entity) {
   return true
 }
 
+interface OrderGroup {
+  player: number
+  command: QueuedOrder
+  units: Entity[]
+  ready: boolean
+  accepts?: (entity: Entity) => boolean
+}
+
 /**
  * Раз в тик: освободившиеся юниты берут следующий приказ из очереди. Приказ группы ждёт, пока освободятся все её
  * юниты, у которых он следующий, — тогда они получают его вместе и встают строем, а не в одну точку. Юнит с делом
@@ -104,23 +51,24 @@ function idle(sim: Sim, entity: Entity) {
  */
 export function followOrders(sim: Sim) {
   const { world } = sim
-  const groups = new Map<number, { player: number; command: Command; units: Entity[]; ready: boolean }>()
+  const groups = new Map<number, OrderGroup>()
   for (const [entity, orders, owner] of world.query(Orders, Owner)) {
     const next = orders.list[0]
     if (!next) continue
     let group = groups.get(next.group)
-    if (!group) groups.set(next.group, (group = { player: owner.player, command: next.command, units: [], ready: true }))
+    if (!group) {
+      group = { player: owner.player, command: next.command, units: [], ready: true, accepts: recipientFilter(sim, next.command) }
+      groups.set(next.group, group)
+    }
     group.units.push(entity)
-    group.ready &&= idle(sim, entity)
+    // Старые сохранения включали в группу сопровождение, которое не может выполнить приказ.
+    if (group.ready && !idle(sim, entity) && (!group.accepts || group.accepts(entity))) group.ready = false
   }
   for (const { player, command, units, ready } of groups.values()) {
     if (!ready) continue
-    // apply забывает очередь, как у любого приказа без Shift: остаток кладётся обратно.
-    const rest = units.map((entity) => world.get(entity, Orders)!.list.slice(1))
-    apply(sim, player, { ...command, units } as Command)
-    units.forEach((entity, i) => {
-      const orders = world.get(entity, Orders)
-      if (orders) orders.list = rest[i]
-    })
+    for (const entity of units) world.get(entity, Orders)!.list.shift()
+    // В старых сохранениях у отложенной атаки отсутствует признак проверки обзора.
+    if (command.type === 'attack') apply(sim, player, { ...command, units, visibleOnly: command.visibleOnly ?? true }, 'queue')
+    else apply(sim, player, { ...command, units }, 'queue')
   }
 }

@@ -66,14 +66,6 @@ function toCanvas(image: Pixmap, box = 0) {
 }
 
 const cache = new Map<string, HTMLCanvasElement>()
-const urls = new WeakMap<HTMLCanvasElement, string>()
-
-/** Адрес картинки холста для <img>: считается один раз на холст. */
-function urlOf(canvas: HTMLCanvasElement) {
-  let url = urls.get(canvas)
-  if (!url) urls.set(canvas, (url = canvas.toDataURL()))
-  return url
-}
 
 /**
  * Портрет юнита для панели выбранного: тот же спрайт, что на карте, в цветах стороны, вписанный в квадрат box
@@ -91,9 +83,6 @@ export function unitCanvas(type: UnitType, box = 0, team: Team = 'own') {
   }
   return canvas
 }
-
-/** То же — адресом картинки для <img> (страница). */
-export const unitPortrait = (type: UnitType, box = 0, team: Team = 'own') => urlOf(unitCanvas(type, box, team))
 
 /** Портрет здания: первый кадр его анимации, вписанный в квадрат box. */
 export function buildingCanvas(type: BuildingType, box = 0) {
@@ -114,9 +103,6 @@ export function buildingCanvas(type: BuildingType, box = 0) {
   }
   return canvas
 }
-
-/** То же — адресом картинки для <img> (страница). */
-export const buildingPortrait = (type: BuildingType, box = 0) => urlOf(buildingCanvas(type, box))
 
 /**
  * Значок покрытия: как оно выглядит на карте. Снятие — фундамент с красным крестом. Землеройные работы — гора
@@ -203,9 +189,6 @@ export function paveCanvas(icon: PaveIcon, box = 0) {
   return canvas
 }
 
-/** То же — адресом картинки для <img> (страница). */
-export const pavePortrait = (icon: PaveIcon, box = 0) => urlOf(paveCanvas(icon, box))
-
 /**
  * Значок модернизации — исследования уровня зданий: корпус здания и над ним шевроны цвета команды, по одному на уровень,
  * до которого исследование поднимает. Рисуется один раз на размер.
@@ -236,6 +219,3 @@ export function levelCanvas(level: number, box = 0) {
   }
   return canvas
 }
-
-/** То же — адресом картинки для <img> (страница). */
-export const levelPortrait = (level: number, box = 0) => urlOf(levelCanvas(level, box))

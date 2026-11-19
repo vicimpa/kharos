@@ -54,3 +54,6 @@ export interface WeaponSpec {
 export const WEAPONS = weapons as Record<keyof typeof weapons, WeaponSpec>
 
 export type WeaponType = keyof typeof WEAPONS
+
+/** Какие цели поражает это оружие, включая ограничение зенитных ракет воздушным слоем. */
+export const hitsLayer = (weapon: WeaponSpec, air: boolean) => air ? weapon.air : !weapon.onlyAir

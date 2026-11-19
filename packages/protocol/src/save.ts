@@ -103,8 +103,17 @@ export async function unpackSections(file: Uint8Array): Promise<Sections> {
 
 type Meta = Omit<SimSave, 'version' | 'world' | 'explored' | 'land'>
 
-/** Сохранение мира в файл; extras — дополнительные JSON-разделы вызывающего, тег из 4 букв. */
-export function encodeSave(save: SimSave, extras: Record<string, unknown> = {}): Promise<Uint8Array> {
+const WORLD_TAGS = new Set(['META', 'WRLD', 'LAND', 'EXPL'])
+
+/** Метаданные рабочего файла. Короткие секции получают свои байты, чтобы не удерживать всё распакованное тело. */
+export function extraSections(sections: Sections): Sections {
+  const kept: Sections = new Map()
+  for (const [tag, bytes] of sections) if (!WORLD_TAGS.has(tag)) kept.set(tag, bytes.slice())
+  return kept
+}
+
+/** Кодирует мир. Дополнительные секции можно передать как JSON или как исходные байты прочитанного файла. */
+export function encodeSave(save: SimSave, extras: Record<string, unknown> | Sections = {}): Promise<Uint8Array> {
   const { version: _, world, explored, land, ...meta } = save
   const sections: Sections = new Map([
     ['META', jsonSection(meta satisfies Meta)],
@@ -112,7 +121,11 @@ export function encodeSave(save: SimSave, extras: Record<string, unknown> = {}):
     ['LAND', land],
   ])
   if (explored) sections.set('EXPL', jsonSection(explored))
-  for (const [tag, value] of Object.entries(extras)) sections.set(tag, jsonSection(value))
+  if (extras instanceof Map) {
+    for (const [tag, bytes] of extras) if (!WORLD_TAGS.has(tag)) sections.set(tag, bytes)
+  } else {
+    for (const [tag, value] of Object.entries(extras)) if (!WORLD_TAGS.has(tag)) sections.set(tag, jsonSection(value))
+  }
   return packSections(sections)
 }
 

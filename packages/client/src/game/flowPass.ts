@@ -114,7 +114,6 @@ export function createFlowPass(gl: WebGL2RenderingContext, scene: Scene): Pass {
     },
     destroy() {
       lines.destroy()
-      program.destroy()
     },
   }
 }

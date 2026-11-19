@@ -1,10 +1,9 @@
 import type { Entity } from '@kharos/ecs'
-import { isOwn, onTurn } from './common'
+import { NONE, isOwn, onTurn } from './common'
 import { Armed, Path, Position, Tactics, Unit } from './components'
 import type { Sim } from './sim'
-import { turretsOf } from './turrets'
+import { stopAttack, turretsOf, weaponOf } from './turrets'
 import { inBounds, orderMove } from './units'
-import { weaponOf } from './combat'
 
 /**
  * Стойка — как юнит воюет без приказа:
@@ -16,12 +15,12 @@ import { weaponOf } from './combat'
  * - passive — огонь сам не открывает и не отвечает: стреляет только по прямому приказу атаки.
  */
 export type Stance = 'aggressive' | 'defensive' | 'hold' | 'passive'
-export const STANCES: readonly Stance[] = ['aggressive', 'defensive', 'hold', 'passive']
+const STANCES: readonly Stance[] = ['aggressive', 'defensive', 'hold', 'passive']
 
 /** Дальше этого от места, где стоял, юнит в обороне за врагом не гонится, в тайлах. */
 export const LEASH = 8
 /** Сколько точек может быть в патруле. */
-export const PATROL_LIMIT = 8
+const PATROL_LIMIT = 8
 /** Раз во сколько тиков вставший юнит вспоминает о патруле и о месте, куда вернуться. */
 const RESUME_TICKS = 10
 /** Ближе скольких тайлов к своему месту юнит считается пришедшим: само место мог занять сосед. */
@@ -49,13 +48,37 @@ export function setStance(sim: Sim, player: number, units: Entity[], stance: Sta
   if (!STANCES.includes(stance)) return false
   const fighters = fightersOf(sim, player, units)
   for (const entity of fighters) {
-    tacticsOf(sim, entity).stance = stance
-    // Стрелять нельзя — бросает и самовыбранную цель; приказанную тоже: игрок сказал «не стрелять».
-    if (stance === 'passive') {
-      for (const gunner of [entity, ...turretsOf(sim, entity)]) {
-        const armed = sim.world.get(gunner, Armed)
-        if (armed) Object.assign(armed, { target: -1, chase: false, ordered: false })
+    const tactics = tacticsOf(sim, entity)
+    // Прежние KHRS хранили у агрессивного юнита одну точку для похода и возврата. Сохраняем возможный приказ игрока.
+    if (tactics.march === undefined) tactics.march = tactics.away && tactics.stance === 'aggressive' && !tactics.resupply && !tactics.patrol.length
+    tactics.stance = stance
+    if (stance !== 'hold' && stance !== 'passive') continue
+    let cancelledChase = false
+    let orderedChase = false
+    for (const gunner of [entity, ...turretsOf(sim, entity)]) {
+      const armed = sim.world.get(gunner, Armed)
+      if (!armed) continue
+      if (stance === 'hold' && armed.ordered) {
+        orderedChase ||= armed.chase
+        continue
       }
+      cancelledChase ||= armed.chase
+      armed.chase = false
+      if (stance === 'passive') {
+        armed.target = NONE
+        armed.ordered = false
+      }
+    }
+    const stopReturn = stance === 'hold' && (tactics.resupply || (tactics.away && !tactics.march))
+    if (orderedChase || (!cancelledChase && !stopReturn)) continue
+    sim.world.remove(entity, Path)
+    // Если бой прервал заданный игроком марш, он всё ещё ждёт отряд у названной точки.
+    if (tactics.march && tactics.away) orderMove(sim, entity, tactics.homeX, tactics.homeY)
+    tactics.away = false
+    tactics.march = false
+    if (stance === 'hold') {
+      tactics.resupply = false
+      tactics.supplyTried.length = 0
     }
   }
   return fighters.length > 0
@@ -80,9 +103,10 @@ export function orderPatrol(sim: Sim, player: number, units: Entity[], points: n
       tactics.patrol.push(...stops.slice(0, Math.max(0, (PATROL_LIMIT + 1) * 2 - tactics.patrol.length)))
       continue
     }
+    stopAttack(sim, entity)
+    clearTactics(sim, entity)
     tactics.patrol = [Math.floor(x), Math.floor(y), ...stops]
     tactics.leg = 1
-    tactics.away = false
     orderMove(sim, entity, stops[0], stops[1])
   }
   return fighters.length > 0
@@ -95,7 +119,9 @@ export function clearTactics(sim: Sim, entity: Entity) {
   tactics.patrol = []
   tactics.leg = 0
   tactics.away = false
+  tactics.march = false
   tactics.resupply = false
+  tactics.supplyTried.length = 0
 }
 
 /**
@@ -108,7 +134,7 @@ export function startMarch(sim: Sim, units: Entity[]) {
     const path = sim.world.get(entity, Path)
     if (!path || stanceOf(sim, entity) !== 'aggressive') continue
     if (![entity, ...turretsOf(sim, entity)].some((gunner) => sim.world.has(gunner, Armed))) continue
-    Object.assign(tacticsOf(sim, entity), { away: true, homeX: path.goalX, homeY: path.goalY })
+    Object.assign(tacticsOf(sim, entity), { away: true, march: true, homeX: path.goalX, homeY: path.goalY })
   }
 }
 
@@ -118,6 +144,7 @@ export function leaveHome(sim: Sim, entity: Entity) {
   if (tactics.away || tactics.patrol.length) return
   const { x, y } = sim.world.get(entity, Position)!
   tactics.away = true
+  tactics.march = false
   tactics.homeX = Math.floor(x)
   tactics.homeY = Math.floor(y)
 }

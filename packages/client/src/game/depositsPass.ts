@@ -2,13 +2,12 @@ import { knownReserve } from './knownReserve'
 import { setBlend } from '../gl'
 import { ready, uploadAtlas, type PackedAtlas, type Sprite } from '../render/atlas'
 import { Pixmap } from '../render/pixmap'
+import { TEXELS_PER_TILE } from '../render/tileScale'
 import type { Pass } from '../render/renderer'
 import { createSpriteProgram, createSprites } from '../render/sprites'
 import { DEPOSIT_CELL, DEPOSIT_SIZE, DEPOSIT_TYPES, depositsIn, type DepositKind } from '@kharos/sim-ts'
 import type { Scene } from './scene'
 
-/** Пикселей спрайта на тайл, как у местности. */
-const ART_TILE = 16
 const INK = 0x2a1410
 /** Тона породы каждого вида месторождения от тёмного к блику. */
 const TONES: Record<DepositKind, readonly [number, number, number, number]> = {
@@ -33,7 +32,7 @@ const CRUMBS = [
 
 /** Топливо: тёмная лужа с радужным бликом и брызгами вокруг. */
 function drawOil() {
-  const image = new Pixmap(DEPOSIT_SIZE * ART_TILE, DEPOSIT_SIZE * ART_TILE)
+  const image = new Pixmap(DEPOSIT_SIZE * TEXELS_PER_TILE, DEPOSIT_SIZE * TEXELS_PER_TILE)
   const tones = TONES.fuel
   for (const [x, y] of CRUMBS) image.rect(x, y, 2, 1, tones[1])
   image.circle(15, 16, 11, INK)
@@ -50,7 +49,7 @@ function drawOil() {
 function drawDeposit(kind: DepositKind) {
   if (kind === 'fuel') return drawOil()
   const ORE = TONES[kind]
-  const image = new Pixmap(DEPOSIT_SIZE * ART_TILE, DEPOSIT_SIZE * ART_TILE)
+  const image = new Pixmap(DEPOSIT_SIZE * TEXELS_PER_TILE, DEPOSIT_SIZE * TEXELS_PER_TILE)
   for (const [x, y] of CRUMBS) image.rect(x, y, 2, 1, ORE[1])
   CHUNKS.forEach(([x, y, w, h], i) => {
     // Срезанные углы делают глыбу гранёной, а не квадратной.
@@ -123,8 +122,6 @@ export function createDepositsPass(gl: WebGL2RenderingContext, scene: Scene, art
     },
     destroy() {
       sprites.destroy()
-      program.destroy()
-      atlas.texture.destroy()
     },
   }
 }

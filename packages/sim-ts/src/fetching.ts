@@ -1,13 +1,14 @@
 import type { DataOf, Entity } from '@kharos/ecs'
-import { BUILDINGS } from './buildings'
+import { isStore } from './buildings'
 import { NONE, onTurn } from './common'
 import { Beam, Builds, Building, Converting, Fetch, Inventory, Owner, Path, Position, Repair, Site, Unit } from './components'
-import { awaitsMaterials } from './construction'
-import { amountOf, approach, reaches, roomFor, transfer } from './inventory'
-import { flowsOf, givenBy, missingFor, offersOf, type Flows } from './logistics'
-import { GOODS, entriesOf, type Amounts, type Good } from './resources'
+import { awaitsMaterials } from './worksites'
+import { dropItems } from './drops'
+import { amountOf, approach, centerOf, reaches, roomFor, take, transfer } from './inventory'
+import { availableIn, flowsOf, givenBy, type Flows } from './cargoFlows'
+import { missingFor, offersOf } from './cargoRequests'
+import { GOODS, entriesOf, type Good } from './resources'
 import type { Sim } from './sim'
-import { isStore } from './trade'
 
 /**
  * Строители сами возят материалы. Стройка, которой не хватает материалов, встаёт, когда построено всё, что позволяет
@@ -16,57 +17,37 @@ import { isStore } from './trade'
  * сколько поместится в кузов, и сгружает на площадку. Так первую базу можно построить без грузовиков и труб.
  *
  * Поручение (Fetch) живёт, пока строитель на этой стройке: увели — бросает, груз остаётся в кузове. Остаток в кузове
- * свободного строителя едет в ближайшее хранилище. Что строитель везёт, учитывают заявки (flowsOf в logistics.ts):
+ * свободного строителя едет в ближайшее хранилище. Что строитель везёт, учитывают заявки (flowsOf в cargoFlows.ts):
  * грузовики и трубы того же не повезут.
  */
 
 type FetchData = DataOf<[typeof Fetch]>[0]
 
 /** Дальше этого от стройки, в тайлах, строитель за материалом не едет: туда пусть возят грузовики. */
-export const FETCH_REACH = 40
-/** Меньше этого строитель не возит: крошку довезут вместе с остальным. */
-const MIN_FETCH = 0.5
+const FETCH_REACH = 40
 /** Раз во сколько тиков строитель ищет, где взять материал, и пробует подъехать снова. */
 const RETRY_TICKS = 20
 /** После скольких промахов подъезда подряд строитель бросает поручение. */
 const GIVE_UP = 3
 const EPSILON = 1e-9
 
-/** Середина здания или площадки. */
-function centerOf(sim: Sim, entity: Entity) {
-  const position = sim.world.get(entity, Position)!
-  const type = sim.world.get(entity, Building)?.type ?? sim.world.get(entity, Site)!.type
-  return { x: position.x + BUILDINGS[type].width / 2, y: position.y + BUILDINGS[type].height / 2 }
-}
-
 /** Что в кузове: первый груз, которого там есть хоть сколько-то; undefined — пусто. */
-export function cargoOf(sim: Sim, builder: Entity): Good | undefined {
+function cargoOf(sim: Sim, builder: Entity): Good | undefined {
   const inventory = sim.world.get(builder, Inventory)
   return inventory && GOODS.find((good) => amountOf(inventory, good) > EPSILON)
 }
 
-/** Чего стройке не хватает сверх того, что к ней уже едет по трубам, в грузовиках и у строителей. */
-function shortOf(sim: Sim, site: Entity, flows: Flows): Amounts {
-  const short: Amounts = {}
-  const coming = flows.incoming.get(site) ?? {}
-  for (const [good, amount] of entriesOf(missingFor(sim, site))) {
-    const left = amount - (coming[good] ?? 0)
-    if (left >= MIN_FETCH) short[good] = left
-  }
-  return short
-}
-
 /**
  * Где строителю взять материал для стройки: ближайшее к нему своё готовое здание, которое отдаёт недостающее, не дальше
- * FETCH_REACH от стройки. Хранилища отдают только сверх резерва. undefined — брать негде или везти нечего.
+ * FETCH_REACH от стройки. Хранилища отдают только сверх резерва. freed — место, которое освободит возврат прежнего груза.
  */
-export function fetchSource(sim: Sim, builder: Entity, site: Entity, flows: Flows = flowsOf(sim)) {
+function fetchSource(sim: Sim, builder: Entity, site: Entity, flows: Flows = flowsOf(sim), freed = 0) {
   const { world } = sim
   const player = world.get(builder, Owner)?.player
   const inventory = world.get(builder, Inventory)
   const position = world.get(builder, Position)
   if (player === undefined || !inventory || !position || !world.has(site, Site)) return undefined
-  const short = shortOf(sim, site, flows)
+  const short = missingFor(sim, site, flows.incoming.get(site))
   if (!Object.keys(short).length) return undefined
   const to = centerOf(sim, site)
   let best: { from: Entity; resource: Good; amount: number } | undefined
@@ -80,9 +61,9 @@ export function fetchSource(sim: Sim, builder: Entity, site: Entity, flows: Flow
     const offers = offersOf(sim, entity)
     for (const [good, need] of entriesOf(short)) {
       if (!offers.includes(good)) continue
-      const spare = givenBy(sim, entity, good) - (flows.outgoing.get(entity)?.[good] ?? 0)
-      const amount = Math.min(need, spare, roomFor(inventory, good))
-      if (amount < MIN_FETCH) continue
+      const spare = availableIn(sim, flows, entity, good)
+      const amount = Math.min(need, spare, roomFor(inventory, good) + freed)
+      if (amount <= EPSILON) continue
       best = { from: entity, resource: good, amount }
       bestDistance = distance
       break
@@ -99,7 +80,7 @@ function storeFor(sim: Sim, builder: Entity, resource: Good): Entity | undefined
   let best: Entity | undefined
   let bestDistance = Infinity
   for (const [entity, , owner, inventory] of world.query(Building, Owner, Inventory)) {
-    if (owner.player !== player || world.has(entity, Site) || !isStore(sim, entity) || roomFor(inventory, resource) < MIN_FETCH) continue
+    if (owner.player !== player || world.has(entity, Site) || !isStore(sim, entity) || roomFor(inventory, resource) <= EPSILON) continue
     const at = centerOf(sim, entity)
     const distance = Math.hypot(at.x - position.x, at.y - position.y)
     if (distance < bestDistance) {
@@ -111,13 +92,20 @@ function storeFor(sim: Sim, builder: Entity, resource: Good): Entity | undefined
 }
 
 /** Может ли этот юнит возить материалы: ремонтник с кузовом и лучом. */
-export const canFetch = (sim: Sim, unit: Entity) => sim.world.has(unit, Repair) && sim.world.has(unit, Inventory) && sim.world.has(unit, Beam) && sim.world.has(unit, Unit)
+const canFetch = (sim: Sim, unit: Entity) => sim.world.has(unit, Repair) && sim.world.has(unit, Inventory) && sim.world.has(unit, Beam) && sim.world.has(unit, Unit)
 
 /**
  * Будет ли строитель возить материал на свою стройку, а не искать другую работу: стройка ждёт материалов, а взять их
  * есть где. Так считает и volunteer в construction.ts: такой строитель другой работы не берёт.
  */
-export const willFetch = (sim: Sim, builder: Entity, site: Entity) => canFetch(sim, builder) && fetchSource(sim, builder, site) !== undefined
+export function willFetch(sim: Sim, builder: Entity, site: Entity) {
+  if (!canFetch(sim, builder)) return false
+  const cargo = cargoOf(sim, builder)
+  if (cargo === undefined) return fetchSource(sim, builder, site) !== undefined
+  const inventory = sim.world.get(builder, Inventory)!
+  if (entriesOf(missingFor(sim, site)).some(([good]) => amountOf(inventory, good) > EPSILON) || storeFor(sim, builder, cargo) !== undefined) return true
+  return fetchSource(sim, builder, site, flowsOf(sim), amountOf(inventory, cargo)) !== undefined
+}
 
 /** Подводит строителя к складу target на длину луча; не вышло GIVE_UP раз подряд — бросает поручение. */
 function goTo(sim: Sim, builder: Entity, fetch: FetchData, target: Entity) {
@@ -132,10 +120,11 @@ function goTo(sim: Sim, builder: Entity, fetch: FetchData, target: Entity) {
 function run(sim: Sim, builder: Entity, fetch: FetchData) {
   const { world } = sim
   const to = fetch.to as Entity
-  const toSite = world.has(to, Site)
+  const toSite = world.get(to, Site)
   const builds = world.get(builder, Builds)
-  // На стройку везут, пока строитель на ней; в хранилище — пока ему не дали работу.
-  if (!world.alive(to) || !world.has(to, Inventory) || (toSite ? builds?.site !== to : builds !== undefined)) {
+  // Новый приказ строителю снимает Fetch. У склада он может сдавать остаток ради следующей стройки.
+  if (!world.has(to, Inventory) || (toSite && (toSite.demolish || builds?.site !== to)) || (!toSite && !isStore(sim, to))) {
+    world.remove(builder, Path)
     world.remove(builder, Fetch)
     return
   }
@@ -167,7 +156,9 @@ function run(sim: Sim, builder: Entity, fetch: FetchData) {
   if (!reaches(sim, builder, to)) return goTo(sim, builder, fetch, to)
   const need = toSite ? (missingFor(sim, to)[fetch.resource] ?? 0) : Infinity
   // Сгрузил всё, стройке больше не нужно или класть некуда — поручение кончено.
-  if (need <= EPSILON || transfer(sim, builder, to, fetch.resource, need) <= EPSILON || amountOf(cargo, fetch.resource) <= EPSILON) world.remove(builder, Fetch)
+  const moved = transfer(sim, builder, to, fetch.resource, Math.min(need, fetch.amount))
+  fetch.amount -= moved
+  if (moved <= EPSILON || fetch.amount <= EPSILON || amountOf(cargo, fetch.resource) <= EPSILON) world.remove(builder, Fetch)
 }
 
 /**
@@ -185,18 +176,42 @@ export function fetchMaterials(sim: Sim) {
     const fetch = world.get(builder, Fetch)
     if (fetch) {
       run(sim, builder, fetch)
+      flows = undefined
       continue
     }
     const cargo = cargoOf(sim, builder)
     const builds = world.get(builder, Builds)
     const site = builds?.site as Entity | undefined
     if (site !== undefined && world.has(site, Site)) {
+      if (world.get(site, Site)!.demolish) continue
       if (cargo !== undefined) {
-        if ((missingFor(sim, site)[cargo] ?? 0) > EPSILON) world.add(builder, Fetch({ from: NONE, to: site, resource: cargo, amount: amountOf(world.get(builder, Inventory)!, cargo), full: true }))
-        continue
+        const inventory = world.get(builder, Inventory)!
+        const needed = entriesOf(missingFor(sim, site, (flows ??= flowsOf(sim)).incoming.get(site))).find(([good]) => amountOf(inventory, good) > EPSILON)
+        if (needed) {
+          const [good, need] = needed
+          world.add(builder, Fetch({ from: NONE, to: site, resource: good, amount: Math.min(need, amountOf(inventory, good)), full: true }))
+          flows = undefined
+          continue
+        }
       }
       if (!onTurn(time, builder, RETRY_TICKS) || !awaitsMaterials(sim, site)) continue
-      const source = fetchSource(sim, builder, site, (flows ??= flowsOf(sim)))
+      let source = fetchSource(sim, builder, site, (flows ??= flowsOf(sim)))
+      if (!source && cargo !== undefined) {
+        const inventory = world.get(builder, Inventory)!
+        const amount = amountOf(inventory, cargo)
+        const store = storeFor(sim, builder, cargo)
+        if (store !== undefined) {
+          world.add(builder, Fetch({ from: NONE, to: store, resource: cargo, amount, full: true }))
+          world.remove(builder, Path)
+          flows = undefined
+          continue
+        }
+        // Сдать некуда. Освобождает кузов, только если есть, что везти на заказанную стройку.
+        source = fetchSource(sim, builder, site, flows, amount)
+        if (!source) continue
+        const at = world.get(builder, Position)!
+        dropItems(sim, at.x, at.y, { [cargo]: take(inventory, cargo, amount) })
+      }
       if (!source) continue
       world.add(builder, Fetch({ from: source.from, to: site, resource: source.resource, amount: source.amount, full: false }))
       world.remove(builder, Path)
@@ -206,6 +221,9 @@ export function fetchMaterials(sim: Sim) {
     }
     if (cargo === undefined || builds || world.has(builder, Path) || !onTurn(time, builder, RETRY_TICKS)) continue
     const store = storeFor(sim, builder, cargo)
-    if (store !== undefined) world.add(builder, Fetch({ from: NONE, to: store, resource: cargo, amount: amountOf(world.get(builder, Inventory)!, cargo), full: true }))
+    if (store !== undefined) {
+      world.add(builder, Fetch({ from: NONE, to: store, resource: cargo, amount: amountOf(world.get(builder, Inventory)!, cargo), full: true }))
+      flows = undefined
+    }
   }
 }

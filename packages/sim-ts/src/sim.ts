@@ -2,7 +2,7 @@ import { Loop, World, type System, type Time, type WorldSnapshot } from '@kharos
 import type { WeatherOptions } from './weather'
 import { areaOf, createLand, loadLand, saveLand, type GeneratorConfig, type Land } from '@kharos/shared/terrain'
 import { createLandMemory, saveLandMemory, updateLandMemory, type LandMemory, type LandMemorySave } from './landMemory'
-import { buildingSpec, createOccupancy, type BuildingType, type Occupancy } from './buildings'
+import { applyLevel, buildingSpec, createOccupancy, type BuildingType, type Occupancy } from './buildings'
 import { equipStorage } from './inventory'
 import { fight, recover } from './combat'
 import { assemble } from './assembly'
@@ -102,8 +102,10 @@ export interface SimSave extends SimOptions {
   buildMemory?: BuildMemorySave
 }
 
-/** Что случилось в мире: событие для модов, см. packages/mods/src/api.ts — поля те же, что у события в схеме. */
-export type SimEvent = { type: 'built'; entity: Entity; player: number; building: BuildingType; x: number; y: number }
+/** Результаты исполненных действий с начала последнего advance. */
+export type SimEvent =
+  | { type: 'built'; entity: Entity; player: number; building: BuildingType; x: number; y: number }
+  | { type: 'gift'; player: number; to: number; units: number }
 
 /**
  * Симуляция — вся игра без картинки и ввода: мир, местность, правила. Не знает про браузер,
@@ -363,5 +365,6 @@ function refreshStorage(sim: Sim) {
     inventory.capacity = spec.inventory
     inventory.accepts = spec.accepts ?? []
     inventory.limits = { ...spec.limits }
+    applyLevel(sim.world, entity)
   }
 }

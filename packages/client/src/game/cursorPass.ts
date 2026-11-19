@@ -2,6 +2,7 @@ import { setBlend } from '../gl'
 import type { Pass } from '../render/renderer'
 import { createSpriteProgram, createSprites, createWhiteTexture } from '../render/sprites'
 import type { Entity } from '@kharos/ecs'
+import { tileKey } from '@kharos/shared/terrain'
 import { BUILDINGS, Building, CONTROL_RADIUS, EXPAND_RADIUS, Silo, Hauler, Owner, Position, Tactics, allZones, buildingSpec, gridOf, wellPartners, type BuildingSpec, type BuildingType, type Zone } from '@kharos/sim-ts'
 import { paveStrokeOf, placementOf } from './placing'
 import type { Scene } from './scene'
@@ -66,7 +67,7 @@ function routesOf(scene: Scene): DrawnRoute[] {
     seen.add(key)
     routes.push({ stops: entities.map(stopOf).filter((stop) => stop !== null), closed })
   }
-  if (scene.routing) add(scene.routing, false)
+  if (scene.targeting?.type === 'route') add(scene.targeting.buildings, false)
   // Назначение: отмечаемые сейчас здания и назначенные выбранным грузовикам.
   const marks = (entities: readonly number[]) => {
     const key = `serve:${entities.join()}`
@@ -74,7 +75,7 @@ function routesOf(scene: Scene): DrawnRoute[] {
     seen.add(key)
     routes.push({ stops: entities.map(stopOf).filter((stop) => stop !== null), closed: false, marks: true })
   }
-  if (scene.serving) marks(scene.serving)
+  if (scene.targeting?.type === 'serve') marks(scene.targeting.buildings)
   for (const entity of scene.selection) {
     const serve = world.get(entity, Hauler)?.serve
     if (serve?.length) marks(serve)
@@ -113,7 +114,7 @@ export function outlineOf(zone: readonly number[]) {
   let cell = 1
   for (let i = 2; i < zone.length; i += 3) cell = Math.max(cell, zone[i])
   // Сторона ячейки — самый большой радиус: круг, накрывающий точку, лежит центром в её ячейке или в соседней.
-  const keyOf = (x: number, y: number) => (Math.floor(x / cell) + 32768) * 65536 + Math.floor(y / cell) + 32768
+  const keyOf = (x: number, y: number) => tileKey(Math.floor(x / cell), Math.floor(y / cell))
   const cells = new Map<number, number[]>()
   for (let i = 0; i < zone.length; i += 3) {
     const key = keyOf(zone[i], zone[i + 1])
@@ -227,7 +228,7 @@ export function createCursorPass(gl: WebGL2RenderingContext, scene: Scene): Pass
       const stroke = scene.camera.pointerTile ? paveStrokeOf(scene) : null
       const routes = routesOf(scene)
       // Наводка ядерного удара: под указателем — круг взрыва и его ядра. Наводить можно только готовую боеголовку.
-      const aim = scene.aiming !== null && scene.sim.world.get(scene.aiming, Silo)?.ready ? scene.camera.pointerTile : null
+      const aim = scene.targeting?.type === 'aim' && scene.sim.world.get(scene.targeting.silo, Silo)?.ready ? scene.camera.pointerTile : null
       const guards = guardsOf(scene, placement)
       // Все зоны — пока ставят, тянут, держат Alt или смотрят кнопку здания; иначе — только сеть выбранного.
       const zones = !!placement || !!stroke || scene.zonesHeld || scene.zonesHover || (scene.touch && scene.touchZones)
@@ -416,7 +417,6 @@ export function createCursorPass(gl: WebGL2RenderingContext, scene: Scene): Pass
     },
     destroy() {
       rects.destroy()
-      program.destroy()
       white.destroy()
     },
   }

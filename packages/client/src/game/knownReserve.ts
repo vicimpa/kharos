@@ -1,26 +1,23 @@
-import { DEPOSIT_SIZE, reserveLeft, type Sim } from '@kharos/sim-ts'
+import { tileKey } from '@kharos/shared/terrain'
+import type { Sim } from '@kharos/sim-ts'
+import { reserveLeft, seesDeposit, type DepositSpot } from '@kharos/sim-ts/deposits'
 
-type Spot = { x: number; y: number; reserve: number }
-
-/** Остаток, каким игрок видел месторождение в последний раз: ключ — «x,y» левого верхнего тайла. */
-const seen = new WeakMap<Sim, Map<string, number>>()
+/** Новое приветствие заменяет обзор мира. Разведданные каждого игрока живут столько же, сколько этот обзор. */
+const seen = new WeakMap<Sim['vision'], Map<number, Map<number, number>>>()
 
 /**
  * Остаток месторождения, известный игроку: пока он видит хоть тайл месторождения — настоящий, в тумане — каким
  * был, когда игрок видел его в последний раз; null — с тех пор, как вкладка открыта, не видел ни разу. Так туман
  * не выдаёт, копают ли месторождение чужие.
  */
-export function knownReserve(sim: Sim, player: number, spot: Spot): number | null {
-  let memory = seen.get(sim)
-  if (!memory) seen.set(sim, (memory = new Map()))
-  const key = `${spot.x},${spot.y}`
-  for (let dy = 0; dy < DEPOSIT_SIZE; dy++) {
-    for (let dx = 0; dx < DEPOSIT_SIZE; dx++) {
-      if (!sim.vision.sees(player, spot.x + dx, spot.y + dy)) continue
-      const left = reserveLeft(sim, spot.x, spot.y)
-      memory.set(key, left)
-      return left
-    }
-  }
-  return memory.get(key) ?? null
+export function knownReserve(sim: Sim, player: number, spot: Pick<DepositSpot, 'x' | 'y'>): number | null {
+  let players = seen.get(sim.vision)
+  let memory = players?.get(player)
+  const key = tileKey(spot.x, spot.y)
+  if (!seesDeposit(sim, player, spot)) return memory?.get(key) ?? null
+  const left = reserveLeft(sim, spot.x, spot.y)
+  if (!players) seen.set(sim.vision, (players = new Map()))
+  if (!memory) players.set(player, (memory = new Map()))
+  memory.set(key, left)
+  return left
 }

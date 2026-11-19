@@ -422,8 +422,6 @@ export function createDecalsPass(gl: WebGL2RenderingContext, scene: Scene, art: 
     },
     destroy() {
       quads.destroy()
-      program.destroy()
-      atlas.texture.destroy()
     },
   }
 }

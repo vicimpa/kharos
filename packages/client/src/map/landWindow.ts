@@ -2,7 +2,7 @@ import { createTexture, type Texture } from '../gl'
 import type { Viewpoint } from '../render/renderer'
 import { CHUNK_SIZE, chunkRevision, getChunk, type Land } from '@kharos/shared/terrain'
 
-/** Сторона текстуры-окна в тайлах. Должна совпадать с WINDOW в шейдерах. */
+/** Сторона текстуры-окна в тайлах, степень двойки для адресации в шейдерах. */
 export const WINDOW = 512
 const WINDOW_CHUNKS = WINDOW / CHUNK_SIZE
 /** Запас в тайлах вокруг экрана: шейдеры смешивают соседние тайлы и искажают их границы. */

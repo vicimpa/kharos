@@ -1,12 +1,13 @@
-import type { Entity } from '@kharos/ecs'
-import { BUILDINGS, buildingSpec } from './buildings'
+import type { DataOf, Entity } from '@kharos/ecs'
+import { isStore, buildingSpec } from './buildings'
 import { NONE } from './common'
-import { Assembly, Batch, Building, Inventory, Owner, Position, Site } from './components'
-import { amountOf, put, roomFor, take } from './inventory'
-import { barred, flowsOf, givenBy, offerIndex, offersOf, requestsOf, spareOf, surplusOf } from './logistics'
-import { isProduct, type Good } from './resources'
+import { Batch, Building, Inventory, Owner } from './components'
+import { dropItems } from './drops'
+import { centerOf, put, roomFor, take } from './inventory'
+import { addCargo, availableIn, flowsOf, type Flows } from './cargoFlows'
+import { MATERIAL_EPSILON, barred, isOutlet, offerIndex, offersOf, outletCargo, requestsOf } from './cargoRequests'
+import type { Good } from './resources'
 import type { Sim } from './sim'
-import { isStore } from './trade'
 import { allZones, networkOf, type Zone } from './zones'
 
 /**
@@ -55,7 +56,7 @@ function graphOf(zone: Zone): Graph {
 }
 
 /** Кратчайшие пути по трубам сети от узла start до всех остальных (Дейкстра по графу сети). */
-export function routesFrom(zone: Zone, start: Entity): Routes {
+function routesFrom(zone: Zone, start: Entity): Routes {
   const graph = graphOf(zone)
   let found = graph.routes.get(start)
   if (found) return found
@@ -99,13 +100,6 @@ export function routesFrom(zone: Zone, start: Entity): Routes {
   }
   graph.routes.set(start, (found = { dist, next }))
   return found
-}
-
-/** Середина узла сети: здания или стройки — центр основания, трубы — центр тайла. */
-function centerOf(sim: Sim, entity: Entity) {
-  const position = sim.world.get(entity, Position)!
-  const type = sim.world.get(entity, Building)?.type ?? sim.world.get(entity, Site)!.type
-  return { x: position.x + BUILDINGS[type].width / 2, y: position.y + BUILDINGS[type].height / 2 }
 }
 
 /**
@@ -162,6 +156,10 @@ function deliver(sim: Sim, batch: { from: number; to: number; resource: Good; am
     const store = world.get(other, Inventory)
     if (store) left -= put(store, batch.resource, left)
   }
+  if (left > EPSILON) {
+    const { x, y } = centerOf(sim, to)
+    dropItems(sim, x, y, { [batch.resource]: left })
+  }
 }
 
 /** Куда класть готовое: склад отдаёт его, только когда в сети есть хранилище, где ему есть место. */
@@ -175,6 +173,7 @@ export function pipeFlow(sim: Sim) {
   const { world, time } = sim
   const tick = time.tick
   const finished: Entity[] = []
+  const arrived: DataOf<[typeof Batch]>[0][] = []
   /** Занятые маршруты: заказ — получатель и груз, развоз — отправитель и груз. */
   const busy = new Set<string>()
   for (const [entity, batch] of world.query(Batch)) {
@@ -183,8 +182,10 @@ export function pipeFlow(sim: Sim) {
       continue
     }
     busy.add(batch.push ? `>${batch.from}:${batch.resource}` : `<${batch.to}:${batch.resource}`)
-    if (tick === batch.arrive) deliver(sim, batch)
+    if (tick === batch.arrive) arrived.push(batch)
   }
+  // Разгрузка может создать дроп и сразу положить в него груз.
+  for (const batch of arrived) deliver(sim, batch)
   for (const entity of finished) world.destroy(entity)
 
   const zones = allZones(sim)
@@ -206,17 +207,22 @@ export function pipeFlow(sim: Sim) {
       for (const source of offeringIn(zone, request.resource)) {
         const length = routes.dist.get(source)
         if (source === request.to || length === undefined || length >= bestLength || barred(sim, request.to, source)) continue
-        const available = givenBy(sim, source, request.resource, request.sale)
-        if (available < Math.min(request.amount, MIN_BATCH) - EPSILON) continue
+        const available = availableIn(sim, flows, source, request.resource, request.sale)
+        const minimum = request.materials ? MATERIAL_EPSILON : Math.min(request.amount, MIN_BATCH)
+        if (available < minimum - EPSILON) continue
         best = source
         bestLength = length
         bestAmount = Math.min(BATCH, request.amount, available)
       }
       if (best === NONE) continue
+      const room = roomFor(world.get(request.to, Inventory)!, request.resource, flows.incoming.get(request.to))
+      bestAmount = Math.min(bestAmount, room)
+      if (bestAmount <= EPSILON) continue
       busy.add(key)
+      addCargo(flows.incoming, request.to, request.resource, bestAmount)
       send(sim, player, best, request.to, request.resource, bestAmount, bestLength, routes, false)
     }
-    for (const zone of list) pushOutlets(sim, player, zone, busy, flows.incoming)
+    for (const zone of list) pushOutlets(sim, player, zone, busy, flows)
   }
 }
 
@@ -225,23 +231,21 @@ export function pipeFlow(sim: Sim) {
  * на пачку, а остатки (сырьё прежнего рецепта цеха, закупку космопорта, запас лаборатории от прежней темы) — сколько есть. Хранилище — самое пустое
  * по этому грузу с учётом едущего туда, из равных — ближайшее по трубам.
  */
-function pushOutlets(sim: Sim, player: number, zone: Zone, busy: Set<string>, incoming: Map<Entity, Partial<Record<Good, number>>>) {
+function pushOutlets(sim: Sim, player: number, zone: Zone, busy: Set<string>, flows: Flows) {
   const { world } = sim
   const stores = zone.buildings.filter((entity) => isStore(sim, entity))
   if (!stores.length) return
   for (const source of zone.buildings) {
     const type = world.get(source, Building)!.type
     const spec = buildingSpec(type)
-    if (!spec.refines && !spec.assembles && !spec.trades && !spec.researches && !spec.requester) continue
+    if (!isOutlet(spec)) continue
     const inventory = world.get(source, Inventory)
     if (!inventory) continue
     for (const resource of offersOf(sim, source)) {
       const key = `>${source}:${resource}`
       if (busy.has(key)) continue
-      // Станция запроса отдаёт в хранилища только лишнее сверх заказа.
-      const available = spec.requester ? surplusOf(sim, source, resource) : spareOf(sim, source, resource)
-      const leftover = !!spec.requester || !!spec.trades || !!spec.researches || (world.has(source, Assembly) && !isProduct(resource)) || (!!spec.refines && amountOf(inventory, spec.refines) <= EPSILON)
-      if (available < (leftover ? EPSILON : OUTLET_MIN)) continue
+      const { available, remainder } = outletCargo(sim, flows, source, resource, 'pipe')
+      if (available < (remainder ? EPSILON : OUTLET_MIN)) continue
       const routes = routesFrom(zone, source)
       let best = NONE as Entity
       let bestFill = Infinity
@@ -251,7 +255,7 @@ function pushOutlets(sim: Sim, player: number, zone: Zone, busy: Set<string>, in
         const length = routes.dist.get(store)
         if (length === undefined) continue
         const held = world.get(store, Inventory)!
-        const space = roomFor(held, resource) - (incoming.get(store)?.[resource] ?? 0)
+        const space = roomFor(held, resource, flows.incoming.get(store))
         if (space <= EPSILON) continue
         const holds = Math.min(held.limits[resource] ?? held.capacity, held.capacity)
         const fill = Math.round((1 - space / holds) * 10)
@@ -264,9 +268,7 @@ function pushOutlets(sim: Sim, player: number, zone: Zone, busy: Set<string>, in
       if (best === NONE) continue
       const amount = Math.min(BATCH, available, bestSpace)
       busy.add(key)
-      let list = incoming.get(best)
-      if (!list) incoming.set(best, (list = {}))
-      list[resource] = (list[resource] ?? 0) + amount
+      addCargo(flows.incoming, best, resource, amount)
       send(sim, player, source, best, resource, amount, bestLength, routes, true)
     }
   }

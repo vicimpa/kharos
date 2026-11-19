@@ -3,10 +3,10 @@ import { t } from '@kharos/i18n'
 export { createProgram } from './program'
 export type { Program, Uniforms, UniformValue } from './program'
 export { SCREEN_VERTEX, createQuads, drawQuad } from './quads'
-export { forgetContext, isShared, shared } from './shared'
+export { contextStillCurrent, forgetContext, isShared, shared } from './shared'
 export type { Quads } from './quads'
 export { bindScreen, createTarget, createTexture, drawOffscreen } from './texture'
-export type { Target, Texture, TextureOptions } from './texture'
+export type { Target, Texture, TextureOptions, TextureView } from './texture'
 
 /** Контекст WebGL 2 без сглаживания и буфера глубины: порядок отрисовки задают проходы. */
 export function createContext(canvas: HTMLCanvasElement) {

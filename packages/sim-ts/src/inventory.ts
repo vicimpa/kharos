@@ -1,62 +1,35 @@
-import type { Entity, World } from '@kharos/ecs'
+import type { Entity } from '@kharos/ecs'
 import { tileKey } from '@kharos/shared/terrain'
 import { BUILDINGS, siteAt } from './buildings'
-import { Beam, Building, Drop, Inventory, Path, Position, Site, Unit } from './components'
-import { GOODS, type Amounts, type Good } from './resources'
+import { Beam, Building, Drop, Inventory, Path, Position, Site, Trade, Unit } from './components'
+import type { Good } from './resources'
+import { amountOf, put, roomFor, take } from './storage'
 import { beyondWindow } from './path'
 import type { Sim } from './sim'
 import { UNITS, isWalkable, onFoot, orderMove, standingUnits, vehicleReach } from './units'
 
-/** Транспортный луч вида здания или юнита: см. компонент Beam. */
-export interface BeamSpec {
-  radius: number
-  rate: number
-  give?: boolean
-  take?: boolean
+export { amountOf, equipStorage, loadOf, put, roomFor, take } from './storage'
+
+/** Сколько товара заявки грузовики уже привезли в космопорт: он лежит в его складе. */
+export function deliveredTo(sim: Sim, port: Entity) {
+  const order = sim.world.get(port, Trade)
+  if (order?.buy) return 0
+  const inventory = sim.world.get(port, Inventory)
+  return order && inventory ? Math.min(order.wanted, amountOf(inventory, order.resource)) : 0
 }
 
-type Stock = { items: Amounts; capacity: number; accepts: readonly Good[]; limits: Amounts }
-
-/** Сколько этого груза лежит на складе. */
-export const amountOf = (inventory: Stock, resource: Good) => inventory.items[resource] ?? 0
-
-/** Сколько лежит на складе всего, любого груза вместе, вместе с рудой. */
-export const loadOf = (inventory: Stock) => GOODS.reduce((sum, resource) => sum + amountOf(inventory, resource), 0)
-
-/** Сколько этого груза ещё поместится на склад; ноль — склад полон, такое сюда не кладут или его предел набран. */
-export function roomFor(inventory: Stock, resource: Good) {
-  if (inventory.accepts.length && !inventory.accepts.includes(resource)) return 0
-  const limit = inventory.limits[resource]
-  const left = limit === undefined ? Infinity : limit - amountOf(inventory, resource)
-  return Math.max(0, Math.min(left, inventory.capacity - loadOf(inventory)))
+/** Центр здания или место юнита. */
+export function centerOf(sim: Sim, entity: Entity) {
+  const position = sim.world.get(entity, Position)!
+  const type = sim.world.get(entity, Building)?.type ?? sim.world.get(entity, Site)?.type
+  if (type === undefined) return position
+  return { x: position.x + BUILDINGS[type].width / 2, y: position.y + BUILDINGS[type].height / 2 }
 }
 
-/** Кладёт на склад до amount груза, сколько поместится. Возвращает, сколько положено. */
-export function put(inventory: Stock, resource: Good, amount: number) {
-  const moved = Math.max(0, Math.min(amount, roomFor(inventory, resource)))
-  if (moved) inventory.items[resource] = amountOf(inventory, resource) + moved
-  return moved
-}
-
-/** Забирает со склада до amount груза, сколько есть. Возвращает, сколько забрано. */
-export function take(inventory: Stock, resource: Good, amount: number) {
-  const moved = Math.max(0, Math.min(amount, amountOf(inventory, resource)))
-  if (moved) inventory.items[resource] = amountOf(inventory, resource) - moved
-  return moved
-}
-
-/** Склад и луч вида здания или юнита: capacity — объём, accepts и limits — что и сколько каждого сюда кладут. */
-export interface StorageSpec {
-  inventory?: number
-  accepts?: readonly Good[]
-  limits?: Amounts
-  beam?: BeamSpec
-}
-
-/** Даёт сущности склад и луч, положенные её виду. */
-export function equipStorage(world: World, entity: Entity, spec: StorageSpec) {
-  if (spec.inventory) world.add(entity, Inventory({ capacity: spec.inventory, accepts: spec.accepts ?? [], limits: spec.limits ?? {} }))
-  if (spec.beam) world.add(entity, Beam({ radius: spec.beam.radius, rate: spec.beam.rate, give: !!spec.beam.give, take: !!spec.beam.take }))
+export const centerDistance = (sim: Sim, a: Entity, b: Entity) => {
+  const one = centerOf(sim, a)
+  const two = centerOf(sim, b)
+  return Math.hypot(one.x - two.x, one.y - two.y)
 }
 
 /** Что сущность занимает на карте: основание здания (width, height) или круг юнита (radius) с центром в (x, y). */

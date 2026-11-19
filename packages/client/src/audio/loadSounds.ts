@@ -7,13 +7,11 @@ const listeners = new Set<(share: number) => void>()
 /** Без воркера звук синтезируется на странице кусками по столько миллисекунд — между ними идут кадры. */
 const SLICE = 12
 
-/** Запись в буфер звука. Буфер не привязан к контексту: один на страницу годится и меню, и любой игре. */
-function store(key: string, channels: Float32Array[]) {
-  // Без Web Audio звука нет вовсе — и хранить незачем.
-  if (typeof AudioBuffer === 'undefined') return
-  const buffer = new AudioBuffer({ numberOfChannels: channels.length, length: channels[0].length, sampleRate: SYNTH_RATE })
-  channels.forEach((data, channel) => buffer.copyToChannel(data as Float32Array<ArrayBuffer>, channel))
-  buffers.set(key, buffer)
+/** Буфер не привязан к контексту и может звучать и в меню, и в игре. */
+function makeBuffer(channels: Float32Array[], rate: number) {
+  const buffer = new AudioBuffer({ numberOfChannels: channels.length, length: channels[0].length, sampleRate: rate })
+  channels.forEach((data, channel) => buffer.getChannelData(channel).set(data))
+  return buffer
 }
 
 /**
@@ -23,7 +21,7 @@ function store(key: string, channels: Float32Array[]) {
 export function loadSounds(onProgress?: (share: number) => void): Promise<void> {
   if (onProgress) listeners.add(onProgress)
   const done = () => onProgress && listeners.delete(onProgress)
-  loading ??= new Promise<void>((resolve) => {
+  loading ??= new Promise<void>((resolve, reject) => {
     // Звука нет вовсе: синтезировать незачем — класть некуда.
     if (typeof AudioBuffer === 'undefined') {
       listeners.forEach((listener) => listener(1))
@@ -33,6 +31,13 @@ export function loadSounds(onProgress?: (share: number) => void): Promise<void> 
     const progress = () => listeners.forEach((listener) => listener(buffers.size / pieces.size))
     const count = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1))
     const keys = [...pieces.keys()]
+    const workers = new Set<Worker>()
+    const fail = (reason: unknown) => {
+      for (const worker of workers) worker.terminate()
+      workers.clear()
+      buffers.clear()
+      reject(reason)
+    }
     let remaining = count
     const finish = async () => {
       if (--remaining > 0) return
@@ -40,7 +45,7 @@ export function loadSounds(onProgress?: (share: number) => void): Promise<void> 
       let since = performance.now()
       for (const [key, make] of pieces) {
         if (buffers.has(key)) continue
-        store(key, make(SYNTH_RATE))
+        buffers.set(key, makeBuffer(make(SYNTH_RATE), SYNTH_RATE))
         if (performance.now() - since < SLICE) continue
         progress()
         await new Promise((next) => setTimeout(next))
@@ -54,27 +59,29 @@ export function loadSounds(onProgress?: (share: number) => void): Promise<void> 
       try {
         worker = new Worker(new URL('./sounds.worker.ts', import.meta.url), { type: 'module', name: 'kharos-sounds' })
       } catch {
-        void finish()
+        void finish().catch(fail)
         continue
       }
-      let ended = false
+      workers.add(worker)
       const end = () => {
-        if (ended) return
-        ended = true
+        if (!workers.delete(worker)) return
         worker.terminate()
-        void finish()
+        void finish().catch(fail)
       }
       worker.onmessage = ({ data }: MessageEvent<SoundsMessage>) => {
+        if (!workers.has(worker)) return
         if ('done' in data) return end()
-        store(data.key, data.channels)
-        progress()
+        try {
+          buffers.set(data.key, makeBuffer(data.channels, SYNTH_RATE))
+          progress()
+        } catch (reason) { fail(reason) }
       }
       worker.onerror = (event) => {
         event.preventDefault()
         end()
       }
       worker.onmessageerror = end
-      worker.postMessage(keys.filter((_, index) => index % count === part))
+      try { worker.postMessage(keys.filter((_, index) => index % count === part)) } catch { end() }
     }
   })
   return loading.finally(done)
@@ -87,9 +94,7 @@ export function loadSounds(onProgress?: (share: number) => void): Promise<void> 
 export function soundBuffer(key: string, rate = SYNTH_RATE): AudioBuffer {
   if (rate !== SYNTH_RATE) {
     const channels = soundPieces().get(key)!(rate)
-    const buffer = new AudioBuffer({ numberOfChannels: channels.length, length: channels[0].length, sampleRate: rate })
-    channels.forEach((data, channel) => buffer.copyToChannel(data as Float32Array<ArrayBuffer>, channel))
-    return buffer
+    return makeBuffer(channels, rate)
   }
   const buffer = buffers.get(key)
   if (!buffer) throw new Error(`Звук ${key} ещё не готов: сначала дождитесь loadSounds`)

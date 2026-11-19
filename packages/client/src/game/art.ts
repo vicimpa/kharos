@@ -1,6 +1,6 @@
 import { packAtlas, type PackedAtlas, type Sprite } from '../render/atlas'
 import { buildingsSprites, type BuildingsArt } from './buildings/buildingsPass'
-import { combatSprites } from './combatPass'
+import { combatSprites } from './combatArt'
 import { decalsSprites } from './decalsPass'
 import { depositsSprites } from './depositsPass'
 import { dropsSprites } from './dropsPass'

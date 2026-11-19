@@ -257,8 +257,9 @@ describe('журнал', () => {
         else if (pick < 0.6) world.remove(entity, Velocity)
         else if (pick < 0.75) world.set(entity, Name, { value: `n${step}` })
         else if (pick < 0.85) world.set(entity, Position, { y: step })
-        else if (pick < 0.92) for (const [other] of world.query(Position, Velocity)) if (other === entity) world.remove(other, Velocity)
-        else {
+        else if (pick < 0.92) {
+          for (const [other] of world.query(Position, Velocity)) if (other === entity) world.remove(other, Velocity)
+        } else {
           world.destroy(entity)
           alive.splice(alive.indexOf(entity), 1)
         }
@@ -269,7 +270,7 @@ describe('журнал', () => {
     const all = [Position, Velocity, Name]
     expect(copy.snapshot(all)).toEqual(world.snapshot(all))
     for (const query of [[Position], [Velocity], [Position, Velocity], [Name, Position]] as const)
-      expect([...copy.query(...query)].map(([entity]) => entity)).toEqual([...world.query(...query)].map(([entity]) => entity))
+      expect(Array.from(copy.query(...query), ([entity]) => entity)).toEqual(Array.from(world.query(...query), ([entity]) => entity))
     expect(copy.spawn()).toBe(world.spawn())
   })
 

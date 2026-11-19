@@ -1,5 +1,14 @@
 import { BUILDINGS, missileLift } from '@kharos/sim-ts'
 
+/** Доли пуска шахты, в которые заканчивается открытие створок, появляется пар и поднимается ракета. */
+export const SILO_DOORS_OPEN = 0.35
+export const SILO_STEAM = 0.45
+export const SILO_RISE = 0.6
+
+export function launchProgress(start: number, clock: number, step: number) {
+  return start < 0 ? -1 : (clock - start) / Math.round(BUILDINGS.silo.warhead!.launch / step)
+}
+
 /** Ракета, какой её знает клиент: см. Missile в components.ts. */
 interface Flight {
   fromX: number

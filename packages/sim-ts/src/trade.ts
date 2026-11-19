@@ -1,13 +1,15 @@
 import type { Entity } from '@kharos/ecs'
-import { buildingSpec, isReady, levelFactor, levelOf } from './buildings'
+import { buildingSpec, isReady, isStore, levelFactor, levelOf } from './buildings'
 import { Building, Inventory, Off, Owner, Trade, Transfer } from './components'
 import { addCredits, pay, reward } from './economy'
-import { amountOf, put, roomFor, take } from './inventory'
-import { incomingTo } from './logistics'
+import { amountOf, deliveredTo, roomFor, take } from './inventory'
+import { unloadCargo } from './drops'
 import { RESOURCE_SPECS, WARES, type Amounts, type Resource, type ResourceSpec, type Ware } from './resources'
 import type { Sim } from './sim'
 import { hasResearch, type Topic } from './topics'
 import { zonesOf, type Zone } from './zones'
+
+export { deliveredTo } from './inventory'
 
 /** Сколько секунд проходит от погрузки последнего груза до денег: столько летит корабль. */
 export const SELL_SECONDS = 20
@@ -37,12 +39,6 @@ export const buyPrice = (resource: Resource) => RESOURCE_SPECS[resource].price *
 /** Зона строительства игрока, в которой стоит это готовое здание; undefined — оно ни в какую не входит. */
 export const zoneWith = (sim: Sim, player: number, building: Entity): Zone | undefined =>
   zonesOf(sim, player).find((zone) => zone.buildings.includes(building))
-
-/** Хранилище ли это: его склад входит в запас игрока, туда свозят добытое и оттуда берут на нужды зоны. */
-export const isStore = (sim: Sim, entity: Entity) => {
-  const type = sim.world.get(entity, Building)?.type
-  return type !== undefined && !!buildingSpec(type).stores
-}
 
 /** Что лежит в хранилищах зоны и сколько в них помещается всего. */
 export function stockOfZone(sim: Sim, zone: Zone) {
@@ -112,21 +108,6 @@ export function refundPurchase(sim: Sim, player: number, port: Entity) {
   sim.world.remove(port, Trade)
 }
 
-/** Сколько товара заявки грузовики уже привезли в космопорт: он лежит в его складе. */
-export function deliveredTo(sim: Sim, port: Entity) {
-  const order = sim.world.get(port, Trade)
-  if (order?.buy) return 0
-  const inventory = sim.world.get(port, Inventory)
-  return order && inventory ? Math.min(order.wanted, amountOf(inventory, order.resource)) : 0
-}
-
-/** Сколько товара заявке космопорта ещё не хватает и никто не везёт. */
-export function neededBy(sim: Sim, port: Entity) {
-  const order = sim.world.get(port, Trade)
-  if (!order || order.total > 0 || sim.world.has(port, Off)) return 0
-  return Math.max(0, order.wanted - deliveredTo(sim, port) - incomingTo(sim, port, order.resource))
-}
-
 /**
  * Заявка на продажу до amount единиц ресурса. Товар остаётся в хранилищах, пока его не привезут: космопорт
  * заказывает его, и из своей сети он идёт по трубам (см. pipes.ts), а из других сетей его везут свободные
@@ -176,7 +157,7 @@ export function trade(sim: Sim) {
     const order = world.get(port, Trade)!
     const hold = world.get(port, Inventory)
     if (order.buy) {
-      if (hold) put(hold, order.resource, order.wanted)
+      unloadCargo(sim, port, { [order.resource]: order.wanted })
       world.remove(port, Trade)
       continue
     }

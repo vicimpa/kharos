@@ -44,7 +44,7 @@ bun test           # тесты
 
 ```bash
 bun run typecheck      # проверка типов во всех пакетах
-bun run build          # проверка типов и сборка страницы в apps/web/dist
+bun run build          # проверка границ, типов и сборка страницы в apps/web/dist
 bun run preview        # собранная страница: http://localhost:4173
 bun run balance        # баланс: боевые числа юнитов, бои отрядов, экономика, осада
 bun run stress         # нагрузка: время тика в бою двух армий
@@ -61,6 +61,8 @@ bun tools/smoke/server.ts bun ./apps/server/main.ts  # проверка живо
 - `packages/protocol` — протокол и файл сохранения, `packages/shared` — генератор земли и настройки карты,
   `packages/data` — правила мира, `packages/i18n` — переводы;
 - `packages/base` — встроенные игровые данные, `packages/tsconfig` — общие настройки TypeScript.
+
+Путь приказа от ввода до тика и порядок изменения игры описаны в [карте архитектуры](.audit/refactoring/ARCHITECTURE.md). Канонические данные и условия сброса кэшей перечислены в [таблице владения](.audit/refactoring/DATA_OWNERSHIP.md).
 
 ## Сервер
 

@@ -1,5 +1,5 @@
 import type { Entity, Time } from '@kharos/ecs'
-import { Owner } from './components'
+import { Owner, Unit } from './components'
 import type { Sim } from './sim'
 
 /** Значение поля-ссылки на сущность, когда ссылаться не на кого. */
@@ -28,22 +28,13 @@ export const ownerOf = (sim: Sim, entity: Entity) => sim.world.get(entity, Owner
 /** Принадлежит ли сущность игроку. */
 export const isOwn = (sim: Sim, player: number, entity: Entity) => sim.world.get(entity, Owner)?.player === player
 
+/** Свои живые юниты в порядке выбора. Повторный номер не добавляет второго получателя приказа. */
+export function ownUnits(sim: Sim, player: number, selection: readonly number[]) {
+  return [...new Set(selection as readonly Entity[])].filter(entity => sim.world.has(entity, Unit) && isOwn(sim, player, entity))
+}
+
 /**
  * Пришла ли очередь сущности делать то, что делается раз в ticks тиков. Очередь у каждой своя:
  * так дорогая работа не достаётся всем в один тик.
  */
 export const onTurn = (time: Time, entity: Entity, ticks: number) => (time.tick + entity) % ticks === 0
-
-/** Ближайший из items, но не дальше limit; undefined — таких нет. distance — расстояние до item. */
-export function nearest<T>(items: Iterable<T>, distance: (item: T) => number, limit = Infinity): T | undefined {
-  let best: T | undefined
-  let bestDistance = limit
-  for (const item of items) {
-    const value = distance(item)
-    if (value < bestDistance) {
-      best = item
-      bestDistance = value
-    }
-  }
-  return best
-}

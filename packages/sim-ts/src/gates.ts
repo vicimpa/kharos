@@ -16,7 +16,7 @@ import { alliances } from './allies'
  * безразличны. Недостроенные ворота — просто площадка.
  */
 export const GATE_CLOSE = 6
-export const GATE_OPEN = 7.5
+const GATE_OPEN = 7.5
 /** Раз во сколько тиков ворота смотрят по сторонам. */
 const CHECK_TICKS = 4
 

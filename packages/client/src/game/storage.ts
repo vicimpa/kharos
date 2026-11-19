@@ -1,3 +1,4 @@
+import type { SaveRevision } from '@kharos/host/local'
 import type { GeneratorConfig } from '@kharos/shared/terrain'
 import type { SimSave, WeatherOptions } from '@kharos/sim-ts'
 import { decodeSave, encodeSave, readJson } from '@kharos/protocol/save'
@@ -16,6 +17,11 @@ export interface SaveSlot {
   updated: number
   /** Сколько тиков прошло в мире: по нему меню показывает время игры. */
   tick: number
+  /** Номер снимка в приславшем хосте. У старых файлов и правок редактора поля нет. */
+  revision?: SaveRevision
+  saved?: true
+  /** Удаление запрошено. При отказе между двумя хранилищами слот остаётся доступен для повтора. */
+  deleting?: true
   /** Ширина и высота карты (нет — квадрат) и зерно местности — чтобы отличать миры в списке. */
   size: number
   height?: number
@@ -27,12 +33,9 @@ export interface SaveSlot {
 }
 
 const INDEX_KEY = 'kharos.saves'
-/** Мир слота в прежнем формате (JSON в localStorage): такие не переносятся и при первом чтении списка удаляются. */
+/** Мир старого формата остаётся в localStorage, в меню показываем поддерживаемые слоты. */
 const jsonSlotKey = (id: string) => `kharos.save.${id}`
 const cameraKey = (id: string) => `kharos.camera.${id}`
-/** Единственное сохранение самых старых версий — тоже JSON, тоже удаляется. */
-const LEGACY_KEY = 'kharos.save'
-const LEGACY_CAMERA_KEY = 'kharos.camera'
 
 const read = <T>(key: string): T | null => {
   try {
@@ -60,30 +63,34 @@ const has = (key: string) => {
   }
 }
 
-const remove = (key: string) => {
-  try {
-    localStorage.removeItem(key)
-  } catch {
-    // Недоступное хранилище и так пусто.
-  }
-}
-
 /**
  * Где лежат файлы миров: двоичные, по слоту на запись. В браузере — IndexedDB (localStorage строковый и мал для
  * карты); где IndexedDB нет (тесты, сервер), — память процесса.
  */
 interface Files {
   get(id: string): Promise<Uint8Array | null>
-  put(id: string, file: Uint8Array): Promise<void>
+  /** false — в слоте уже лежит более новый снимок того же хоста. */
+  put(id: string, file: Uint8Array, revision?: SaveRevision): Promise<boolean | void>
   delete(id: string): Promise<void>
 }
 
+/** Ревизии одного хоста упорядочены. Новый хост или редактор начинает собственную серию записей. */
+const compareRevision = (stored: SaveRevision | undefined, incoming: SaveRevision | undefined) =>
+  stored && incoming && stored.host === incoming.host ? stored.sequence - incoming.sequence : -1
+
 function memoryFiles(): Files {
+  const versions = new Map<string, SaveRevision>()
   const files = new Map<string, Uint8Array>()
   return {
     get: async (id) => files.get(id) ?? null,
-    put: async (id, file) => void files.set(id, file),
-    delete: async (id) => void files.delete(id),
+    put: async (id, file, revision) => {
+      const difference = compareRevision(versions.get(id), revision)
+      if (difference >= 0) return difference === 0
+      files.set(id, file)
+      if (revision) versions.set(id, revision)
+      else versions.delete(id)
+    },
+    delete: async (id) => { files.delete(id); versions.delete(id) },
   }
 }
 
@@ -95,94 +102,167 @@ function indexedFiles(): Files {
       const request = indexedDB.open('kharos', 1)
       request.onupgradeneeded = () => request.result.createObjectStore(STORE)
       request.onsuccess = () => resolve(request.result)
-      request.onerror = () => reject(request.error)
+      request.onerror = () => {
+        opened = null
+        reject(request.error)
+      }
     }))
-  const run = async <T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => IDBRequest): Promise<T> => {
+  const run = async <T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => () => T): Promise<T> => {
     const db = await open()
     return new Promise((resolve, reject) => {
-      const request = act(db.transaction(STORE, mode).objectStore(STORE))
-      request.onsuccess = () => resolve(request.result as T)
-      request.onerror = () => reject(request.error)
+      const transaction = db.transaction(STORE, mode)
+      const result = act(transaction.objectStore(STORE))
+      transaction.oncomplete = () => resolve(result())
+      transaction.onabort = () => reject(transaction.error ?? new Error(t('errors.saveFailed')))
     })
   }
+  // Байты по-прежнему лежат по id. Составной ключ метаданных не пересекается со строковыми ключами файлов.
+  const versionKey = (id: string) => [id, 'revision']
   return {
-    get: async (id) => (await run<Uint8Array | undefined>('readonly', (store) => store.get(id))) ?? null,
-    put: async (id, file) => void (await run('readwrite', (store) => store.put(file, id))),
-    delete: async (id) => void (await run('readwrite', (store) => store.delete(id))),
+    get: (id) => run('readonly', (store) => {
+      const request = store.get(id)
+      return () => (request.result as Uint8Array | undefined) ?? null
+    }),
+    put: (id, file, revision) => run('readwrite', (store) => {
+      const previous = store.get(versionKey(id))
+      let accepted = false
+      previous.onsuccess = () => {
+        // Пока открывалась база, другая вкладка могла начать или закончить удаление.
+        try {
+          if (!writableSlot(id)) return
+        } catch {
+          store.transaction.abort()
+          return
+        }
+        const difference = compareRevision(previous.result, revision)
+        if (difference > 0) return
+        accepted = true
+        // Байты той же ревизии уже на диске. Повтор всё ещё может понадобиться индексу меню.
+        if (difference === 0) return
+        store.put(file, id)
+        if (revision) store.put(revision, versionKey(id))
+        else store.delete(versionKey(id))
+      }
+      return () => accepted
+    }),
+    delete: (id) => run('readwrite', (store) => {
+      store.delete(id)
+      store.delete(versionKey(id))
+      return () => {}
+    }),
   }
 }
 
 let files: Files | null = null
-const store = () => (files ??= typeof indexedDB === 'undefined' ? memoryFiles() : indexedFiles())
+const store = () => (files ??= typeof indexedDB === 'undefined' && typeof window === 'undefined' ? memoryFiles() : indexedFiles())
 
 /** Тесты подменяют хранилище файлов: каждый начинает с пустого. */
-export function resetSaveFiles() {
-  files = memoryFiles()
+export function resetSaveFiles(replacement: Files = memoryFiles()) {
+  files = replacement
 }
 
-const describe = (slot: SaveSlot, save: SimSave): SaveSlot => ({ ...slot, updated: Date.now(), tick: save.tick, size: save.size, height: save.height, seed: save.generator.seed })
+export const slotHasFile = (slot: SaveSlot) => slot.saved || slot.tick > 0 || slot.updated !== slot.created
 
-/** Слоты от последнего сыгранного к давнему. */
+const describe = (slot: SaveSlot, save: SimSave, revision?: SaveRevision): SaveSlot => ({ ...slot, saved: true, revision, updated: Date.now(), tick: save.tick, size: save.size, height: save.height, seed: save.generator.seed })
+
+function slotsInIndex(): SaveSlot[] {
+  const raw = localStorage.getItem(INDEX_KEY)
+  if (raw === null) return []
+  const slots: unknown = JSON.parse(raw)
+  if (!Array.isArray(slots) || !slots.every((slot) => slot && typeof slot.id === 'string')) throw new Error(t('errors.saveCorrupted'))
+  return slots
+}
+
+const writableSlot = (id: string) => slotsInIndex().some(slot => slot.id === id && !slot.deleting)
+
+/** Слоты читаемых версий от последнего сыгранного к давнему. */
 export function listSaves(): SaveSlot[] {
-  dropJson()
-  const slots = read<SaveSlot[]>(INDEX_KEY)
-  return Array.isArray(slots) ? [...slots].sort((a, b) => b.updated - a.updated) : []
+  try {
+    return slotsInIndex().filter((slot) => !has(jsonSlotKey(slot.id))).sort((a, b) => b.updated - a.updated)
+  } catch {
+    // Меню остаётся доступным. Попытка записать в недоступный или повреждённый индекс сообщит об ошибке.
+    return []
+  }
 }
 
-const storeIndex = (slots: SaveSlot[]) => write(INDEX_KEY, slots)
+const storeIndex = (slots: SaveSlot[]) => {
+  if (!write(INDEX_KEY, slots)) throw new Error(t('errors.saveFailed'))
+}
 
 /** Записи по слотам идут по очереди: иначе ранняя, дольше сжимавшаяся, могла бы лечь поверх поздней. */
 const writing = new Map<string, Promise<void>>()
 
-/** Мир слота id, поднятый до этой версии игры; null — его нет или файл не читается. */
+/** Мир слота id, поднятый до этой версии игры; null — новый слот без файла. Ошибка чтения останавливает запуск и сохраняет исходный файл. */
 export async function loadSave(id: string): Promise<SimSave | null> {
   // Сперва — незаконченная запись этого слота: иначе прочли бы мир, который она вот-вот заменит.
   await writing.get(id)
-  try {
-    const file = await store().get(id)
-    return file ? (await decodeSave(file)).save : null
-  } catch {
-    return null
-  }
+  const file = await store().get(id)
+  const slot = slotsInIndex().find((other) => other.id === id)
+  if (slot?.deleting) throw new Error(t('errors.saveRemoving'))
+  if (file) return (await decodeSave(file)).save
+  if (slot && slotHasFile(slot)) throw new Error(t('errors.saveCorrupted'))
+  return null
 }
 
 /** Новый пустой слот: мир в него положит первая присланная воркером запись. */
 export function createSlot(name: string, size: number, seed: number, weather?: Partial<WeatherOptions>, generator?: Partial<GeneratorConfig>, height?: number): SaveSlot {
   const now = Date.now()
   const slot: SaveSlot = { id: crypto.randomUUID(), name, created: now, updated: now, tick: 0, size, ...(height && height !== size && { height }), seed, ...(weather && { weather }), ...(generator && { generator }) }
-  storeIndex([...listSaves(), slot])
+  storeIndex([...slotsInIndex(), slot])
   return slot
 }
 
-
 /** Кладёт мир в слот id. Слот, удалённый, пока в нём играли, не воскресает. */
-export function storeSave(id: string, save: SimSave): Promise<void> {
-  const next = (writing.get(id) ?? Promise.resolve()).then(async () => {
-    if (!listSaves().some((slot) => slot.id === id)) return
+export function storeSave(id: string, save: SimSave, revision?: SaveRevision): Promise<void> {
+  const next = (writing.get(id) ?? Promise.resolve()).catch(() => {}).then(async () => {
+    if (!writableSlot(id)) return
     const file = await encodeSave(save)
-    // Пока сжимали, слот могли удалить.
-    const slots = listSaves()
-    const slot = slots.find((slot) => slot.id === id)
-    if (!slot) return
-    try {
-      await store().put(id, file)
-    } catch {
-      return
+    if (!writableSlot(id)) return
+    if (await store().put(id, file, revision) === false) return
+    // Пока IndexedDB завершала транзакцию, игрок мог переименовать или удалить слот.
+    const slots = slotsInIndex()
+    const current = slots.find((slot) => slot.id === id)
+    if (current && !current.deleting && compareRevision(current.revision, revision) < 0) {
+      storeIndex(slots.map((slot) => slot === current ? describe(slot, save, revision) : slot))
     }
-    storeIndex(slots.map((other) => (other === slot ? describe(slot, save) : other)))
+  }).finally(() => {
+    if (writing.get(id) === next) writing.delete(id)
   })
   writing.set(id, next)
   return next
 }
 
 export function renameSave(id: string, name: string) {
-  storeIndex(listSaves().map((slot) => (slot.id === id ? { ...slot, name } : slot)))
+  storeIndex(slotsInIndex().map((slot) => (slot.id === id ? { ...slot, name } : slot)))
 }
 
-export function deleteSave(id: string) {
-  storeIndex(listSaves().filter((slot) => slot.id !== id))
-  remove(cameraKey(id))
-  void store().delete(id).catch(() => {})
+/** Маркер в индексе останавливает автозаписи из других вкладок до окончания удаления файла. */
+export async function deleteSave(id: string) {
+  const slots = slotsInIndex()
+  const original = slots.find(slot => slot.id === id)
+  if (!original) return
+  if (!original.deleting) storeIndex(slots.map(slot => slot.id === id ? { ...slot, deleting: true } : slot))
+  try {
+    await store().delete(id)
+  } catch (reason) {
+    // Файл уцелел. Возвращаем доступ к слоту, сохраняя все параллельные правки индекса.
+    const current = slotsInIndex()
+    if (!original.deleting && current.some(slot => slot.id === id && slot.deleting)) {
+      storeIndex(current.map(slot => {
+        if (slot.id !== id) return slot
+        const { deleting: _, ...rest } = slot
+        return rest
+      }))
+    }
+    throw reason
+  }
+  // Если индекс временно недоступен, маркер переживёт перезагрузку и позволит повторить удаление.
+  try {
+    localStorage.removeItem(cameraKey(id))
+  } catch {
+    throw new Error(t('errors.saveFailed'))
+  }
+  storeIndex(slotsInIndex().filter(slot => slot.id !== id))
 }
 
 /** Файл для переноса сохранения в другой браузер: тот же двоичный мир, и в нём раздел с названием слота. */
@@ -197,28 +277,13 @@ export async function importSave(file: Uint8Array): Promise<SaveSlot> {
   const { save, sections } = await decodeSave(file)
   const name = readJson<unknown>(sections.get('NAME'))
   const slot = createSlot(typeof name === 'string' && name ? name : t('menu.importedName'), save.size, save.generator.seed, undefined, undefined, save.height)
-  await storeSave(slot.id, save)
-  return listSaves().find((other) => other.id === slot.id) ?? slot
-}
-
-/**
- * Сохранения в прежнем формате — JSON в localStorage — не переносятся: их слоты пропадают из списка вместе с
- * камерой. Слоты, в которые ещё ничего не записано, остаются.
- */
-function dropJson() {
-  if (has(LEGACY_KEY)) {
-    remove(LEGACY_KEY)
-    remove(LEGACY_CAMERA_KEY)
+  try {
+    await storeSave(slot.id, save)
+  } catch (reason) {
+    await deleteSave(slot.id)
+    throw reason
   }
-  const slots = read<SaveSlot[]>(INDEX_KEY)
-  if (!Array.isArray(slots) || !slots.some((slot) => has(jsonSlotKey(slot.id)))) return
-  const kept = slots.filter((slot) => {
-    if (!has(jsonSlotKey(slot.id))) return true
-    remove(jsonSlotKey(slot.id))
-    remove(cameraKey(slot.id))
-    return false
-  })
-  storeIndex(kept)
+  return listSaves().find((other) => other.id === slot.id) ?? slot
 }
 
 /** Куда смотрела камера: центр экрана в тайлах и масштаб. */
@@ -236,5 +301,9 @@ export function loadCamera(id: string): CameraSave | null {
 }
 
 export function storeCamera(id: string, { x, y, zoom }: CameraSave) {
-  write(cameraKey(id), { x, y, zoom })
+  try {
+    if (writableSlot(id)) write(cameraKey(id), { x, y, zoom })
+  } catch {
+    // Камера необязательна для игры. Недоступный индекс не подтверждает, что слот ещё существует.
+  }
 }

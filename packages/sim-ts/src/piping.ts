@@ -4,9 +4,9 @@ import { BUILDINGS, RESEARCH_FOR, UNDERGROUND_REACH, buildingSpec, canPlace, pla
 import { hasResearch } from './topics'
 import { Building, Owner, Position, Site } from './components'
 import type { Sim } from './sim'
-import { assignBuilders, refundOf, scrapSite } from './construction'
+import { refundOf, scrapSite } from './construction'
 import { addCredits } from './economy'
-import { PAVE_LIMIT } from './paving'
+import { PAVE_LIMIT, assignBuilders } from './worksites'
 import { allZones, inForeignZone, networkOf, type Zone } from './zones'
 
 /**
@@ -15,7 +15,7 @@ import { allZones, inForeignZone, networkOf, type Zone } from './zones'
  */
 
 /** Дальше скольких тайлов pipeRoute трассу не ищет. */
-export const ROUTE_REACH = 16
+const ROUTE_REACH = 16
 
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const
 
@@ -174,7 +174,7 @@ export function pipeSwap(sim: Sim, player: number, kind: PipeKind, x: number, y:
 }
 
 /** Стоит ли в тайле свой колодец — готовый, строящийся или заложенный: с ним свяжется новый, см. orderWells. */
-export const wellAt = (sim: Sim, player: number, x: number, y: number) => pipeKindAt(sim, player, x, y) === 'well'
+const wellAt = (sim: Sim, player: number, x: number, y: number) => pipeKindAt(sim, player, x, y) === 'well'
 
 /**
  * Убирает трубу, вместо которой кладут другую, сразу: не начатую и недостроенную — с возвратом уплаченного,

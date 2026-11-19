@@ -43,7 +43,7 @@ export function drawnPosition(position: { x: number; y: number }, unit: { prevX:
 }
 
 /** Куда юнит смотрит в этом кадре: между прошлым и нынешним углом по короткой дуге. */
-export function drawnFacing(unit: { facing: number; prevFacing: number }, alpha: number) {
+function drawnFacing(unit: { facing: number; prevFacing: number }, alpha: number) {
   return unit.prevFacing + wrap(unit.facing - unit.prevFacing) * alpha
 }
 
@@ -248,11 +248,6 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
         shadows.destroy()
         sprites.destroy()
         neutral.destroy()
-        // Общие картинки и программу освобождает наземный проход.
-        if (air || emplacements) return
-        program.destroy()
-        greyProgram.destroy()
-        atlas.texture.destroy()
       },
     }
   }

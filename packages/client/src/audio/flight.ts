@@ -1,9 +1,6 @@
-/** Петли шума, общие для звука полёта и фона: стерео, по цвету. */
-export interface Noises {
-  white: AudioBuffer
-  pink: AudioBuffer
-  brown: AudioBuffer
-}
+import type { NoiseColor } from './synth'
+
+export type NoiseBuffer = (color: NoiseColor) => AudioBuffer
 
 /** Громкость ветра на полной скорости. */
 const LEVEL = 0.45
@@ -35,13 +32,13 @@ export interface Flight {
  * Ветер полёта, как у элитр: камера несётся над картой — в ушах свистит поток. Чем быстрее, тем громче и выше свист,
  * а поток дрожит и рвётся. Это шум через полосу, которая светлеет с разгоном, и глухой гул под ним.
  */
-export function createFlight(context: BaseAudioContext, output: AudioNode, noises: Noises): Flight {
+export function createFlight(context: BaseAudioContext, output: AudioNode, noise: NoiseBuffer): Flight {
   const bus = context.createGain()
   bus.gain.value = 0
   bus.connect(output)
 
   // Свист — розовый шум через полосу.
-  const rush = loop(context, noises.pink, 1.3)
+  const rush = loop(context, noise('pink'), 1.3)
   const low = context.createBiquadFilter()
   low.type = 'highpass'
   low.frequency.value = 160
@@ -54,7 +51,7 @@ export function createFlight(context: BaseAudioContext, output: AudioNode, noise
   rush.connect(low).connect(band).connect(rushGain).connect(bus)
 
   // Гул — тело потока: бурый шум, только низы.
-  const rumble = loop(context, noises.brown, 2.7)
+  const rumble = loop(context, noise('brown'), 2.7)
   const rumbleFilter = context.createBiquadFilter()
   rumbleFilter.type = 'lowpass'
   rumbleFilter.frequency.value = 240

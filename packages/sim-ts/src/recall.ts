@@ -1,6 +1,5 @@
-import { tileKey } from '@kharos/shared/terrain'
+import { keyTile, tileKey } from '@kharos/shared/terrain'
 import { alliesIn } from './allies'
-import { keyTile } from './paved'
 import type { Sim } from './sim'
 import { TRACE_CELL } from './traces'
 
@@ -39,9 +38,16 @@ export interface RecallLayer {
 /** Раз во сколько тиков игроки узнают увиденное: обзор и так пересчитывается раз в столько, см. vision.ts. */
 export const LEARN_TICKS = 4
 /** Сторона ячейки, по которым разложено несверенное, — как у следов: ячейки обзора хост считает той же стороны. */
-export const RECALL_CELL = TRACE_CELL
+const RECALL_CELL = TRACE_CELL
 
 export const createRecall = (known = new Map<number, Map<number, number>>()): Recall => ({ known, stale: new Map(), learned: new Map() })
+
+/** После нового старта слой будет сверяться по новому обзору игрока. */
+export function forgetRecall(recall: Recall, player: number) {
+  recall.known.delete(player)
+  recall.stale.delete(player)
+  recall.learned.delete(player)
+}
 
 /** Ячейка RECALL_CELL тайла с ключом key, ключом tileKey от номера ячейки. */
 function cellOf(key: number) {

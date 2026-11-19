@@ -412,6 +412,18 @@ test('показательный бой кончается, когда ни од
   expect(driveBattle(sim, 1)).toBe(true)
 })
 
+test('показательный бой учитывает действующее вооружение турели в загруженном мире', () => {
+  const { sim, x, y } = field()
+  const tank = spawnUnit(sim, 'tank', 1, x, y)
+  spawnUnit(sim, 'builder', 2, x + 6, y)
+  const turret = sim.world.get(tank, Carrier)!.turrets[0] as Entity
+  sim.world.remove(turret, Armed)
+  const restored = createSim(sim.save())
+  expect(driveBattle(restored, 1)).toBe(false)
+  restored.world.add(turret, Armed)
+  expect(driveBattle(restored, 1)).toBe(true)
+})
+
 test('показательный бой не перебивает приказ идти, ни стрелку, ни носителю турелей', () => {
   const { sim, x, y } = field()
   const units = (['infantry', 'lancer', 'buggy'] as const).map((type, i) => spawnUnit(sim, type, 1, x + 8, y - 2 + i * 2))

@@ -11,22 +11,25 @@
   "scripts": {
     "dev": "vite apps/web",
     "server": "bun apps/server/main.ts",
-    "typecheck": "bun run --filter '*' typecheck",
-    "build": "bun run typecheck && vite build apps/web",
+    "typecheck": "bun run --filter '*' typecheck && tsc -p tools",
+    "check:boundaries": "bun tools/checkBoundaries.ts",
+    "check": "bun run check:boundaries && bun run typecheck",
+    "build": "bun run check && vite build apps/web",
     "preview": "vite preview apps/web",
     "test": "bun test",
     "balance": "bun tools/balance.ts",
-    "stress": "bun tools/stress.ts"
+    "stress": "bun tools/stress.ts",
+    "test:browser": "node tools/smoke/gameplay.mjs"
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",
+    "playwright-core": "1.64.1",
     "typescript": "^7.0.2",
-    "vite": "^8.3.2",
-    "@kharos/tsconfig": "*"
+    "vite": "^8.3.2"
   },
   "dependencies": {
     "@kharos/ecs": "*",
-    "@kharos/i18n": "*",
+    "@kharos/data": "*",
     "@kharos/shared": "*",
     "@kharos/sim-ts": "*",
     "@kharos/protocol": "*",

@@ -1,11 +1,11 @@
-import { createContext, drawOffscreen } from '../gl'
+import { contextStillCurrent, createContext, drawOffscreen } from '../gl'
 import { DEFAULT_SETTINGS, type MapSettings } from '@kharos/shared/settings'
 import { LOCAL_PLAYER } from '@kharos/host/local'
 import { uploadAtlasSlowly, uploadSteps } from '../render/atlas'
-import { createRenderer } from '../render/renderer'
+import { createFrameDrawer } from '../render/renderer'
 import { createSim } from '@kharos/sim-ts'
 import { artAtlases, type Art } from './art'
-import { createScene, finish, simOptions, stagePasses } from './game'
+import { createScene, simOptions, stagePasses } from './game'
 import { stage } from './stage'
 
 /** Сколько шагов в создании проходов, см. stagePasses. Нужно только полосе загрузки: ошибётся — полоса чуть соврёт. */
@@ -71,19 +71,25 @@ async function prepare(art: Art, onProgress: (share: number) => void, settings: 
   try {
     const canvas = stage()
     const gl = createContext(canvas)
+    const current = contextStillCurrent(gl)
     const atlases = artAtlases(art)
     const total = atlases.reduce((sum, atlas) => sum + uploadSteps(atlas), 0) + PASS_STEPS
     let done = 0
     /** Делает работу по шагу за кадр. */
     const pace = async <T>(steps: Generator<void, T>) => {
-      let step = steps.next()
-      while (!step.done) {
-        if (gl.isContextLost()) throw new Error('Контекст потерян')
-        onProgress(Math.min(1, ++done / total))
-        await settle(gl)
-        step = steps.next()
+      try {
+        while (true) {
+          if (!current()) throw new Error('Контекст WebGL потерян во время прогрева')
+          const step = steps.next()
+          if (step.done) return step.value
+          onProgress(Math.min(1, ++done / total))
+          await settle(gl)
+        }
+      } catch (reason) {
+        // Прерванный генератор освобождает уже созданные проходы или частично залитый атлас.
+        steps.throw(reason)
+        throw reason
       }
-      return step.value
     }
     for (const atlas of atlases) await pace(uploadAtlasSlowly(gl, atlas))
 
@@ -91,31 +97,22 @@ async function prepare(art: Art, onProgress: (share: number) => void, settings: 
     const sim = createSim({ ...simOptions(local), fog: false })
     try {
       const scene = createScene(sim, LOCAL_PLAYER, local)
-      const built = await pace(stagePasses(gl, scene, art, false))
-      for (const pass of built.passes) pass.destroy()
-      built.landWindow.destroy()
-
-      // Первый кадр — тоже работа видеокарты: цели отрисовки создаются, шейдеры впервые исполняются. На холсте в
-      // это время экран загрузки: кадр (и чистка за ним в renderer.destroy) идёт мимо него, в цель в один пиксель.
-      let landWindow = built.landWindow
-      const renderer = createRenderer(canvas, (context) => {
-        const next = finish(stagePasses(context, scene, art, false))
-        landWindow = next.landWindow
-        return next.passes
-      })
-      await drawOffscreen(gl, async () => {
-        try {
-          const { width, height } = renderer.resize()
+      const { passes, landWindow } = await pace(stagePasses(gl, scene, art, false))
+      try {
+        // Пробный кадр идёт в отдельную цель, пока на холсте виден экран загрузки.
+        await drawOffscreen(gl, async () => {
+          const frame = createFrameDrawer(canvas, gl)
+          const { width, height } = frame.resize()
           scene.camera.width = width
           scene.camera.height = height
           landWindow.update(sim.land, scene.camera, width, height)
-          renderer.draw(scene.camera, 0, 0)
+          frame.draw(passes, scene.camera, 0, 0)
           await settle(gl)
-        } finally {
-          renderer.destroy()
-          landWindow.destroy()
-        }
-      })
+        })
+      } finally {
+        for (const pass of passes) pass.destroy()
+        landWindow.destroy()
+      }
     } finally {
       sim.destroy()
     }

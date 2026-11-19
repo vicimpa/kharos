@@ -46,7 +46,7 @@ test('к обнесённой стеной переработке не подъ�
   expect(hauler.to).toBe(NONE)
   expect(hauler.trapped).toBe(false)
   expect(amountOf(sim.world.get(truck, Inventory)!, 'metalOre')).toBe(0)
-  const drops = [...sim.world.query(Drop, Inventory)].map(([, , inventory]) => amountOf(inventory, 'metalOre'))
+  const drops = Array.from(sim.world.query(Drop, Inventory), ([, , inventory]) => amountOf(inventory, 'metalOre'))
   expect(drops).toEqual([20])
 })
 

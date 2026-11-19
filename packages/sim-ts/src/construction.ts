@@ -1,17 +1,19 @@
 import type { Entity } from '@kharos/ecs'
 import { tileKey } from '@kharos/shared/terrain'
-import { BUILDINGS, BUILD_RATE, CORE, applyLevel, buildingSpec, canPlace, durabilityOf, equip, isUnlocked, newBuilding, siteAt, upgradeCost, upgradeSpent, type BuildingSpec, type BuildingType } from './buildings'
-import { NONE, isOwn, onTurn, ownerOf, rectDistance, turnToward, wrap } from './common'
+import { BUILDINGS, CORE, applyLevel, buildingSpec, canPlace, durabilityOf, equip, isUnlocked, newBuilding, siteAt, upgradeSpent, type BuildingSpec, type BuildingType } from './buildings'
+import { NONE, isOwn, onTurn, ownerOf, turnToward, wrap } from './common'
 import { Building, Builds, Converting, Dig, Fetch, Health, Inventory, Owner, Path, Pave, Position, Producer, Repair, Site, Trade, Unit, Upgrade } from './components'
 import { willFetch } from './fetching'
-import { digArea, digAt, finishDig } from './earthworks'
+import { digAt, finishDig } from './earthworks'
 import { reserveLeft } from './deposits'
-import { amountOf } from './inventory'
 import { entriesOf, totalOf } from './resources'
 import { addCredits, creditsOf, earn, reward, spend } from './economy'
 import { overbuiltPlants, powerSupply } from './income'
 import type { Sim } from './sim'
-import { PAVE_LIMIT, buildSpeed, paveCost } from './paving'
+import {
+  PAVE_LIMIT, approachWork, assignBuilders, awaitsMaterials, buildSpeed, distanceTo, isRepairable, materialShare,
+  paveCost, siteTicks, upgradeAt, workAt, workTicks, type Work,
+} from './worksites'
 import { settlePave } from './paved'
 import { clearDrops, dropCargo } from './drops'
 import { inCircles, inForeignZone, zoneOf } from './zones'
@@ -19,34 +21,20 @@ import { carrierOf, turnerOf } from './turrets'
 import { cancelUpgrade } from './upgrades'
 import { refundQueue } from './production'
 import { buyPrice, refundPurchase } from './trade'
-import { UNITS, clearGround, isWalkable, orderMove, standingUnits, unitsIn } from './units'
+import { UNITS, clearGround, unitsIn } from './units'
 import { REPAIR_COST } from '@kharos/data/rules'
+
+export { awaitsMaterials, canRepair, materialShare, siteTicks, upgradeTicks } from './worksites'
 
 /** С какого расстояния до основания свободный строитель сам берётся за стройку или разбор, в тайлах. */
 export const WORK_RADIUS = 10
 /** Раз во сколько тиков юнит, не дошедший до здания, пробует подъехать снова. */
-export const RETRY_TICKS = 20
+const RETRY_TICKS = 20
 /** Самая долгая отсрочка подъезда строителя после промахов — в RETRY_TICKS: 2^5, около полуминуты. */
 const MAX_BACKOFF = 5
 
-/** Сколько тиков работы одного строителя нужно на то, что стоит cost кредитов. */
-export const workTicks = (cost: number, step: number) => Math.round(cost / BUILD_RATE / step)
-
-/** Сколько тиков работы одного строителя нужно на здание. */
-export const siteTicks = (type: BuildingType, step: number) => workTicks(BUILDINGS[type].cost, step)
-
-/** Центры главных зданий игрока, x и y подряд. */
-export function coreCenters(sim: Sim, player: number) {
-  const centers: number[] = []
-  const { width, height } = BUILDINGS[CORE]
-  for (const [, position, building, owner] of sim.world.query(Position, Building, Owner)) {
-    if (building.type === CORE && owner.player === player) centers.push(position.x + width / 2, position.y + height / 2)
-  }
-  return centers
-}
-
 /** Попадает ли центр основания здания с левым верхним углом в (x, y) в зону строительства игрока. */
-export function inControl(sim: Sim, player: number, type: BuildingType, x: number, y: number) {
+function inControl(sim: Sim, player: number, type: BuildingType, x: number, y: number) {
   const { width, height } = BUILDINGS[type]
   return inCircles(zoneOf(sim, player), x + width / 2, y + height / 2)
 }
@@ -92,122 +80,6 @@ function underFire(sim: Sim, entity: Entity) {
 export const repairCostOf = (cost: number, health: number, share = REPAIR_COST, max = 1) => Math.ceil(cost * share * (max - health))
 
 /**
- * Можно ли это чинить: готовое повреждённое здание или повреждённый юнит, чья прочность чинится
- * (Health.repairable). Пехоту, например, не чинят — она поправляется сама, см. recover в combat.ts.
- */
-function isRepairable(sim: Sim, entity: Entity) {
-  const { world } = sim
-  // Нулевая скорость ремонта — ремонта нет вовсе: строители не едут чинить и не стоят без дела у разбитого.
-  if (sim.rules.repairSpeed <= 0) return false
-  const health = world.get(entity, Health)
-  return !!health?.repairable && health.value < health.max && !world.has(entity, Site) && !world.has(entity, Converting)
-}
-
-/**
- * Улучшение, над которым здесь сейчас работают, и уровень, с которого здание поднимают. Повреждённое здание сначала
- * чинят, а здание под разбором не улучшают: тогда улучшения в работе нет.
- */
-function upgradeAt(sim: Sim, entity: Entity) {
-  const { world } = sim
-  const upgrade = world.get(entity, Upgrade)
-  const building = world.get(entity, Building)
-  if (!upgrade || !building || world.has(entity, Site) || isRepairable(sim, entity)) return undefined
-  return { upgrade, building, ticks: upgradeTicks(building.type, building.level, sim.time.step, upgrade.scale) }
-}
-
-/** Сколько тиков работы одного строителя нужно, чтобы поднять здание с уровня level на следующий. */
-export const upgradeTicks = (type: BuildingType, level: number, step: number, scale = 1) => workTicks(upgradeCost(type, level, scale).credits, step)
-
-/** Может ли игрок послать строителей чинить это здание или юнит. */
-export const canRepair = (sim: Sim, player: number, entity: Entity) => isOwn(sim, player, entity) && isRepairable(sim, entity)
-
-/** То, над чем работают строители: стройка, разбор или починка. */
-interface Work {
-  /** Прямоугольник основания в тайлах; у юнита — точка в его центре. */
-  x: number
-  y: number
-  width: number
-  height: number
-  /** Радиус юнита; у здания ноль. */
-  radius: number
-  /** Цена того, что строят или чинят: из неё считаются время и цена работы. */
-  cost: number
-}
-
-/** Над чем здесь работают строители: стройка, разбор, починка или улучшение; undefined — работы нет. */
-function workAt(sim: Sim, entity: Entity): Work | undefined {
-  const { world } = sim
-  const position = world.get(entity, Position)
-  if (!position) return undefined
-  const pave = world.get(entity, Pave)
-  if (pave) return pave.done && !pave.remove ? undefined : { x: position.x, y: position.y, width: 1, height: 1, radius: 0, cost: paveCost(sim, pave.kind, position.x, position.y) }
-  const dig = world.get(entity, Dig)
-  if (dig) {
-    const area = digArea(sim, entity)
-    return area && { ...area, radius: 0, cost: dig.cost }
-  }
-  const type = world.get(entity, Site)?.type
-  const repair = type === undefined && isRepairable(sim, entity)
-  const unit = repair ? world.get(entity, Unit) : undefined
-  if (unit) {
-    const { radius, cost } = UNITS[unit.type]
-    return { x: position.x, y: position.y, width: 0, height: 0, radius, cost }
-  }
-  const raised = upgradeAt(sim, entity)
-  const built = type ?? (repair || raised ? world.get(entity, Building)!.type : undefined)
-  if (built === undefined) return undefined
-  const { width, height, cost } = BUILDINGS[built]
-  return { x: position.x, y: position.y, width, height, radius: 0, cost: raised ? upgradeCost(built, raised.building.level, raised.upgrade.scale).credits : cost }
-}
-
-/** Расстояние от точки до края того, над чем работают, в тайлах; внутри основания — ноль. */
-const distanceTo = (work: Work, x: number, y: number) =>
-  Math.max(0, rectDistance(work.x, work.y, work.width, work.height, x, y) - work.radius)
-
-/** На сколько тайлов ближе своего радиуса встаёт ремонтник: с запасом на то, что юнит, которого он чинит, может сдвинуться. */
-const APPROACH_MARGIN = 0.5
-
-/**
- * Подводит ремонтника к работе ровно настолько, чтобы она попала в его радиус: на ближайший к нему свободный тайл,
- * откуда он до неё дотягивается. Вплотную ему не нужно. Если уже дотягивается — остаётся где стоит.
- * claimed — тайлы, уже розданные другим этим же приказом: иначе все поехали бы в один и толкались бы там.
- * Возвращает, доведёт ли его путь до работы: false — к ней не подъехать.
- */
-function approach(sim: Sim, builder: Entity, site: Entity, claimed = new Set<number>()) {
-  const { world } = sim
-  const position = world.get(builder, Position)!
-  const repair = world.get(builder, Repair)
-  const work = workAt(sim, site)
-  if (!work || !repair) return false
-  if (distanceTo(work, position.x, position.y) <= repair.radius) return true
-  const reach = Math.max(0, repair.radius - APPROACH_MARGIN)
-  const taken = standingUnits(sim, new Set([builder]), UNITS[world.get(builder, Unit)!.type].radius)
-  const span = Math.ceil(reach + work.radius)
-  let best: { x: number; y: number } | undefined
-  let bestDistance = Infinity
-  for (let y = Math.floor(work.y) - span; y <= Math.floor(work.y + work.height) + span; y++) {
-    for (let x = Math.floor(work.x) - span; x <= Math.floor(work.x + work.width) + span; x++) {
-      const distance = Math.hypot(x + 0.5 - position.x, y + 0.5 - position.y)
-      if (distance >= bestDistance) continue
-      // Само основание займёт здание.
-      const edge = distanceTo(work, x + 0.5, y + 0.5)
-      if (edge > reach || (work.width > 0 && edge === 0)) continue
-      const key = tileKey(x, y)
-      if (claimed.has(key) || taken.has(key) || !isWalkable(sim, x, y)) continue
-      // На площадке не встают: оттуда строителя попросят, как только там начнут строить.
-      if (siteAt(sim, x, y) !== undefined) continue
-      best = { x, y }
-      bestDistance = distance
-    }
-  }
-  if (!best) return false
-  claimed.add(tileKey(best.x, best.y))
-  orderMove(sim, builder, best.x, best.y)
-  const points = world.get(builder, Path)?.points
-  return !!points?.length && distanceTo(work, points[points.length - 2], points[points.length - 1]) <= repair.radius
-}
-
-/**
  * Первая своя работа на тайлах (x и y подряд): стройка, разбор или покрытие, которое кладут или снимают.
  * undefined — работы там нет. К ней посылают строителей после укладки протяжкой.
  */
@@ -248,36 +120,17 @@ function clearSite(sim: Sim, site: Entity, evict: boolean) {
 const isOwnSite = (sim: Sim, player: number, site: Entity) =>
   sim.world.has(site, Site) && isOwn(sim, player, site)
 
-/**
- * Посылает строителей игрока на его стройку, разбор или к повреждённому зданию или юниту — чинить.
- * Юниты без Repair и чужие из списка выбрасываются; сам себя ремонтник не чинит.
- */
-export function assignBuilders(sim: Sim, player: number, site: Entity, units: Entity[], ordered = true) {
-  const { world } = sim
-  if (!isOwn(sim, player, site) || !workAt(sim, site)) return false
-  const builders = [...new Set(units)].filter((entity) => {
-    return entity !== site && world.has(entity, Unit) && world.has(entity, Repair) && isOwn(sim, player, entity) && !world.has(entity, Converting)
-  })
-  const claimed = new Set<number>()
-  for (const builder of builders) {
-    // Новая работа снимает и поручение везти материал на прежнюю: груз остаётся в кузове.
-    world.remove(builder, Fetch)
-    world.add(builder, Builds({ site, ordered, misses: 0 }))
-    approach(sim, builder, site, claimed)
-  }
-  return builders.length > 0
+/** Сколько ещё предстоит заплатить за построение этого здания. */
+function remainingCost(type: BuildingType, progress: number, step: number) {
+  return BUILDINGS[type].cost * Math.max(0, 1 - progress / siteTicks(type, step))
 }
 
-/**
- * Свободные кредиты игрока: на счету, за вычетом того, что он ещё доплатит за свои начатые и заложенные стройки, —
- * их оплачивают по ходу работы. Новую стройку закладывают только на свободные: иначе одни и те же кредиты обещали бы
- * нескольким стройкам, и все встали бы на полпути.
- */
+/** Баланс после оплаты всех заложенных строек. Отрицательный остаток показывает нехватку кредитов. */
 export function freeCredits(sim: Sim, player: number) {
   let owed = 0
   for (const [, site, owner] of sim.world.query(Site, Owner)) {
     if (owner.player !== player || site.demolish) continue
-    owed += BUILDINGS[site.type].cost * Math.max(0, 1 - site.progress / siteTicks(site.type, sim.time.step))
+    owed += remainingCost(site.type, site.progress, sim.time.step)
   }
   return creditsOf(sim, player) - owed
 }
@@ -292,7 +145,7 @@ export function sitesShortOfCredits(sim: Sim, player: number) {
   let budget = creditsOf(sim, player)
   for (const [entity, site, owner] of sim.world.query(Site, Owner)) {
     if (owner.player !== player || site.demolish) continue
-    const left = BUILDINGS[site.type].cost * Math.max(0, 1 - site.progress / siteTicks(site.type, sim.time.step))
+    const left = remainingCost(site.type, site.progress, sim.time.step)
     if (budget >= left) budget -= left
     else short.add(entity)
   }
@@ -355,11 +208,6 @@ export function orderWalls(sim: Sim, player: number, tiles: readonly number[], b
 }
 
 /**
- * Труба, которую автоподключение заложит вместе со зданием: тайлы x, y подряд от основания к сети. Пусто — не нужна
- * (это сама труба, стена, к основанию уже подходит труба) или сети рядом нет. Тайлы в чужой зоне выпадают. Дальние тайлы
- * могут быть вне своей зоны: их стройка подождёт, пока зону не дотянут ближние.
- */
-/**
  * Отменяет стройку. Площадка, к которой строитель ещё не приступил, исчезает сразу: за неё ничего не уплачено.
  * Недостроенное здание не исчезает, а разбирается, как готовое (undo): строители снимают построенное, и уплаченное
  * за него возвращается по ходу разбора (разбитое врагом не возвращается). Отмена разбора готового здания оставляет
@@ -374,7 +222,8 @@ export function cancelBuild(sim: Sim, player: number, site: Entity) {
     return true
   }
   if (sim.world.has(site, Building)) {
-    sim.world.set(site, Site, { demolish: true, undo: true })
+    const standing = standingProgress(sim, site)
+    sim.world.set(site, Site, { demolish: true, undo: true, progress: standing })
     return true
   }
   // Привезённые материалы остаются на земле.
@@ -390,20 +239,27 @@ export function cancelBuild(sim: Sim, player: number, site: Entity) {
  */
 export function scrapSite(sim: Sim, player: number, site: Entity) {
   if (!isOwnSite(sim, player, site)) return false
-  const { type, progress, demolish } = sim.world.get(site, Site)!
-  if (!demolish) addCredits(sim, player, Math.floor(BUILDINGS[type].cost * Math.min(1, progress / siteTicks(type, sim.time.step))))
+  const { type, demolish } = sim.world.get(site, Site)!
+  if (!demolish) earn(sim, player, BUILDINGS[type].cost * Math.min(1, standingProgress(sim, site) / siteTicks(type, sim.time.step)))
   dropCargo(sim, site)
   sim.world.destroy(site)
   return true
+}
+
+/** Оплаченная часть недостроя, сохранившаяся после урона между рабочими тиками. */
+function standingProgress(sim: Sim, entity: Entity) {
+  const site = sim.world.get(entity, Site)!
+  const health = sim.world.get(entity, Health)
+  return health ? Math.min(site.progress, siteTicks(site.type, sim.time.step) * health.value / health.max) : site.progress
 }
 
 /** С какой доли прочности начинается недостроенное здание: ноль значил бы, что оно уже разбито. */
 const SITE_FLOOR = 0.02
 
 /** Какую долю цены возвращает разбор готового здания. */
-export const DEMOLISH_REFUND = 0.5
+const DEMOLISH_REFUND = 0.5
 /** Во сколько раз разбирать быстрее, чем строить. */
-export const DEMOLISH_SPEED = 1.5
+const DEMOLISH_SPEED = 1.5
 
 /** Сколько кредитов вернёт разбор здания этого вида и уровня: доля его цены и вложенного в уровни. */
 export const refundOf = (type: BuildingType, level = 1) => Math.floor((BUILDINGS[type].cost + upgradeSpent(type, level)) * DEMOLISH_REFUND)
@@ -477,7 +333,8 @@ function volunteer(sim: Sim) {
     if (work) sites.push({ entity, work, player: owner.player })
   }
   for (const [entity, , , owner] of world.query(Upgrade, Position, Owner)) {
-    if (upgradeAt(sim, entity)) sites.push({ entity, work: workAt(sim, entity)!, player: owner.player })
+    const work = workAt(sim, entity)
+    if (work?.kind === 'upgrade') sites.push({ entity, work, player: owner.player })
   }
   // Считается недёшево, поэтому только если есть что чинить, и один раз.
   let overbuilt: Set<Entity> | undefined
@@ -580,32 +437,26 @@ export function repairLinks(sim: Sim): RepairLink[] {
   }
   if (!repairers.length) return links
 
-  const targets: { entity: Entity; work: Work; player: number; demolish: boolean; ordered: boolean; upgrade?: boolean }[] = []
-  for (const [entity] of world.query(Site, Position, Owner)) targets.push({ entity, work: workAt(sim, entity)!, player: 0, demolish: false, ordered: false })
-  for (const entity of sim.paving.unfinished()) {
-    if (world.has(entity, Owner)) targets.push({ entity, work: workAt(sim, entity)!, player: 0, demolish: false, ordered: false })
-  }
-  for (const [entity] of world.query(Dig, Position, Owner)) {
-    const work = workAt(sim, entity)
-    if (work) targets.push({ entity, work, player: 0, demolish: false, ordered: false })
-  }
-  for (const [entity, health] of world.query(Health, Position, Owner)) {
-    // По кому сейчас бьют, не чинят: посланный строитель постоит рядом и возьмётся, когда бой стихнет.
-    if (health.value < health.max && isRepairable(sim, entity) && !underFire(sim, entity)) targets.push({ entity, work: workAt(sim, entity)!, player: 0, demolish: false, ordered: false })
-  }
-  for (const [entity] of world.query(Upgrade, Position, Owner)) {
-    if (upgradeAt(sim, entity)) targets.push({ entity, work: workAt(sim, entity)!, player: 0, demolish: false, ordered: false, upgrade: true })
-  }
-  // Считается недёшево, поэтому только если есть повреждённое здание, и один раз.
+  const targets: { entity: Entity; work: Work; player: number; ordered: boolean }[] = []
   let overbuilt: Set<Entity> | undefined
-  for (const target of targets) {
-    const site = world.get(target.entity, Site)
-    target.player = ownerOf(sim, target.entity)
-    target.demolish = !!site?.demolish || !!world.get(target.entity, Pave)?.remove
-    // Электростанцию, которой не хватило бы и целой, чинят только посланные к ней: иначе починка зря жгла бы кредиты.
-    // Улучшают её и без приказа: больше выработки — как раз то, что снимает перегруз.
-    target.ordered = !site && !target.upgrade && world.has(target.entity, Building) && (overbuilt ??= overbuiltPlants(sim)).has(target.entity)
+  function addTarget(entity: Entity, player: number, kind?: Work['kind']) {
+    const work = workAt(sim, entity)
+    if (!work || (kind && work.kind !== kind)) return
+    // Перегруженную электростанцию чинят только по приказу. Её улучшение доступно и свободным строителям.
+    const ordered = work.kind === 'repair' && world.has(entity, Building) && (overbuilt ??= overbuiltPlants(sim)).has(entity)
+    targets.push({ entity, work, player, ordered })
   }
+  for (const [entity, , , owner] of world.query(Site, Position, Owner)) addTarget(entity, owner.player)
+  for (const entity of sim.paving.unfinished()) {
+    const owner = world.get(entity, Owner)
+    if (owner) addTarget(entity, owner.player)
+  }
+  for (const [entity, , , owner] of world.query(Dig, Position, Owner)) addTarget(entity, owner.player)
+  for (const [entity, health, , owner] of world.query(Health, Position, Owner)) {
+    // Посланный к повреждённой цели строитель пережидает обстрел.
+    if (health.value < health.max && !underFire(sim, entity)) addTarget(entity, owner.player, 'repair')
+  }
+  for (const [entity, , , owner] of world.query(Upgrade, Position, Owner)) addTarget(entity, owner.player, 'upgrade')
   const stalled = new Map<Entity, boolean>()
   const stands = (entity: Entity) => {
     let value = stalled.get(entity)
@@ -620,7 +471,7 @@ export function repairLinks(sim: Sim): RepairLink[] {
       // Себя и свой носитель ремонтник не чинит.
       if (target.player !== repairer.player || target.entity === repairer.carrier) continue
       // Станция только чинит: стройки, покрытия, разбор и улучшения — работа строителя.
-      if (repairer.station && (target.upgrade || world.has(target.entity, Site) || world.has(target.entity, Pave) || world.has(target.entity, Dig))) continue
+      if (repairer.station && target.work.kind !== 'repair') continue
       if (target.ordered && repairer.site !== target.entity) continue
       const distance = distanceTo(target.work, repairer.x, repairer.y)
       if (distance > repairer.radius) continue
@@ -639,7 +490,7 @@ export function repairLinks(sim: Sim): RepairLink[] {
     const insetX = Math.min(WORK_INSET, work.width / 2)
     const insetY = Math.min(WORK_INSET, work.height / 2)
     const link: RepairLink = {
-      from: repairer.entity, to: best.entity, rate: repairer.rate, demolish: best.demolish, fromX: repairer.x, fromY: repairer.y,
+      from: repairer.entity, to: best.entity, rate: repairer.rate, demolish: work.kind === 'demolition', fromX: repairer.x, fromY: repairer.y,
       toX: Math.min(work.x + work.width - insetX, Math.max(work.x + insetX, repairer.x)),
       toY: Math.min(work.y + work.height - insetY, Math.max(work.y + insetY, repairer.y)),
       aimed: false,
@@ -648,36 +499,6 @@ export function repairLinks(sim: Sim): RepairLink[] {
     links.push(link)
   }
   return links
-}
-
-/**
- * Какую долю стройки позволяют привезённые материалы, от 0 до 1: строить дальше привезённого нельзя.
- * Здание без материалов строится целиком.
- */
-/** Недостача материалов меньше этого считается погрешностью: см. materialShare. */
-export const MATERIAL_EPSILON = 1e-6
-
-export function materialShare(sim: Sim, site: Entity) {
-  const { world } = sim
-  const type = world.get(site, Site)?.type
-  const materials = type === undefined ? undefined : buildingSpec(type).materials
-  const inventory = world.get(site, Inventory)
-  if (!materials || !inventory) return 1
-  // Луч переносит груз долями, и на площадке может оказаться на крошку меньше нужного. Такую недостачу никто не
-  // повезёт (заявки — целыми единицами), поэтому она считается привезённой: иначе стройка навсегда встала бы на 99,99%.
-  return Math.min(1, ...entriesOf(materials).map(([resource, amount]) => {
-    const have = amountOf(inventory, resource)
-    return have >= amount - MATERIAL_EPSILON ? 1 : have / amount
-  }))
-}
-
-/** Стройка дошла до того, что позволяют привезённые материалы, и ждёт подвоза. */
-export function awaitsMaterials(sim: Sim, site: Entity) {
-  const work = sim.world.get(site, Site)
-  if (!work || work.demolish) return false
-  // Всё привезено — ждать нечего, даже если до конца осталась крошка счёта: иначе к такой стройке не пошёл бы никто.
-  const share = materialShare(sim, site)
-  return share < 1 && work.progress >= siteTicks(work.type, sim.time.step) * share - 1e-9
 }
 
 /**
@@ -733,7 +554,7 @@ export function construct(sim: Sim) {
   const { world, time } = sim
   // Состав мира меняется после обхода.
   const free: Entity[] = []
-  const late: { builder: Entity; site: Entity }[] = []
+  const late: { builder: Entity; work: Work }[] = []
 
   for (const [entity, position, , builds, repair] of world.query(Position, Unit, Builds, Repair)) {
     const site = builds.site as Entity
@@ -748,14 +569,14 @@ export function construct(sim: Sim) {
     if (distance > repair.radius) {
       // Не доехал или его оттеснили. Пробует снова не каждый тик: поиск пути недёшев; к работе, к которой не подъехать,
       // — всё реже, как грузовик к недоступному зданию (см. seekDue).
-      if (onTurn(time, entity, RETRY_TICKS << Math.min(builds.misses, MAX_BACKOFF))) late.push({ builder: entity, site })
+      if (onTurn(time, entity, RETRY_TICKS << Math.min(builds.misses, MAX_BACKOFF))) late.push({ builder: entity, work })
     }
   }
 
   for (const entity of free) world.remove(entity, Builds)
-  for (const { builder, site } of late) {
+  for (const { builder, work } of late) {
     const builds = world.get(builder, Builds)!
-    builds.misses = approach(sim, builder, site) ? 0 : builds.misses + 1
+    builds.misses = approachWork(sim, builder, work) ? 0 : builds.misses + 1
   }
   volunteer(sim)
 
@@ -789,7 +610,7 @@ export function construct(sim: Sim) {
     const raised = upgradeAt(sim, entity)
     if (raised) {
       raised.upgrade.progress += count
-      if (raised.upgrade.progress < raised.ticks) continue
+      if (raised.upgrade.progress < workTicks(raised.cost, time.step)) continue
       world.remove(entity, Upgrade)
       raised.building.level++
       applyLevel(world, entity)
@@ -808,10 +629,16 @@ export function construct(sim: Sim) {
     const position = world.get(entity, Position)!
     const player = ownerOf(sim, entity)
     if (site.demolish) {
-      const before = site.progress
-      site.progress -= count * DEMOLISH_SPEED
+      const before = site.undo ? standingProgress(sim, entity) : site.progress
+      site.progress = before - count * DEMOLISH_SPEED
       // Отменённая стройка возвращает уплаченное за снятую долю, как платили за построенную, — по ходу.
-      if (site.undo) earn(sim, player, ((before - Math.max(0, site.progress)) / siteTicks(site.type, time.step)) * BUILDINGS[site.type].cost)
+      if (site.undo) {
+        const total = siteTicks(site.type, time.step)
+        const standing = Math.max(0, site.progress)
+        earn(sim, player, ((before - standing) / total) * BUILDINGS[site.type].cost)
+        const health = world.get(entity, Health)!
+        health.value = health.max * standing / total
+      }
       if (site.progress > 0) continue
       if (site.undo) {
         dropCargo(sim, entity)

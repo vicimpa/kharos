@@ -1,57 +1,21 @@
 import type { Component, Entity, World } from '@kharos/ecs'
-import { Accumulator, Armed, Assembly, Attached, Blast, Builds, Fetch, Burst, Converting, Deploys, Chaser, Drop, Hauler, Health, Interceptor, Inventory, Magazine, Mark, Missile, Owner, Path, Position, Producer, Reactor, Repair, Scan, Shot, Silo, SAVED, Tactics, Trade, Turret, Unit, Unreachable, Wanted } from '@kharos/sim-ts/components'
-import { quantize, type Motion } from './codec'
+import {
+  Accumulator, Armed, Assembly, Attached, Batch, Beam, Blast, Building, Builds, Busy, Carrier, Chaser, Converting,
+  Deploys, Deposit, Dig, Doomed, Drop, Fetch, Gate, Glare, Hauler, Health, Interceptor, Inventory, Magazine,
+  Mark, Missile, Off, Orders, Owner, Path, Pave, Player, Position, Producer, Reactor, Repair, Research, Scan,
+  Shield, Shot, Silo, Site, Tactics, Trade, Transfer, Turret, Unit, Unreachable, Upgrade, Wanted,
+} from '@kharos/sim-ts/components'
+import { quantize, WIRE_PRECISION, type Motion } from './codec'
 
-/** До скольких знаков после запятой округляются дробные числа в сети: тысячная тайла глазу не видна. */
-const PRECISION = 1000
-
-/** Дробное — до PRECISION: короче в тексте, и стоящий юнит не уходит в сеть из-за дрожи в последних знаках. */
+/** Округление убирает из рассылки дрожь в последних знаках у стоящих юнитов. */
 const round = (_key: string, value: unknown) =>
-  typeof value === 'number' && !Number.isInteger(value) ? Math.round(value * PRECISION) / PRECISION : value
-
-/**
- * Каким компонент уходит игроку viewer: только то, что нужно клиенту, или undefined — не уходит вовсе.
- * Прошлое место и поворот юнита и турели клиент помнит сам, место турели на носителе находит сам,
- * перезарядку считает по тику её конца, возраст выстрела и взрыва — по тику рождения, см. replica.ts. Всё, что меняется каждый тик без нужды, уходило бы каждый тик.
- */
-function wire(component: Component<any>, data: any, tick: number): object | undefined {
-  // Путь — свой у каждого игрока, см. pathOf. Авария живёт до ближайшего боя: клиент видит её взрывом (Blast).
-  if (component === Path || component === Burst) return undefined
-  // Место и поворот юнита идут движением, см. codec.ts.
-  if (component === Unit) {
-    const { prevX: _x, prevY: _y, prevFacing: _previous, facing: _facing, ...rest } = data
-    return rest
-  }
-  if (component === Position) return undefined
-  if (component === Turret) return { type: data.type, angle: data.angle }
-  // Перезарядка тает каждый тик; тик, когда она кончится, — нет. Клиенту она нужна только для отдачи.
-  if (component === Armed) return { target: data.target, until: data.cooldown > 0 ? tick + data.cooldown : 0 }
-  if (component === Health) {
-    const { hit: _hit, ...rest } = data
-    return rest
-  }
-  // Возраст выстрела и взрыва растёт каждый тик, а тик рождения — нет; где снаряд был тик назад, клиент помнит сам.
-  if (component === Shot) {
-    const { prevX: _x, prevY: _y, age, ...rest } = data
-    return { ...rest, born: tick - age }
-  }
-  if (component === Blast) return { size: data.size, life: data.life, lift: data.lift, born: tick - data.age }
-  // Сколько горит стержень, тает каждый тик; клиенту хватает знать, горит ли он.
-  if (component === Reactor) return { left: data.left > 0 ? 1 : 0 }
-  // Где ракета сейчас, клиент считает сам по старту и тику: иначе она уходила бы каждый тик. Куда она летит, знает
-  // только хозяин, см. seenBy; кому видна метка — только хост. Чья метка — не тайна: о пуске уже сказано в чате.
-  if (component === Missile) return { fromX: data.fromX, fromY: data.fromY, toX: data.toX, toY: data.toY, born: data.born }
-  if (component === Mark) return { kind: data.kind, until: data.until, player: data.player }
-  // Счёт до следующей вспышки радара клиенту не нужен, а менялся бы дважды в секунду.
-  if (component === Scan) return { x: data.x, y: data.y, tick: data.tick, dark: data.dark }
-  return data
-}
+  typeof value === 'number' && !Number.isInteger(value) ? Math.round(value * WIRE_PRECISION) / WIRE_PRECISION : value
 
 /** Сущность, какой она уходит игроку: JSON компонентов по имени и движение — место и поворот, см. codec.ts. */
 export interface Wired {
   parts: Map<string, string>
   motion?: Motion
-  /** Чей это: от чужих часть компонентов скрыта, см. PRIVATE. undefined — ничей. */
+  /** Чей это: чужим видны только разрешённые поля. undefined — ничей. */
   owner?: number
   /** Склад ящика с грузом виден всем: это не тайна хозяина. */
   drop?: boolean
@@ -59,37 +23,114 @@ export interface Wired {
   foreign?: Wired
 }
 
-/**
- * Что о своём знает только хозяин: склад, очередь производства, работа грузовиков, копателей и строителей, куда едет разворачиваться MCV, сборка,
- * торговля, тактика, куда смотрит радар, заряжен ли перехватчик, куда его грузовикам не подъехать, сколько боеприпасов в магазинах. Чужому это незачем рисовать, а знать — нечестно.
- */
-const PRIVATE = new Set([Inventory, Producer, Hauler, Assembly, Trade, Tactics, Builds, Fetch, Deploys, Repair, Scan, Accumulator, Reactor, Interceptor, Unreachable, Magazine, Wanted].map((component) => component.key))
+interface WirePart {
+  component: Component
+  select?: (data: object, tick: number) => object
+  /** Есть у сведений, открытых противнику. Для шахты, ракеты, стрелка и строящейся базы ему видна часть данных. */
+  foreign?: true | ((json: string, wired: Wired) => string | undefined)
+}
+
+function project<T extends object>(component: Component<T>, select: (data: T, tick: number) => object, foreign: WirePart['foreign']): WirePart {
+  // Читается только значение этого же компонента из мира или сохранённой копии здания.
+  return { component, select: (data, tick) => select(data as T, tick), foreign }
+}
+
+/** Поля, открытые всем, кто видит сущность. Новое поле ECS появляется в сети после решения о его видимости. */
+function fields<T extends object>(component: Component<T>, ...keys: (keyof T)[]): WirePart {
+  return project(component, data => {
+    const result: Partial<T> = {}
+    for (const key of keys) result[key] = data[key]
+    return result
+  }, true)
+}
+
+/** Состояние для владельца, союзника и редактора. У ничейного объекта прежняя видимость полных сведений. */
+const side = (component: Component): WirePart => ({ component })
+
+function missileCourse(json: string): string {
+  const { fromX, fromY, toX, toY, born } = JSON.parse(json) as ReturnType<typeof Missile.create>
+  const reach = Math.hypot(toX - fromX, toY - fromY) || 1
+  return JSON.stringify({ fromX, fromY, toX: fromX + (toX - fromX) / reach, toY: fromY + (toY - fromY) / reach, born, blind: true }, round)
+}
 
 /**
- * Сущность глазами игрока viewer: своё и ничьё — целиком, чужое — без PRIVATE и без цели стрелка; у чужой шахты —
- * только пуск, у чужой ракеты — курс без точки удара.
+ * Порядок задаёт формат пакета. Для каждого нового сохраняемого компонента надо решить, что получит клиент.
+ * Путь уходит отдельно своим через pathOf. Последствие аварии представлено взрывом Blast.
  */
-export function seenBy(wired: Wired, viewer: number): Wired {
-  if (wired.owner === undefined || wired.owner === 0 || wired.owner === viewer) return wired
+const transmitted: WirePart[] = [
+  fields(Position, 'x', 'y'),
+  fields(Building, 'type', 'phase', 'level'),
+  fields(Health, 'value', 'max', 'repairable', 'regen'),
+  side(Repair),
+  fields(Turret, 'type', 'angle'),
+  fields(Attached, 'parent', 'along', 'across'),
+  fields(Carrier, 'turrets'),
+  fields(Owner, 'player'),
+  fields(Unit, 'type'),
+  // Счёт игрока и груз в трубе (Batch) целиком доступны только своей стороне, см. shownBy в vision.ts.
+  fields(Player, 'id', 'credits', 'earned', 'rewards', 'away', 'camera', 'research', 'plan', 'progress', 'safe', 'allies', 'head', 'offered', 'asked'),
+  side(Producer),
+  fields(Converting, 'left', 'total'),
+  { ...fields(Deploys, 'x', 'y', 'misses'), foreign: (json, wired) => wired.parts.has(Converting.key) ? json : undefined },
+  fields(Site, 'type', 'progress', 'demolish', 'undo'),
+  side(Builds),
+  side(Fetch),
+  fields(Deposit, 'mined', 'spent'),
+  side(Hauler),
+  { ...fields(Inventory, 'items', 'capacity', 'accepts', 'limits', 'reserve'), foreign: (json, wired) => wired.drop ? json : undefined },
+  project(Beam, ({ radius, rate, give, take, links }) => ({
+    radius, rate, give, take, links: links?.map(({ target, pulling, resource }) => ({ target, pulling, resource })),
+  }), true),
+  side(Assembly),
+  side(Trade),
+  side(Transfer),
+  // Тики конца перезарядки и рождения эффекта постоянны при меняющемся таймере.
+  project(Armed, ({ target, cooldown }, tick) => ({ target, until: cooldown > 0 ? tick + cooldown : 0 }),
+    json => JSON.stringify({ until: JSON.parse(json).until })),
+  project(Shot, ({ weapon, player, source, target, fromX, fromY, toX, toY, life, blocked, air, age }, tick) =>
+    ({ weapon, player, source, target, fromX, fromY, toX, toY, life, blocked, air, born: tick - age }), true),
+  project(Blast, ({ size, life, lift, age }, tick) => ({ size, life, lift, born: tick - age }), true),
+  fields(Pave, 'kind', 'work', 'done', 'remove'),
+  fields(Drop),
+  side(Tactics),
+  fields(Doomed, 'left', 'scuttled'),
+  side(Orders),
+  fields(Off),
+  fields(Busy),
+  fields(Batch, 'from', 'to', 'resource', 'amount', 'sent', 'arrive', 'push', 'path'),
+  fields(Upgrade, 'progress', 'scale'),
+  fields(Research, 'speed', 'lack'),
+  project(Scan, ({ x, y, tick, dark }) => ({ x, y, tick, dark }), undefined),
+  fields(Gate, 'open'),
+  fields(Shield, 'charge', 'hit', 'down'),
+  side(Accumulator),
+  project(Reactor, ({ left }) => ({ left: left > 0 ? 1 : 0 }), undefined),
+  { ...fields(Silo, 'progress', 'ticks', 'cost', 'ready', 'start', 'toX', 'toY'), foreign: json => JSON.stringify({ start: JSON.parse(json).start }) },
+  { ...fields(Missile, 'fromX', 'fromY', 'toX', 'toY', 'born'), foreign: missileCourse },
+  side(Interceptor),
+  fields(Chaser, 'fromX', 'fromY', 'toX', 'toY', 'lift', 'born', 'arrive', 'player', 'missile'),
+  fields(Mark, 'kind', 'until', 'player'),
+  fields(Glare, 'radius', 'until'),
+  fields(Dig, 'kind', 'cost', 'work', 'peakX', 'peakY'),
+  side(Unreachable),
+  side(Magazine),
+  side(Wanted),
+]
+
+const foreignParts = new Map(transmitted.map(({ component, foreign }) => [component.key, foreign]))
+
+/**
+ * Владелец и союзники получают полный набор компонентов. У противника виден пуск шахты и курс ракеты.
+ * У ничейных объектов видны общие сведения, включая содержимое дропа.
+ */
+export function seenBy(wired: Wired, viewer: number, friends: readonly number[] = []): Wired {
+  if (wired.owner === undefined || wired.owner === 0 || wired.owner === viewer || friends.includes(wired.owner)) return wired
   if (!wired.foreign) {
-    const parts = new Map(wired.parts)
-    // Куда едет чужой MCV — тайна, но где он уже разворачивается, видно всем: там растёт здание.
-    for (const key of PRIVATE) if (!(key === Inventory.key && wired.drop) && !(key === Deploys.key && parts.has(Converting.key))) parts.delete(key)
-    // В кого целится стрелок, знает только хозяин: чужой узнал бы это раньше выстрела.
-    const armed = parts.get(Armed.key)
-    if (armed) {
-      const { target: _target, ...rest } = JSON.parse(armed)
-      parts.set(Armed.key, JSON.stringify(rest))
-    }
-    // Чужая шахта: виден только пуск — створки открываются у всех на глазах; готова ли боеголовка, знает хозяин.
-    const silo = parts.get(Silo.key)
-    if (silo) parts.set(Silo.key, JSON.stringify({ start: JSON.parse(silo).start }))
-    // Чужая ракета: куда она летит, видно по курсу, но не где упадёт.
-    const missile = parts.get(Missile.key)
-    if (missile) {
-      const { fromX, fromY, toX, toY, born } = JSON.parse(missile)
-      const reach = Math.hypot(toX - fromX, toY - fromY) || 1
-      parts.set(Missile.key, JSON.stringify({ fromX, fromY, toX: fromX + (toX - fromX) / reach, toY: fromY + (toY - fromY) / reach, born, blind: true }, round))
+    const parts = new Map<string, string>()
+    for (const [key, json] of wired.parts) {
+      const allow = foreignParts.get(key)
+      const visible = allow === true ? json : allow?.(json, wired)
+      if (visible !== undefined) parts.set(key, visible)
     }
     wired.foreign = { parts, motion: wired.motion }
   }
@@ -103,11 +144,11 @@ export function seenBy(wired: Wired, viewer: number): Wired {
  */
 export function sharedWireOf(world: World, entity: Entity, tick: number): Wired {
   const parts = new Map<string, string>()
-  for (const component of SAVED) {
+  for (const { component, select } of transmitted) {
+    if (component === Position) continue
     const data = world.get(entity, component)
     if (data === undefined) continue
-    const shown = wire(component, data, tick)
-    if (shown !== undefined) parts.set(component.key, JSON.stringify(shown, round))
+    parts.set(component.key, JSON.stringify(select ? select(data, tick) : data, round))
   }
   const owner = world.get(entity, Owner)?.player ?? world.get(entity, Missile)?.player ?? world.get(entity, Chaser)?.player
   return { parts, owner, drop: world.has(entity, Drop), motion: motionOf(world, entity) }
@@ -120,22 +161,21 @@ export function sharedWireOf(world: World, entity: Entity, tick: number): Wired 
 export function rememberedWire(remembered: string, viewer: number, friends: readonly number[], tick: number): Record<string, object> {
   const data = JSON.parse(remembered) as Record<string, object>
   const parts = new Map<string, string>()
-  for (const component of SAVED) {
+  for (const { component, select } of transmitted) {
     const value = data[component.key]
     if (value === undefined) continue
-    const shown = component === Position ? value : wire(component, value, tick)
-    if (shown !== undefined) parts.set(component.key, JSON.stringify(shown, round))
+    parts.set(component.key, JSON.stringify(select ? select(value, tick) : value, round))
   }
   const owner = (data[Owner.key] as { player: number } | undefined)?.player
   const wired: Wired = { parts, owner }
-  const seen = owner !== undefined && friends.includes(owner) ? wired : seenBy(wired, viewer)
+  const seen = seenBy(wired, viewer, friends)
   const record: Record<string, object> = {}
   for (const [key, json] of seen.parts) record[key] = JSON.parse(json)
   return record
 }
 
 /** Движение сущности, каким оно уходит в сеть; undefined — места у неё нет или клиент находит его сам (турель на носителе). */
-export function motionOf(world: World, entity: Entity): Motion | undefined {
+function motionOf(world: World, entity: Entity): Motion | undefined {
   if (world.has(entity, Attached) && world.has(entity, Turret)) return undefined
   const position = world.get(entity, Position)
   if (!position) return undefined
@@ -157,7 +197,7 @@ export function pathOf(world: World, entity: Entity, viewer: number, friends: re
 
 /** Сущность, какой она уходит игроку viewer: общее для всех и его путь (свой или союзника, см. allies.ts). */
 export function wireOf(world: World, entity: Entity, viewer: number, tick: number, friends: readonly number[] = []): Wired {
-  const shared = seenBy(sharedWireOf(world, entity, tick), viewer)
+  const shared = seenBy(sharedWireOf(world, entity, tick), viewer, friends)
   const path = pathOf(world, entity, viewer, friends)
   if (path === undefined) return shared
   return { parts: new Map(shared.parts).set(Path.key, path), motion: shared.motion }

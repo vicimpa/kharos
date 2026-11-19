@@ -8,8 +8,8 @@ import { prefs, setPrefs } from '../game/prefs'
 import type { CarryPick, PaveTool, Scene } from '../game/scene'
 import { t, type Key } from '@kharos/i18n'
 import { quoteName } from '@kharos/protocol/chatCommands'
-import { REWARDS, type BuildingType, type Command, type Good, type Reward } from '@kharos/sim-ts'
-import { GRID_KEYS, commandsOf, dealOf, type Deal, type FerryDraft, type Page, type Slot } from '../ui/commands'
+import { REWARDS, ROUTE_LIMIT, SERVE_LIMIT, type BuildingType, type Command, type Good, type Reward } from '@kharos/sim-ts'
+import { commandsOf, dealOf, marketAvailable, type Deal, type FerryDraft, type Page, type Slot } from '../ui/commands'
 import { chainOf } from '../ui/sources'
 import { commandDetails, floatingBar, minimapView, type BarActions } from './bar'
 import { GUTTER, hudLayout } from './layout'
@@ -18,8 +18,6 @@ import { links } from './links'
 import { techWindow } from './tech'
 import type { Gui, Ui } from './ui'
 import { COLORS, SHADOW, coin, gridText, key, res } from './widgets'
-
-export { gridText } from './widgets'
 
 const NARROW = 600
 const TOP_GUTTER = 6
@@ -110,8 +108,8 @@ function modeTip(mode: NonNullable<ModeState>) {
       if (mode.tool === 'remove') return t('mode.tips.remove')
       if (!mode.tiles) return t('mode.tips.pavingStart')
       return t('mode.tips.paving', { tiles: mode.tiles, cost: mode.cost }) + (mode.short ? t('mode.tips.pavingShort', { short: mode.short }) : '')
-    case 'routing': return t('mode.tips.routing', { stops: mode.stops })
-    case 'serving': return t('mode.tips.serving', { count: mode.count })
+    case 'routing': return t('mode.tips.routing', { stops: `${mode.stops}/${ROUTE_LIMIT}` })
+    case 'serving': return t('mode.tips.serving', { count: `${mode.count}/${SERVE_LIMIT}` })
     default: return t(`mode.tips.${mode.kind}`)
   }
 }
@@ -192,7 +190,7 @@ function topBar(ui: Ui, state: HudState, techOpen: boolean, toggleTech: () => vo
 }
 
 export interface Hud {
-  readonly insets: { top: number; bottom: number; right: number }
+  readonly insets: { top: number; bottom: number; right: number } | null
   draw(ui: Ui, state: HudState): void
   destroy(): void
 }
@@ -207,7 +205,7 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
   let deal: Deal | null = null
   let ferry: FerryDraft | null = null
   let selectionKey = ''
-  let insets = { top: 0, bottom: 0, right: 0 }
+  let insets: Hud['insets'] = null
   let mapOpen = false
   let groupsOpen = false
   let compactSteps = false
@@ -259,7 +257,7 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
       toggleTech()
       return
     }
-    const i = (GRID_KEYS as readonly string[]).indexOf(event.code)
+    const i = prefs().gridKeys.indexOf(event.code)
     const slot = i >= 0 ? slots[i] : null
     if (!slot) return
     // Клавиша звучит, как нажатая кнопка: звук интерфейса слушает это событие, см. interfaceSounds.ts.
@@ -339,7 +337,7 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
     const { scene } = game
     const online = state.chat !== null
     const button = (id: string, label: string, run: () => void, active = false, labelForControl?: string) => {
-      if (ui.button(`touch:${id}`, { height: 36, padding: [0, 5], minWidth: 29, active, label: labelForControl }, () => ui.text(label, { ...SHADOW, font: 'small' }))) run()
+      if (ui.button(`touch:${id}`, { height: 42, padding: [0, 5], minWidth: 42, active, label: labelForControl }, () => ui.text(label, { ...SHADOW, font: 'small' }))) run()
     }
     ui.box({ id: 'touch:tools', anchor: { left: 6, top }, maxWidth: ui.width - 12, padding: 3, direction: 'row', wrap: true, gap: 3, skin: 'panel' }, () => {
       button('shift', t('hud.touchShift'), () => { scene.touchQueue = !scene.touchQueue }, scene.touchQueue)
@@ -460,11 +458,11 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
       ui.text(name, { color: COLORS.team, wrap: width - 20 })
       ui.text(tip, { font: touch ? 'small' : 'body', color: COLORS.soft, wrap: width - 20 })
       ui.box({ direction: 'row', gap: 6 }, () => {
-        if (ui.button('mode:cancel', { grow: 1, height: 36 }, () => {
+        if (ui.button('mode:cancel', { grow: 1, height: touch ? 42 : 36 }, () => {
           ui.text(t('mode.cancel'), SHADOW)
           if (!touch) key(ui, 'Esc', COLORS.gold)
         })) game.cancelMode()
-        if (placement && ui.button('mode:place', { grow: 1, height: 42, skin: 'button-primary' }, () => ui.text(t('mode.place'), SHADOW))) game.confirmPlacement()
+        if (placement && ui.button('mode:place', { grow: 1, height: 42, skin: 'button-primary', disabled: !mode.allowed }, () => ui.text(t('mode.place'), SHADOW))) game.confirmPlacement()
         if (done && ui.button('mode:done', { grow: 1, height: touch ? 42 : 36, skin: 'button-primary' }, () => {
           ui.text(t('mode.done'), SHADOW)
           if (!touch) key(ui, 'Enter', COLORS.gold)
@@ -666,7 +664,9 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
       const layout = hudLayout(ui.width, ui.height, prefs().minimap)
       const touch = game.scene.touch
       const topBase = topHeight(ui.width)
-      const top = topBase + (touch && !state.editor ? (ui.rect('touch:tools')?.height ?? 42) + GUTTER : GUTTER)
+      const tools = touch && !state.editor
+      const toolsHeight = tools ? ui.rect('touch:tools')?.height : 0
+      const top = topBase + (toolsHeight ?? 42) + GUTTER
       const selected = state.units.length > 0 || state.building !== null
       const key = [...game.scene.selection].join(',')
       if (key !== selectionKey) {
@@ -677,13 +677,17 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
         detail = null
       }
       const { trade } = state
-      if (trade?.off && !trade.order && (page === 'sell' || page === 'buy')) {
-        page = 'root'
+      const market = page === 'sell' || page === 'buy'
+      const dealing = trade && deal && market ? dealOf(trade, state.credits, page === 'buy', deal) : null
+      if (market && !dealing) {
         deal = null
-        detail = null
+        // Открытая заявка остаётся на экране. За новым грузом корабль, занятый подарком, не полетит.
+        if (!trade?.order && !marketAvailable(trade)) {
+          page = 'root'
+          detail = null
+        }
       }
-      const dealing = trade && !trade.order && deal && (page === 'sell' || page === 'buy') ? dealOf(trade, state.credits, page === 'buy', deal) : null
-      slots = selected
+      slots = selected && !state.mode && !state.editor
         ? commandsOf(state, page, {
             send: (command) => game.send(command),
             place: (building) => game.place(building),
@@ -726,8 +730,8 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
         detail = next
         detailLabel = next === null ? undefined : slots[next]?.label
       }
-      const frame = floatingBar(ui, state, mode || state.editor ? [] : slots, game, draft, layout, touch, touch && game.scene.touchQueue, detail, showDetail, top, modeHeight)
-      insets = { top, bottom: frame.bottom, right: frame.right }
+      const frame = floatingBar(ui, state, slots, game, draft, layout, touch, touch && game.scene.touchQueue, detail, showDetail, top, modeHeight)
+      if (toolsHeight !== undefined) insets = { top, bottom: frame.bottom, right: frame.right }
       if (mode) {
         detail = null
         modeBar(ui, mode, layout.dockWidth, game, touch)

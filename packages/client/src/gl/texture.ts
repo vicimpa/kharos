@@ -12,10 +12,13 @@ export interface TextureOptions {
   fixed?: boolean
 }
 
-export interface Texture {
+export interface TextureView {
   readonly handle: WebGLTexture
   readonly width: number
   readonly height: number
+}
+
+export interface Texture extends TextureView {
   /** Записывает пиксели RGBA в прямоугольник; по умолчанию — во всю текстуру. */
   write(data: Uint8Array, x?: number, y?: number, width?: number, height?: number): void
   /** Меняет размер; содержимое теряется. У текстуры с fixed — ошибка. */
@@ -78,10 +81,18 @@ export interface Target {
 /** Цель отрисовки: текстура, в которую можно рисовать вместо экрана. */
 export function createTarget(gl: WebGL2RenderingContext): Target {
   const texture = createTexture(gl, { width: 1, height: 1, filter: 'linear' })
-  const framebuffer = gl.createFramebuffer()!
-  gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer)
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture.handle, 0)
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+  let framebuffer: WebGLFramebuffer | null = null
+  try {
+    framebuffer = gl.createFramebuffer()
+    if (!framebuffer) throw new Error('Не удалось создать цель отрисовки WebGL')
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture.handle, 0)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+  } catch (reason) {
+    gl.deleteFramebuffer(framebuffer)
+    texture.destroy()
+    throw reason
+  }
 
   return {
     texture,
@@ -106,9 +117,9 @@ const offscreen = new WeakMap<WebGL2RenderingContext, Target>()
  */
 export async function drawOffscreen<T>(gl: WebGL2RenderingContext, work: () => Promise<T>): Promise<T> {
   const target = createTarget(gl)
-  target.bind(1, 1)
-  offscreen.set(gl, target)
   try {
+    target.bind(1, 1)
+    offscreen.set(gl, target)
     return await work()
   } finally {
     offscreen.delete(gl)

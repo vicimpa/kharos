@@ -122,8 +122,8 @@ test('корабль долетает: деньги и груз — получа
   expect(creditsOf(sim, 2)).toBeGreaterThanOrEqual(before + 250)
   // Двор получателя берёт 400 — больше в него не влезет; остаток ложится на землю у главного здания.
   expect(amountOf(sim.world.get(yard, Inventory)!, 'metal')).toBe(400)
-  const spill = [...sim.world.query(Drop)][0]
-  expect(spill).toBeDefined()
+  const spill = Array.from(sim.world.query(Drop), ([id]) => id)
+  expect(spill).toHaveLength(1)
   expect(amountOf(sim.world.get(spill[0], Inventory)!, 'metal')).toBe(100)
   expect(sim.world.get(spill[0], Position)).toMatchObject({ x: transfer.x, y: transfer.y })
   expect(transfer.done).toBe(true)

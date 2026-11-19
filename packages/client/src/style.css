@@ -33,6 +33,64 @@ body,
   pointer-events: none;
 }
 
+.kharos-bootstrap {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  padding: 16px;
+  text-align: center;
+}
+
+#bootstrap {
+  /* Последняя строка отведена под подпись следующего этапа загрузки. */
+  grid-template-columns: minmax(0, 320px);
+  grid-template-rows: 56px 24px 40px;
+}
+
+#bootstrap-title {
+  padding-right: 2px;
+  color: #eef6ff;
+  font: 40px/56px "Ark Pixel 10", monospace;
+  text-shadow: 2px 2px #0b111b;
+}
+
+#bootstrap [role="progressbar"] {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px;
+  background: #070d15;
+  box-shadow: inset 0 0 0 2px #1c2b3e, inset 0 -4px #2d4560;
+}
+
+#bootstrap [role="progressbar"]::before {
+  content: "";
+  display: block;
+  width: min(48px, 100%);
+  height: 100%;
+  margin-inline: auto;
+  background: repeating-linear-gradient(to right, #1f63d8 0 6px, transparent 6px 8px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #bootstrap [role="progressbar"]::before {
+    animation: bootstrap-scan 1.4s steps(32) infinite alternate;
+  }
+}
+
+@keyframes bootstrap-scan {
+  from { margin-inline-start: 0; }
+  to { margin-inline-start: max(0px, calc(100% - 48px)); }
+}
+
+.kharos-bootstrap button {
+  min-height: 44px;
+  padding: 0 16px;
+  font: inherit;
+}
+
 .kharos-ui-node {
   position: absolute;
   display: block;

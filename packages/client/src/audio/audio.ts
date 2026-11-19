@@ -1,6 +1,6 @@
 import { createAmbience, type Ambience, type Mood } from './ambience'
-import { createFlight, type Flight, type Noises } from './flight'
-import { NOISE_SECONDS, REVERB_KEY, distantKey, loopKey, motorKey, noiseKey, runningKey, soundKey } from './bank'
+import { createFlight, type Flight, type NoiseBuffer } from './flight'
+import { REVERB_KEY, distantKey, loopKey, motorKey, noiseKey, runningKey, soundKey } from './bank'
 import { createContext, soundBuffer } from './loadSounds'
 import { MOTOR_NAMES, RUNNING_NAMES, type MotorName, type RunningName } from './motorSynth'
 import { createMotorVoice, type MotorBuffers, type MotorVoice } from './motorVoice'
@@ -183,10 +183,10 @@ export function createAudio(): Audio {
     }
     for (const name of RUNNING_NAMES) runnings.set(name, soundBuffer(runningKey(name)))
     for (const name of MOTOR_NAMES) motors.set(name, { idle: soundBuffer(motorKey(name, false)), load: soundBuffer(motorKey(name, true)) })
-    const noises = Object.fromEntries(NOISE_SECONDS.map(([color]) => [color, soundBuffer(noiseKey(color))])) as unknown as Noises
+    const noise: NoiseBuffer = color => soundBuffer(noiseKey(color))
     const distant = new Map(DISTANT_NAMES.map((name) => [name, Array.from({ length: SOUND_VARIANTS }, (_, variant) => soundBuffer(distantKey(name, variant)))]))
-    flight = createFlight(context, world, noises)
-    ambience = createAmbience(context, world, noises, soundBuffer(REVERB_KEY, context.sampleRate), distant)
+    flight = createFlight(context, world, noise)
+    ambience = createAmbience(context, world, noise, soundBuffer(REVERB_KEY, context.sampleRate), distant)
   }
   const events = ['pointerdown', 'pointerup', 'keydown'] as const
   for (const event of events) window.addEventListener(event, start)

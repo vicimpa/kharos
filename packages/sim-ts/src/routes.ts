@@ -1,30 +1,23 @@
 import type { Entity } from '@kharos/ecs'
 import { isReady } from './buildings'
 import { NONE, isOwn, onTurn } from './common'
-import { Converting, Hauler, Inventory, Owner, Path, Unit } from './components'
-import { amountOf, beamFor, reaches, roomFor, transfer } from './inventory'
-import { releaseHauler, seekBeam, seekDue } from './hauling'
-import { acceptsDelivery, givenBy, offersOf } from './logistics'
+import { Converting, Hauler, Inventory, Owner, Path } from './components'
+import { beamFor, reaches, roomFor, transfer } from './inventory'
+import { carriedBy, dropJob, HAUL_RETRY_TICKS, ownTrucks, releaseHauler, seekBeam, seekDue } from './haulers'
+import { acceptsDelivery, offersOf } from './cargoRequests'
+import { givenBy } from './cargoFlows'
 import { GOODS, type Good } from './resources'
 import type { Sim } from './sim'
 
 /** Сколько остановок может быть в маршруте. */
 export const ROUTE_LIMIT = 8
-/** Раз во сколько тиков грузовик, которому негде взять груз или не дотянувшийся до остановки, пробует снова. */
-const RETRY_TICKS = 20
 const EPSILON = 1e-9
-
-/** Что лежит в кузове: первый груз, которого там есть хоть сколько-то; undefined — пусто. */
-const carriedBy = (sim: Sim, truck: Entity): Good | undefined => {
-  const cargo = sim.world.get(truck, Inventory)
-  return cargo && GOODS.find((resource) => amountOf(cargo, resource) > EPSILON)
-}
 
 /** Годится ли здание в остановку маршрута игрока: своё готовое здание со складом. */
 export const isStop = (sim: Sim, player: number, building: Entity) => isReady(sim, player, building) && sim.world.has(building, Inventory)
 
 /** Возит ли грузовик этот груз: фильтр пуст или груз в нём есть. */
-export const carries = (filter: readonly Good[], resource: Good) => !filter.length || filter.includes(resource)
+const carries = (filter: readonly Good[], resource: Good) => !filter.length || filter.includes(resource)
 
 /**
  * Что грузовику взять на остановке from, чтобы сгрузить на следующей to: первый груз из разрешённых фильтром,
@@ -51,17 +44,10 @@ export function setRoute(sim: Sim, player: number, units: Entity[], stops: Entit
     route.push(stop)
   }
   if (route.length > 1 && route[0] === route[route.length - 1]) route.pop()
-  const trucks = [...new Set(units)].filter((entity) => world.has(entity, Hauler) && world.has(entity, Unit) && isOwn(sim, player, entity))
+  const trucks = ownTrucks(sim, player, units)
   for (const truck of trucks) {
-    const hauler = world.get(truck, Hauler)!
-    // Прежние приказы снимаются, как в releaseHauler: иначе, когда маршрут кончится, грузовик вернётся к ним.
-    hauler.mine = hauler.pickup = hauler.supply = hauler.from = hauler.to = NONE
-    hauler.serve = []
-    hauler.order = null
-    hauler.amount = 0
-    hauler.full = hauler.loading = hauler.waiting = false
-    hauler.route = route.length > 1 ? [...route] : []
-    hauler.stop = 0
+    releaseHauler(sim, truck)
+    if (route.length > 1) world.get(truck, Hauler)!.route = [...route]
     world.remove(truck, Path)
   }
   return trucks.length > 0
@@ -78,7 +64,7 @@ export const SERVE_LIMIT = 16
 export function setServe(sim: Sim, player: number, units: Entity[], buildings: Entity[]) {
   const { world } = sim
   const serve = [...new Set(buildings)].filter((building) => isStop(sim, player, building)).slice(0, SERVE_LIMIT)
-  const trucks = [...new Set(units)].filter((entity) => world.has(entity, Hauler) && world.has(entity, Unit) && isOwn(sim, player, entity))
+  const trucks = ownTrucks(sim, player, units)
   for (const truck of trucks) {
     releaseHauler(sim, truck)
     world.get(truck, Hauler)!.serve = serve
@@ -103,9 +89,7 @@ export function setFilter(sim: Sim, player: number, units: Entity[], goods: Good
     // Набранное он, как после любой отмены, сначала отвезёт в хранилище.
     const job = hauler.from !== NONE || hauler.to !== NONE
     if (job && filter.length && !filter.includes(hauler.resource)) {
-      hauler.from = hauler.to = NONE
-      hauler.amount = 0
-      hauler.full = hauler.loading = hauler.waiting = false
+      dropJob(sim, truck)
       world.remove(truck, Path)
     }
     count++
@@ -148,7 +132,7 @@ export function runRoutes(sim: Sim) {
       continue
     }
     hauler.stop %= route.length
-    const retry = onTurn(time, truck, RETRY_TICKS)
+    const retry = onTurn(time, truck, HAUL_RETRY_TICKS)
     const here = route[hauler.stop]
     if (!reaches(sim, truck, here) && !reaches(sim, here, truck)) {
       if (seekDue(sim, truck, hauler)) seeking.push({ truck, building: here })

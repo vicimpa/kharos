@@ -102,7 +102,7 @@ export function rememberLast(launch: Launch) {
     storeServers([{ url, name, played: Date.now() }, ...recentServers().filter((server) => server.url !== url)])
   }
   try {
-    localStorage.setItem(LAST_KEY, JSON.stringify(launch.kind === 'save' ? { kind: 'save', slot: launch.slot.id } : launch))
+    localStorage.setItem(LAST_KEY, JSON.stringify(launch.kind === 'save' ? { kind: 'save', slot: launch.slot.id } : { kind: 'server', url: launch.url, lag: launch.lag, name: launch.name }))
   } catch {
     // «Продолжить» откроет самое свежее сохранение.
   }
@@ -125,7 +125,7 @@ function parseLaunch(text: string | null): Launch | null {
   const saved = JSON.parse(text ?? 'null') as (Omit<Launch, 'slot'> & { slot?: string }) | null
   if (!saved) return null
   if (saved.kind !== 'save' && saved.kind !== 'editor') return saved as Launch
-  const slot = listSaves().find((other) => other.id === saved.slot)
+  const slot = listSaves().find((other) => other.id === saved.slot && !other.deleting)
   return slot ? ({ kind: saved.kind, slot } as Launch) : null
 }
 
@@ -142,10 +142,10 @@ export function recallLaunch(): Launch | null {
  * Подключается к игре. Локальную считает воркер: у каждого слота свой общий воркер, и вкладки, открывшие один
  * слот, играют в один мир. Новый слот ещё пуст — его мир заводится по зерну и размеру слота.
  */
-export async function startSession(launch: PlayLaunch, settings: MapSettings, signal?: AbortSignal): Promise<Session> {
+export async function startSession(launch: PlayLaunch, settings: MapSettings, signal?: AbortSignal, saveStatus?: (reason: unknown | null) => void): Promise<Session> {
   if (launch.kind === 'server') return connect(launch.url, launch.lag, launch.name, launch.password, signal)
   const options = simOptions(settings)
-  if (launch.kind !== 'save') return connectLocal({ options, mode: launch.kind, battle: settings.battle, save: null }, () => {}, `kharos-${launch.kind}`)
+  if (launch.kind !== 'save') return connectLocal({ options, mode: launch.kind, battle: settings.battle, save: null }, () => {}, `kharos-${launch.kind}`, undefined, signal)
   const { slot } = launch
   return connectLocal(
     {
@@ -154,7 +154,9 @@ export async function startSession(launch: PlayLaunch, settings: MapSettings, si
       battle: settings.battle,
       save: await loadSave(slot.id),
     },
-    (save) => void storeSave(slot.id, save),
+    (save, revision) => storeSave(slot.id, save, revision),
     slotWorker(slot.id),
+    saveStatus,
+    signal,
   )
 }

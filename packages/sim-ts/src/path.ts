@@ -74,12 +74,12 @@ let cap = Infinity
  * между ними: один долгий поиск её не перешагнёт. Вложенная норма не шире внешней. Снимается и когда run бросил:
  * иначе норма осталась бы навсегда, и путей не находил бы никто.
  */
-export function withSearchQuota(tiles: number, run: () => void) {
+export function withSearchQuota<T>(tiles: number, run: () => T): T {
   const previous = cap
   cap = Math.min(cap, searched + Math.max(0, tiles))
   cut = false
   try {
-    run()
+    return run()
   } finally {
     cap = previous
   }

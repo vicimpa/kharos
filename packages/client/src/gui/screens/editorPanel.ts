@@ -221,7 +221,7 @@ export function createEditorPanel({ sim, game, apply, remote = false, names, cha
   const sync = () => {
     // Ничьё — не игрок: смотреть его глазами незачем. В сети сцена смотрит глазами своего игрока.
     if (!remote) scene.player = player || playersOf(sim)[0] || 1
-    scene.placing = tool === 'building' ? building : null
+    scene.targeting = tool === 'building' ? { type: 'place', building } : null
     scene.selectionBox = null
     if (tool !== 'unit') dropGhost()
   }
@@ -614,7 +614,7 @@ export function createEditorPanel({ sim, game, apply, remote = false, names, cha
       scene.edit = undefined
       scene.marks = []
       scene.depositGhost = null
-      scene.placing = null
+      scene.targeting = null
       scene.selectionBox = null
       scene.selection.clear()
     },

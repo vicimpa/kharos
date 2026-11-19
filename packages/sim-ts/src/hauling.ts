@@ -1,35 +1,28 @@
 import type { Entity } from '@kharos/ecs'
-import { BUILDINGS, buildingSpec, isReady, levelFactor, levelOf, type BuildingSpec } from './buildings'
-import { NONE, isOwn, onTurn } from './common'
-import { Beam, Building, Converting, Drop, Hauler, Inventory, Owner, Path, Position, Site, Unreachable } from './components'
+import { isStore, BUILDINGS, buildingSpec, isReady, levelFactor, levelOf, type BuildingSpec } from './buildings'
+import { NONE, isOwn, onTurn, ownerOf } from './common'
+import { Building, Converting, Drop, Hauler, Inventory, Owner, Path, Position, Site, Unreachable } from './components'
 import { DEPOSIT_KINDS, reserveLeft, takeReserve } from './deposits'
-import { amountOf, approach, beamFor, put, reaches, resetBeams, roomFor, transfer } from './inventory'
-import { isStore } from './trade'
-import { acceptsDelivery, deliveryFor, dispatch, mineOre, offersOf, offersPickup, refineryFor, requestsOf, spaceFor, spareOf, unreachable, walledIn } from './logistics'
+import { amountOf, beamFor, put, reaches, resetBeams, roomFor, transfer } from './inventory'
+import { emptyFlows, spaceFor, spareOf } from './cargoFlows'
+import { acceptsDelivery, mineOre, offersOf, requestsOf } from './cargoRequests'
+import { deliveryFor, dispatch, offersPickup, refineryFor } from './logistics'
 import { GOODS, resourceOf, type Good } from './resources'
 import type { Sim } from './sim'
-import { UNITS } from './units'
+import { UNITS } from './unitTypes'
 import { networkOf } from './zones'
-import { SEARCH_LIMIT, searchedTiles, withSearchQuota } from './path'
+import { carriedBy, dropJob, HAUL_RETRY_TICKS, MAX_APPROACH_MISSES, releaseHauler, seekBeam, seekDue, unreachable } from './haulers'
 import { runRoutes } from './routes'
 import { runCarry } from './carrying'
 import { dropItems, sweepDrops } from './drops'
 
+export { seekBeam } from './haulers'
+
 /** Сколько ресурсов помещается в грузовик. */
 export const TRUCK_CAPACITY = UNITS.truck.inventory!
-/** Раз во сколько тиков грузовик, не дотянувшийся до луча или не нашедший, куда выгрузиться, пробует снова. */
-const RETRY_TICKS = 20
 /** Раз во сколько тиков диспетчер раздаёт работу свободным грузовикам. */
 const DISPATCH_TICKS = 10
-/**
- * После скольких промахов подъезда подряд грузовик решает, что подъезда нет: первый промах бывает и от затора.
- * С отсрочкой seekDue это около 15 секунд.
- */
-const GIVE_UP = 3
-/** Сколько секунд здание, к которому не подъехать, не получает работы: потом диспетчер пробует снова. */
-const UNREACHABLE_SECONDS = 120
 const EPSILON = 1e-9
-const owner = (sim: Sim, truck: Entity) => sim.world.get(truck, Owner)?.player ?? 0
 
 const specOf = (sim: Sim, building: Entity): BuildingSpec | undefined => {
   const type = sim.world.get(building, Building)?.type
@@ -58,7 +51,7 @@ export function assignHaulers(sim: Sim, player: number, mine: Entity, units: Ent
 
 /** Нужен ли этому своему зданию или стройке груз прямо сейчас: тогда грузовики можно послать его обеспечить. */
 export const canSupply = (sim: Sim, player: number, target: Entity) =>
-  isOwn(sim, player, target) && requestsOf(sim, player, { incoming: new Map(), outgoing: new Map() }).some((request) => request.to === target)
+  isOwn(sim, player, target) && requestsOf(sim, player, emptyFlows()).some((request) => request.to === target)
 
 /**
  * Посылает грузовики игрока обеспечить здание или стройку: они бросают прежнюю работу и возят только по его заявкам,
@@ -84,7 +77,7 @@ export function assignSupply(sim: Sim, player: number, target: Entity, units: En
 }
 
 /** Можно ли послать грузовики вывезти этот дроп: он ещё лежит. Дропы ничьи, так что забрать его может любой. */
-export const canPickup = (sim: Sim, drop: Entity) => sim.world.alive(drop) && sim.world.has(drop, Drop)
+const canPickup = (sim: Sim, drop: Entity) => sim.world.alive(drop) && sim.world.has(drop, Drop)
 
 /**
  * Посылает грузовики игрока вывезти дроп: они бросают прежнюю работу, шахту и маршрут и возят с него груз рейсами
@@ -102,37 +95,6 @@ export function assignPickup(sim: Sim, player: number, drop: Entity, units: Enti
   return trucks.length > 0
 }
 
-/** Что лежит в кузове: первый груз, которого там есть хоть сколько-то; undefined — пусто. */
-const carriedBy = (sim: Sim, truck: Entity): Good | undefined => {
-  const cargo = sim.world.get(truck, Inventory)
-  return cargo && GOODS.find((resource) => amountOf(cargo, resource) > EPSILON)
-}
-
-/** Бросает работу. Груз остаётся в кузове: грузовик сначала отвезёт его в хранилище или на переработку. */
-function dropJob(sim: Sim, truck: Entity) {
-  const hauler = sim.world.get(truck, Hauler)!
-  hauler.from = hauler.to = NONE
-  hauler.amount = 0
-  hauler.full = hauler.loading = hauler.waiting = false
-}
-
-/**
- * Снимает грузовик с работы, с шахты и с маршрута. Дальше он свободен: работу ему даст диспетчер зон (см. logistics.ts),
- * а груз в кузове он сначала отвезёт в хранилище или на переработку.
- */
-export function releaseHauler(sim: Sim, truck: Entity) {
-  const hauler = sim.world.get(truck, Hauler)
-  if (!hauler) return
-  hauler.mine = NONE
-  hauler.pickup = NONE
-  hauler.serve = []
-  hauler.supply = NONE
-  hauler.route = []
-  hauler.stop = 0
-  hauler.order = null
-  dropJob(sim, truck)
-}
-
 /** Можно ли вернуть груз туда, откуда он взят: здание стоит и место под него есть. */
 const returnsTo = (sim: Sim, building: Entity, resource: Good) => {
   const inventory = sim.world.get(building, Inventory)
@@ -144,7 +106,7 @@ function requesterFor(sim: Sim, truck: Entity, resource: Good): Entity {
   const { x, y } = sim.world.get(truck, Position)!
   let best = NONE as Entity
   let bestDistance = Infinity
-  for (const request of requestsOf(sim, owner(sim, truck))) {
+  for (const request of requestsOf(sim, ownerOf(sim, truck))) {
     if (request.resource !== resource || unreachable(sim, request.to)) continue
     const at = sim.world.get(request.to, Position)!
     const far = Math.hypot(at.x - x, at.y - y)
@@ -154,58 +116,6 @@ function requesterFor(sim: Sim, truck: Entity, resource: Good): Entity {
     }
   }
   return best
-}
-
-/** Самая долгая отсрочка подъезда после промахов — в RETRY_TICKS: 2^5, около полуминуты. */
-const MAX_BACKOFF = 5
-
-/**
- * Пора ли грузовику, который не дотягивается до здания, снова искать подъезд: только что получивший работу трогается
- * сразу, остальные — раз в RETRY_TICKS, а после промахов — всё реже. Поиск подъезда к недоступному зданию — с десяток
- * поисков пути, и без отсрочки несколько таких грузовиков съедали весь тик сервера.
- */
-export function seekDue(sim: Sim, truck: Entity, hauler: { waiting: boolean; misses: number }) {
-  if (!hauler.waiting) return true
-  return onTurn(sim.time, truck, RETRY_TICKS << Math.min(hauler.misses, MAX_BACKOFF))
-}
-
-/**
- * Сколько тайлов за тик вместе осматривают поиски подъезда всех грузовиков. Отсрочка seekDue бережёт тик от частых
- * попыток, а норма — от дорогих: к зданию за стеной труб каждая попытка — с десяток поисков по сотне тысяч тайлов,
- * и на сервере грузовики такой шахты замирали мир на секунды.
- */
-const SEEK_TILES = SEARCH_LIMIT
-
-/** Сколько тайлов поиски подъезда осмотрели в этом тике: тик и счётчик поисков на его начало, см. searchedTiles. */
-const seekSpent = new WeakMap<Sim, { tick: number; from: number }>()
-
-/**
- * Подводит грузовик к зданию на длину луча; не нашёл подъезда — промах, следующая попытка позже, см. seekDue. Норма
- * тика вышла — грузовик ищет в свою следующую очередь, и это не промах. Поиск, который норма оборвала, — промах:
- * подъезд, которого не найти за целую норму, ищется реже, как недоступный. После GIVE_UP промахов подряд подъезда
- * нет на деле: заперт сам грузовик — он отмечается запертым, иначе здание — недоступным для грузовиков игрока
- * (Unreachable). Так же и с подъездом, до которого путь длиннее, чем ищет поиск. Подъехал — отметки снимаются.
- */
-export function seekBeam(sim: Sim, truck: Entity, building: Entity, beam: Entity | undefined) {
-  if (beam === undefined) return
-  let spent = seekSpent.get(sim)
-  if (spent?.tick !== sim.time.tick) seekSpent.set(sim, (spent = { tick: sim.time.tick, from: searchedTiles() }))
-  const left = SEEK_TILES - (searchedTiles() - spent.from)
-  if (left <= 0) return
-  const hauler = sim.world.get(truck, Hauler)!
-  let found = false
-  withSearchQuota(left, () => {
-    found = approach(sim, truck, building, sim.world.get(beam, Beam)!.radius)
-  })
-  const { world } = sim
-  if (found) {
-    hauler.misses = 0
-    hauler.trapped = false
-    if (world.has(building, Unreachable)) world.remove(building, Unreachable)
-  } else if (++hauler.misses >= GIVE_UP) {
-    if (walledIn(sim, truck)) hauler.trapped = true
-    else world.add(building, Unreachable({ until: sim.time.tick + Math.round(UNREACHABLE_SECONDS / sim.time.step) }))
-  }
 }
 
 /** Бросает весь груз грузовика на землю дропом под ним и снимает с него работу. */
@@ -254,7 +164,7 @@ function abandon(sim: Sim, truck: Entity, building: Entity) {
 function seek(sim: Sim, truck: Entity, building: Entity, toBuilding: boolean) {
   seekBeam(sim, truck, building, toBuilding ? beamFor(sim, truck, building) : beamFor(sim, building, truck))
   const hauler = sim.world.get(truck, Hauler)!
-  if (hauler.misses >= GIVE_UP && (hauler.trapped || unreachable(sim, building))) abandon(sim, truck, building)
+  if (hauler.misses >= MAX_APPROACH_MISSES && (hauler.trapped || unreachable(sim, building))) abandon(sim, truck, building)
 }
 
 /** Раз в тик: шахты добывают руду в свои склады, пока там есть место; что и как быстро — решает месторождение. */
@@ -320,7 +230,7 @@ export function haul(sim: Sim) {
       continue
     }
     if (world.has(entity, Path) || world.has(entity, Converting)) continue
-    const retry = onTurn(time, entity, RETRY_TICKS)
+    const retry = onTurn(time, entity, HAUL_RETRY_TICKS)
 
     if (hauler.from === NONE && hauler.to === NONE) {
       const carried = GOODS.find((resource) => amountOf(cargo, resource) > EPSILON)
@@ -436,13 +346,13 @@ export function haul(sim: Sim) {
       dropJob(sim, truck)
       continue
     }
-    // Хранилища полны — груз остаётся в кузове, грузовик пробует снова раз в RETRY_TICKS.
+    // Хранилища полны — груз остаётся в кузове, грузовик пробует снова раз в HAUL_RETRY_TICKS.
     hauler.resource = resource
     hauler.full = true
     hauler.waiting = false
     // Взятое из хранилища и ставшее ненужным едет обратно туда же: возить из одного хранилища в другое незачем.
     const from = hauler.from as Entity
-    if (from !== NONE && isStore(sim, from) && !unreachable(sim, from) && acceptsDelivery(sim, owner(sim, truck), from, resource)) {
+    if (from !== NONE && isStore(sim, from) && !unreachable(sim, from) && acceptsDelivery(sim, ownerOf(sim, truck), from, resource)) {
       hauler.to = from
       continue
     }
@@ -456,7 +366,7 @@ export function haul(sim: Sim) {
     if (hauler.to === NONE && from !== NONE && !unreachable(sim, from) && returnsTo(sim, from, resource)) hauler.to = from
     // Места нет только там, куда не подъехать, — груз ложится на землю, как у бросившего работу, см. abandon.
     // Просто полные хранилища — другое дело: груз ждёт в кузове, пока место не освободится.
-    if (hauler.to === NONE && !hauler.trapped && blockedTaker(sim, owner(sim, truck), resource)) unload(sim, truck)
+    if (hauler.to === NONE && !hauler.trapped && blockedTaker(sim, ownerOf(sim, truck), resource)) unload(sim, truck)
   }
 
   runRoutes(sim)

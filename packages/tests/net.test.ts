@@ -1,16 +1,18 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { DEFAULT_CONFIG } from '@kharos/shared/terrain'
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { DEFAULT_CONFIG, saveLand, tileBytes } from '@kharos/shared/terrain'
 import { createHost, type Host, type HostSave } from '@kharos/host'
 import { FACING, MOTION_FIELDS, POSITION, SPAN_MOST, decodeDelta, encodeDelta } from '@kharos/protocol/codec'
 import { decodeServer } from '@kharos/protocol'
+import * as saveFile from '@kharos/protocol/save'
 import type { WeaponType } from '@kharos/sim-ts/weapons'
 import { createReplica, type Replica } from '@kharos/client/net/replica'
 import { Armed, Building, Ghost, Health, Inventory, NO_PAVE, Owner, Path, Player, Position, Producer, Unit, canDeploy, createSim, creditsOf, isWalkable, paveCode, shownTo } from '@kharos/sim-ts'
 import { STARTING_CREDITS } from '@kharos/sim-ts/economy'
-import { Scan } from '@kharos/sim-ts/components'
+import { Beam, Burst, Converting, Deploys, Drop, Orders, SAVED, Scan } from '@kharos/sim-ts/components'
+import { turretsOf } from '@kharos/sim-ts/turrets'
 import { connectAll } from '@kharos/sim-ts/piping'
-import { wireOf } from '@kharos/protocol/wire'
-import type { Entity } from '@kharos/ecs'
+import { rememberedWire, wireOf } from '@kharos/protocol/wire'
+import { World, type Entity } from '@kharos/ecs'
 import { placeBuilding } from '@kharos/sim-ts/buildings'
 import { spawnUnit } from '@kharos/sim-ts/units'
 import { throughJson } from './throughJson'
@@ -45,18 +47,141 @@ function join(host: Host, id?: string, name?: string) {
   return { peer, sim: replica!, id: issued! }
 }
 
-const unitsOf = (sim: Replica, player: number) => {
+const unitsOf = (sim: Pick<Replica, 'world'>, player: number) => {
   const units: Entity[] = []
   for (const [entity] of sim.world.query(Unit)) if (sim.world.get(entity, Owner)?.player === player) units.push(entity)
   return units
 }
+
+test('реплики продолжают групповую атаку из KHRS: башни носителя теряют ушедшую в туман цель, транспорт сохраняет маршрут', async () => {
+  const initial = createSim({ size: 128, generator: { ...DEFAULT_CONFIG, blank: true } })
+  const carrier = spawnUnit(initial, 'carrier', 1, 0, 0)
+  const flak = spawnUnit(initial, 'flak', 1, 0, 4)
+  const truck = spawnUnit(initial, 'truck', 1, 0, 6)
+  const scout = spawnUnit(initial, 'truck', 1, 13, 2)
+  const enemy = spawnUnit(initial, 'truck', 2, 15, 0)
+  const guns = turretsOf(initial, carrier).filter(entity => initial.world.has(entity, Armed))
+  expect(guns).toHaveLength(3)
+
+  let host = createHost(initial, undefined, { players: { first: 1, second: 2 }, names: {} })
+  let first = join(host, 'first')
+  let second = join(host, 'second')
+  const view = { left: -12, top: -10, right: 20, bottom: 13 }
+  first.sim.view(view)
+  const advance = () => {
+    host.advance(STEP)
+    first.sim.advance(STEP)
+    second.sim.advance(STEP)
+  }
+  for (let i = 0; i < 5; i++) advance()
+  const seen = first.sim.world.get(enemy, Position)!
+  expect(seen).toBeDefined()
+  // Те же координатные приказы, которые отправляет ПКМ по полю. Третья команда — Shift+ПКМ по видимой цели.
+  first.sim.send(1, { type: 'order', units: [carrier], x: -3, y: 0 })
+  first.sim.send(1, { type: 'order', units: [flak, truck], x: -28, y: 5 })
+  first.sim.send(1, { type: 'order', units: [carrier, flak, truck], x: seen.x, y: seen.y, queue: true })
+  advance()
+  expect(first.sim.world.get(carrier, Orders)?.list[0]?.command).toMatchObject({ type: 'attack', target: enemy, visibleOnly: true })
+  for (const other of [truck, flak]) expect(first.sim.world.get(other, Orders)?.list ?? []).toBeEmpty()
+
+  const { sim: snapshot, ...players } = host.save()
+  const file = await saveFile.decodeSave(await saveFile.encodeSave(snapshot, { HOST: players }))
+  first.sim.destroy()
+  second.sim.destroy()
+  initial.destroy()
+  host = createHost(createSim(file.save), undefined, saveFile.readJson<Omit<HostSave, 'sim'>>(file.sections.get('HOST'))!)
+  first = join(host, 'first')
+  second = join(host, 'second')
+  first.sim.view(view)
+  const locked = () => guns.every(gun => first.sim.world.get(gun, Armed)?.target === enemy)
+  for (let i = 0; i < 140 && !locked(); i++) advance()
+  expect(locked()).toBe(true)
+  for (const other of [truck, flak]) expect(first.sim.world.has(other, Path)).toBe(true)
+  // Разведчик отходит, а противник уезжает по приказу второго игрока. Их координаты напрямую не правятся.
+  first.sim.send(1, { type: 'order', units: [scout], x: -25, y: 15 })
+  second.sim.send(2, { type: 'order', units: [enemy], x: 48, y: 0 })
+  for (let i = 0; i < 160 && first.sim.world.has(enemy, Unit); i++) advance()
+  expect(first.sim.world.has(enemy, Unit)).toBe(false)
+  expect(second.sim.world.has(enemy, Unit)).toBe(true)
+  for (let i = 0; i < 8 && guns.some(gun => first.sim.world.get(gun, Armed)?.target === enemy); i++) advance()
+  for (const gun of guns) {
+    expect(host.sim.world.get(gun, Armed)).toMatchObject({ target: -1, ordered: false })
+    expect(first.sim.world.get(gun, Armed)?.target).toBe(-1)
+  }
+  // За границей обзора цель меняет курс. Свой путь носителя может довести его лишь к прежней видимой точке.
+  const lastGoal = host.sim.world.get(carrier, Path)?.goalY
+  second.sim.send(2, { type: 'order', units: [enemy], x: 48, y: -25 })
+  const hiddenTargets = new Set<number>()
+  for (let i = 0; i < 60; i++) {
+    advance()
+    for (const gun of guns) hiddenTargets.add(host.sim.world.get(gun, Armed)!.target)
+  }
+  expect([...hiddenTargets]).toEqual([-1])
+  expect(second.sim.world.get(enemy, Position)!.y).toBeLessThan(-1)
+  expect(first.sim.world.has(enemy, Unit)).toBe(false)
+  expect(host.sim.world.get(carrier, Path)?.goalY ?? lastGoal).toBe(lastGoal)
+  first.sim.destroy()
+  second.sim.destroy()
+  host.sim.destroy()
+})
+
+/** Противник стреляет и меняет курс. Свой разведчик, если есть, видит его из-за пределов огня носителя. */
+function retreatAfterShot(scout: boolean) {
+  const initial = createSim({ size: 128, generator: { ...DEFAULT_CONFIG, blank: true } })
+  const carrier = spawnUnit(initial, 'carrier', 1, 0, 0)
+  const enemy = spawnUnit(initial, 'artillery', 2, 10, 0)
+  if (scout) spawnUnit(initial, 'truck', 1, 14, -3)
+  const guns = turretsOf(initial, carrier).filter(entity => initial.world.has(entity, Armed))
+  const host = createHost(initial, undefined, { players: { first: 1, second: 2 }, names: {} })
+  const first = join(host, 'first')
+  const second = join(host, 'second')
+  first.sim.view({ left: -16, top: -15, right: 18, bottom: 15 })
+  const advance = () => { host.advance(STEP); first.sim.advance(STEP); second.sim.advance(STEP) }
+  for (let i = 0; i < 4; i++) advance()
+  expect(first.sim.world.has(enemy, Unit)).toBe(scout)
+  const health = first.sim.world.get(carrier, Health)!.value
+  second.sim.send(2, { type: 'order', units: [enemy], ...second.sim.world.get(carrier, Position)! })
+  for (let i = 0; i < 100 && !host.sim.world.get(enemy, Armed)?.cooldown; i++) advance()
+  expect(host.sim.world.get(enemy, Armed)!.cooldown).toBeGreaterThan(0)
+  second.sim.send(2, { type: 'order', units: [enemy], x: 27, y: -15 })
+  let everSeen = false
+  let answered = false
+  for (let i = 0; i < 80; i++) {
+    advance()
+    everSeen ||= first.sim.world.has(enemy, Unit)
+    if (first.sim.world.get(carrier, Health)!.value < health && guns.some(gun => first.sim.world.get(gun, Armed)?.target === enemy)) answered = true
+  }
+  expect(first.sim.world.get(carrier, Health)!.value).toBeLessThan(health)
+  if (!scout) {
+    // Затем противник сам заезжает в обзор и досягаемость ракет. Башни находят его обычным поиском.
+    second.sim.send(2, { type: 'order', units: [enemy], x: 3, y: 2 })
+    let reacquired = false
+    for (let i = 0; i < 300 && !reacquired; i++) {
+      advance()
+      reacquired = first.sim.world.has(enemy, Unit) && guns.some(gun => first.sim.world.get(gun, Armed)?.target === enemy)
+    }
+    expect(reacquired).toBe(true)
+  }
+  first.sim.destroy()
+  second.sim.destroy()
+  initial.destroy()
+  return { everSeen, answered }
+}
+
+test('после попадания из тумана башни носителя не выдают в реплику цель, которую игрок не видел', () => {
+  expect(retreatAfterShot(false)).toEqual({ everSeen: false, answered: false })
+})
+
+test('после попадания от видимой разведчиком артиллерии башни носителя отвечают на огонь', () => {
+  expect(retreatAfterShot(true)).toEqual({ everSeen: true, answered: true })
+})
 
 test('клиент получает мир сразу после подключения', () => {
   const host = createHost(createSim({ generator: DEFAULT_CONFIG, size: 256 }))
   const { peer, sim } = join(host)
   sim.advance(0)
   expect(peer.player).toBe(1)
-  expect(unitsOf(sim, 1).length).toBe(unitsOf(host.sim as never, 1).length)
+  expect(unitsOf(sim, 1).length).toBe(unitsOf(host.sim, 1).length)
   expect(unitsOf(sim, 1).length).toBeGreaterThan(0)
 })
 
@@ -69,14 +194,14 @@ test('клиент получает только то, что видит: чуж
   expect(unitsOf(first.sim, 2)).toEqual([])
   // Игрок 2 подогнал юнита вплотную к юниту игрока 1.
   const [own] = unitsOf(first.sim, 1)
-  const [foe] = unitsOf(host.sim as never, 2)
-  Object.assign(host.sim.world.get(foe as never, Position)!, first.sim.world.get(own, Position)!)
+  const [foe] = unitsOf(host.sim, 2)
+  Object.assign(host.sim.world.get(foe, Position)!, first.sim.world.get(own, Position)!)
   host.advance(STEP)
   first.sim.advance(STEP)
   expect(unitsOf(first.sim, 2)).toEqual([foe])
   // Счёт чужого игрока не приходит никогда.
   expect(second.peer.player).toBe(2)
-  expect([...first.sim.world.query(Player)].map(([, player]) => player.id)).toEqual([1])
+  expect(Array.from(first.sim.world.query(Player), ([, player]) => player.id)).toEqual([1])
 })
 
 test('приказ клиента выполняет сервер, а клиент видит результат', () => {
@@ -102,7 +227,7 @@ test('приказ клиента выполняет сервер, а клиен
   }
   expect(sim.time.tick).toBe(host.sim.time.tick)
   // Место приходит округлённым до тысячной тайла, см. wire.ts.
-  const there = host.sim.world.get(unit as never, Position)!
+  const there = host.sim.world.get(unit, Position)!
   expect(sim.world.get(unit, Position)!.x).toBeCloseTo(there.x, 2)
   expect(sim.world.get(unit, Position)!.y).toBeCloseTo(there.y, 2)
   expect(Math.hypot(there.x - from.x, there.y - from.y)).toBeGreaterThan(1)
@@ -143,7 +268,7 @@ test('вернувшийся игрок получает прежние юнит
   expect(again.id).toBe(first.id)
   // Счёт приходит и вернувшемуся: кредиты на полосе — из копии мира, а не с хоста.
   again.sim.advance(0)
-  expect(creditsOf(again.sim as never, 1)).toBe(STARTING_CREDITS)
+  expect(creditsOf(again.sim, 1)).toBe(STARTING_CREDITS)
   expect(host.sim.world.size).toBe(size)
   // Чужой id хост не знает: это новый игрок со своим id.
   const stranger = join(host, 'выдуманный')
@@ -164,13 +289,60 @@ test('между тиками копия ведёт alpha, а пропавшее
   expect(() => sim.advance(STEP)).toThrow('обрыв')
 })
 
+test('запоздалая распаковка карты принадлежит только тому миру, который её запросил', async () => {
+  const welcome = { type: 'welcome' as const, step: STEP, player: 1, options: { generator: DEFAULT_CONFIG, size: 96 } }
+  const replica = createReplica(welcome, () => {}, () => {})
+  const world = replica.world
+  const pending = new Map<Uint8Array, Promise<Uint8Array<ArrayBuffer>>>()
+  const original = saveFile.inflate
+  const inflate = spyOn(saveFile, 'inflate').mockImplementation(data => pending.get(data) ?? original(data))
+  const receive = () => {
+    const data = new Uint8Array()
+    const request = Promise.withResolvers<Uint8Array<ArrayBuffer>>()
+    pending.set(data, request.promise)
+    replica.receive({ type: 'land', data })
+    return request
+  }
+  try {
+    const old = receive()
+    replica.receive({ ...welcome, player: 2, step: 0.1, options: { ...welcome.options, height: 48 }, editor: true, keep: true })
+    const bytes = new Uint8Array(saveLand(replica.land))
+    const current = receive()
+    replica.receive({ type: 'tiles', edits: [0, 0, 1, 2, 0, 4] })
+    current.resolve(bytes)
+    old.reject(new Error('Старое сжатие'))
+    await Promise.allSettled([current.promise, old.promise])
+    expect(replica.advance(0)).toBe(0)
+    expect(replica.world).toBe(world)
+    expect(replica).toMatchObject({ generation: 1, editor: true, kept: true, time: { step: 0.1 }, bounds: { top: -24, bottom: 24 } })
+    expect(tileBytes(replica.land, 0, 0)).toEqual([1, 2, 0, 4])
+
+    replica.receive(welcome)
+    const failed = receive()
+    failed.reject(new Error('Ошибка текущего мира'))
+    await Promise.allSettled([failed.promise])
+    expect(() => replica.advance(0)).toThrow('Ошибка текущего мира')
+    replica.receive(welcome)
+    expect(replica.advance(0)).toBe(0)
+    const closing = receive()
+    const beforeClose = replica.land
+    replica.destroy()
+    closing.resolve(bytes)
+    await closing.promise
+    expect(replica.land).toBe(beforeClose)
+  } finally {
+    replica.destroy()
+    inflate.mockRestore()
+  }
+})
+
 test('чужое здание, ушедшее в туман, остаётся призраком, пока место не увидят снова', () => {
   const host = createHost(createSim({ generator: DEFAULT_CONFIG, size: 256 }))
   const first = join(host)
   join(host)
   host.advance(STEP)
   // Все юниты игрока 1 ходят вместе: сдвинуть его глаза — значит сдвинуть их всех.
-  const eyes = unitsOf(host.sim as never, 1).map((entity) => host.sim.world.get(entity as never, Position)!)
+  const eyes = unitsOf(host.sim, 1).map((entity) => host.sim.world.get(entity, Position)!)
   const shift = (dx: number) => eyes.forEach((position) => (position.x += dx))
   const { x, y } = eyes[0]
   const yard = placeBuilding(host.sim.world, 'khariteVault', Math.floor(x) + 2, Math.floor(y), 2)
@@ -192,7 +364,7 @@ test('чужое здание, ушедшее в туман, остаётся п
   expect(first.sim.world.has(yard, Ghost)).toBe(true)
 
   // Здание снесли в тумане: клиент узнаёт об этом, только вернувшись.
-  host.sim.world.destroy(yard as never)
+  host.sim.world.destroy(yard)
   step()
   expect(first.sim.world.has(yard, Ghost)).toBe(true)
   shift(60)
@@ -205,7 +377,7 @@ test('хост забывает призрак, когда место снова
   join(host)
   join(host)
   host.advance(STEP)
-  const eyes = unitsOf(host.sim as never, 1).map((entity) => host.sim.world.get(entity as never, Position)!)
+  const eyes = unitsOf(host.sim, 1).map((entity) => host.sim.world.get(entity, Position)!)
   const shift = (dx: number) => eyes.forEach((position) => (position.x += dx))
   const { x, y } = eyes[0]
   const yard = placeBuilding(host.sim.world, 'khariteVault', Math.floor(x) + 2, Math.floor(y), 2)
@@ -228,7 +400,7 @@ test('вернувшийся игрок видит призраками чужи
   const first = join(host)
   join(host)
   host.advance(STEP)
-  const eyes = unitsOf(host.sim as never, 1).map((entity) => host.sim.world.get(entity as never, Position)!)
+  const eyes = unitsOf(host.sim, 1).map((entity) => host.sim.world.get(entity, Position)!)
   const shift = (dx: number) => eyes.forEach((position) => (position.x += dx))
   const { x, y } = eyes[0]
   const yard = placeBuilding(host.sim.world, 'khariteVault', Math.floor(x) + 2, Math.floor(y), 2)
@@ -247,7 +419,7 @@ test('вернувшийся игрок видит призраками чужи
   expect(again.sim.world.get(yard, Building)?.type).toBe('khariteVault')
   expect(again.sim.world.get(yard, Position)).toEqual({ x: Math.floor(x) + 2, y: Math.floor(y) })
   // Чужой склад — тайна хозяина и в памяти.
-  expect(host.sim.world.has(yard as never, Inventory)).toBe(true)
+  expect(host.sim.world.has(yard, Inventory)).toBe(true)
   expect(again.sim.world.has(yard, Inventory)).toBe(false)
   again.peer.leave()
 
@@ -257,7 +429,7 @@ test('вернувшийся игрок видит призраками чужи
   expect(restarted.sim.world.has(yard, Ghost)).toBe(true)
 
   // Здание снесли, и юниты игрока увидели пустое место, пока его самого не было: призрака больше нет.
-  host.sim.world.destroy(yard as never)
+  host.sim.world.destroy(yard)
   settle()
   const absent = join(host, first.id)
   absent.sim.advance(0)
@@ -329,8 +501,8 @@ test('мир клиента, собранный из изменений, сов�
   first.sim.advance(0)
   second.sim.advance(0)
   // Юниты обоих едут навстречу друг другу: появляются в обзоре, двигаются, уходят, стреляют.
-  const target = host.sim.world.get(unitsOf(host.sim as never, 2)[0]! as never, Position)!
-  const start = host.sim.world.get(unitsOf(host.sim as never, 1)[0]! as never, Position)!
+  const target = host.sim.world.get(unitsOf(host.sim, 2)[0]!, Position)!
+  const start = host.sim.world.get(unitsOf(host.sim, 1)[0]!, Position)!
   first.sim.send(1, { type: 'move', units: unitsOf(first.sim, 1), x: Math.floor(target.x), y: Math.floor(target.y) })
   second.sim.send(2, { type: 'move', units: unitsOf(second.sim, 2), x: Math.floor(start.x), y: Math.floor(start.y) })
   // Сравнивается то, что уходит в сеть: хост шлёт не все поля и округляет дробные, см. wire.ts.
@@ -344,7 +516,7 @@ test('мир клиента, собранный из изменений, сов�
       })
       .filter(([, data]) => Object.keys(data).length > 1 || (data as { motion?: unknown }).motion)
   const seen = (sim: Replica, player = 1) => wired(sim.world, player, (entity) => !sim.world.has(entity, Ghost))
-  const truth = (player: number) => wired(host.sim.world as never, player, (entity) => shownTo(host.sim, player, entity as never))
+  const truth = (player: number) => wired(host.sim.world, player, (entity) => shownTo(host.sim, player, entity))
   for (let tick = 1; tick <= 600; tick++) {
     host.advance(STEP)
     // Первый клиент применяет каждое изменение, второй — пачками по несколько.
@@ -360,24 +532,74 @@ test('сдавшийся на сервере начинает заново: но
   const host = createHost(createSim({ generator: DEFAULT_CONFIG, size: 256 }))
   const { peer, sim } = join(host)
   host.advance(STEP)
-  const before = unitsOf(host.sim as never, 1).length
+  const before = unitsOf(host.sim, 1).length
   // Не проигравший заново не начинает.
   sim.respawn()
   host.advance(STEP)
-  expect(unitsOf(host.sim as never, 1).length).toBe(before)
+  expect(unitsOf(host.sim, 1).length).toBe(before)
   sim.send(1, { type: 'surrender' })
   for (let i = 0; i < 8 / STEP; i++) host.advance(STEP)
-  expect(unitsOf(host.sim as never, 1).length).toBe(0)
+  expect(unitsOf(host.sim, 1).length).toBe(0)
   const generation = sim.generation
   sim.respawn()
   host.advance(STEP)
-  expect(unitsOf(host.sim as never, 1).length).toBe(before)
+  expect(unitsOf(host.sim, 1).length).toBe(before)
   expect(peer.player).toBe(1)
   sim.advance(STEP)
   // Клиент получил новое приветствие: туман и камера — как в новом мире, а юниты нового набора у него есть.
   expect(sim.generation).toBe(generation + 1)
   expect(unitsOf(sim, 1).length).toBe(before)
-  expect(creditsOf(sim as never, 1)).toBe(STARTING_CREDITS)
+  expect(creditsOf(sim, 1)).toBe(STARTING_CREDITS)
+})
+
+test('набор компонентов видимой чужой сущности меняется только при пересмотре сетевых прав', () => {
+  const world = new World()
+  const exposed = []
+  const missingForOwner = []
+  for (const component of SAVED) {
+    const entity = world.spawn(component)
+    if (component === Owner) world.set(entity, Owner, { player: 1 })
+    else world.add(entity, Owner({ player: 1 }))
+    if (!wireOf(world, entity, 1, 0).parts.has(component.key)) missingForOwner.push(component.key)
+    if (wireOf(world, entity, 2, 0).parts.has(component.key)) exposed.push(component.key)
+  }
+  // Новый сохраняемый компонент требует решения, кому его показывать. Положение идёт двоичным кадром.
+  expect(missingForOwner).toEqual([Position.key, Burst.key])
+  // Движение и путь проверяются отдельно. Новую публичную проекцию нужно оценить с точки зрения тумана войны.
+  expect(exposed.sort()).toEqual([
+    'Armed', 'Attached', 'Batch', 'Beam', 'Blast', 'Building', 'Busy', 'Carrier', 'Chaser', 'Converting',
+    'Deposit', 'Dig', 'Doomed', 'Drop', 'Gate', 'Glare', 'Health', 'Mark', 'Missile', 'Off', 'Owner',
+    'Pave', 'Player', 'Research', 'Shield', 'Shot', 'Silo', 'Site', 'Turret', 'Unit', 'Upgrade',
+  ])
+})
+
+test('реплика и память о здании показывают только объявленные поля видимых компонентов', () => {
+  const world = new World()
+  const link = { target: 7, pulling: true, resource: 'metal' as const }
+  const futureLink = { ...link, nextTarget: 42 }
+  const entity = world.spawn(Owner({ player: 1 }), Building(), Health(), Beam({ links: [futureLink] }))
+  Object.assign(world.get(entity, Health)!, { nextRepair: 42 })
+  const memory = JSON.stringify({ Owner: world.get(entity, Owner), Building: world.get(entity, Building), Health: world.get(entity, Health), Beam: world.get(entity, Beam) })
+  const live = Object.fromEntries([...wireOf(world, entity, 2, 0).parts].map(([key, json]) => [key, JSON.parse(json)]))
+  for (const seen of [live, rememberedWire(memory, 2, [], 0)]) {
+    expect(seen.Health).toEqual({ value: 1, max: 1, repairable: true, regen: 0 })
+    expect(seen.Beam).toMatchObject({ links: [link] })
+    expect(seen.Beam).not.toHaveProperty('links.0.nextTarget')
+  }
+})
+
+test('противник видит место начавшегося развёртывания и содержимое ящика', () => {
+  const world = new World()
+  const entity = world.spawn(Owner({ player: 1 }), Inventory({ items: { metal: 5 } }), Deploys({ x: 7, y: 8 }))
+  const seen = () => wireOf(world, entity, 2, 0).parts
+  expect(seen().has(Deploys.key)).toBe(false)
+  expect(seen().has(Inventory.key)).toBe(false)
+  world.add(entity, Converting())
+  world.add(entity, Drop)
+  expect(JSON.parse(seen().get(Deploys.key)!)).toEqual({ x: 7, y: 8, misses: 0 })
+  expect(JSON.parse(seen().get(Inventory.key)!).items).toEqual({ metal: 5 })
+  const neutral = world.spawn(Drop, Inventory({ items: { metal: 9 } }))
+  for (const player of [1, 2]) expect(JSON.parse(wireOf(world, neutral, player, 0).parts.get(Inventory.key)!).items).toEqual({ metal: 9 })
 })
 
 test('склад, очередь производства и цель стрелка видны только хозяину', () => {
@@ -387,17 +609,17 @@ test('склад, очередь производства и цель стрел
   host.advance(STEP)
   first.sim.advance(STEP)
   second.sim.advance(STEP)
-  const mcv = unitsOf(host.sim as never, 1).find((entity) => host.sim.world.get(entity as never, Unit)!.type === 'mcv')!
+  const mcv = unitsOf(host.sim, 1).find((entity) => host.sim.world.get(entity, Unit)!.type === 'mcv')!
   // Свой MCV — с очередью производства, чужой — без неё; сам юнит виден обоим.
-  expect(first.sim.world.has(mcv as never, Producer)).toBe(true)
-  expect(second.sim.world.has(mcv as never, Unit)).toBe(true)
-  expect(second.sim.world.has(mcv as never, Producer)).toBe(false)
+  expect(first.sim.world.has(mcv, Producer)).toBe(true)
+  expect(second.sim.world.has(mcv, Unit)).toBe(true)
+  expect(second.sim.world.has(mcv, Producer)).toBe(false)
 
   // В кого целится стрелок, знает только хозяин.
-  const soldier = unitsOf(host.sim as never, 1).find((entity) => host.sim.world.get(entity as never, Unit)!.type === 'infantry')!
-  const enemy = unitsOf(host.sim as never, 2)[0]!
-  host.sim.world.get(soldier as never, Armed)!.target = enemy
-  const armedFor = (player: number) => JSON.parse(wireOf(host.sim.world as never, soldier as never, player, 0).parts.get(Armed.key)!)
+  const soldier = unitsOf(host.sim, 1).find((entity) => host.sim.world.get(entity, Unit)!.type === 'infantry')!
+  const enemy = unitsOf(host.sim, 2)[0]!
+  host.sim.world.get(soldier, Armed)!.target = enemy
+  const armedFor = (player: number) => JSON.parse(wireOf(host.sim.world, soldier, player, 0).parts.get(Armed.key)!)
   expect(armedFor(1).target).toBe(enemy)
   expect(armedFor(2)).not.toHaveProperty('target')
 })
@@ -408,14 +630,14 @@ test('цель приказа выбирает сервер по точке: а�
   const first = join(host)
   join(host)
   const { world } = host.sim
-  const at = (entity: number) => world.get(entity as never, Position)!
-  const [own] = unitsOf(host.sim as never, 1)
-  const [far] = unitsOf(host.sim as never, 2)
+  const at = (entity: Entity) => world.get(entity, Position)!
+  const [own] = unitsOf(host.sim, 1)
+  const [far] = unitsOf(host.sim, 2)
   const gunner = spawnUnit(host.sim, 'infantry', 1, at(own).x, at(own).y)
   const armed = () => world.get(gunner, Armed)!
   const command = (value: object) => first.peer.receive(JSON.stringify({ type: 'command', command: value }))
   host.advance(STEP)
-  expect(host.sim.vision.seesEntity(1, far as never)).toBe(false)
+  expect(host.sim.vision.seesEntity(1, far)).toBe(false)
   // По номеру врага, которого игрок не видит, приказать нельзя.
   command({ type: 'attack', units: [gunner], target: far })
   host.advance(STEP)
@@ -639,7 +861,7 @@ test('вспышки радара видит только хозяин: его �
   const first = join(host)
   const second = join(host)
   const { world } = host.sim
-  const at = world.get(unitsOf(host.sim as never, 1)[0]! as never, Position)!
+  const at = world.get(unitsOf(host.sim, 1)[0]!, Position)!
   const x = Math.floor(at.x)
   const y = Math.floor(at.y)
   placeBuilding(world, 'command', x, y + 3, 1)
@@ -663,8 +885,8 @@ test('вспышки радара видит только хозяин: его �
   expect(first.sim.world.get(radar, Scan)).toMatchObject({ x: flash!.x, y: flash!.y, tick: flash!.tick })
   expect(first.sim.vision.sees(1, flash!.x, flash!.y)).toBe(true)
   // Куда смотрит чужой радар, сосед не знает, даже видя сам радар.
-  expect(wireOf(world as never, radar as never, 2, 0).parts.has(Scan.key)).toBe(false)
-  expect(wireOf(world as never, radar as never, 1, 0).parts.has(Scan.key)).toBe(true)
+  expect(wireOf(world, radar, 2, 0).parts.has(Scan.key)).toBe(false)
+  expect(wireOf(world, radar, 1, 0).parts.has(Scan.key)).toBe(true)
 })
 
 test('новый игрок появляется там, где MCV сразу развернётся', () => {

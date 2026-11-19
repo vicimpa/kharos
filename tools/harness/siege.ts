@@ -236,7 +236,7 @@ function row(squad: Squad, cost: number, result: Result, guard: Guard): (string 
 }
 
 /** Печатает таблицу штурмов и выводы по числам. */
-export function printSieges() {
+export function runSiege() {
   console.log('\nШтурм узла обороны: кольцо стен 7×7, внутри стрелковая, ракетная и пушечная турели')
   console.log(`  атакующие встают в ${GAP} тайлах и бьют в стену, после пролома — в турели; винтокрылы летят через стену`)
   const all = outcomes()
@@ -253,9 +253,4 @@ export function printSieges() {
     if (item.bare.killed === 3 && item.bare.breach === 0) console.log(`  ${item.squad.name}: турели снесены, не тронув стены`)
     else if (item.bare.breach > 0 && item.bare.killed === 0) console.log(`  ${item.squad.name}: стену пробили за ${clock(item.bare.breach)}, но турели устояли`)
   }
-}
-
-/** Раздел целиком. */
-export function runSiege() {
-  printSieges()
 }

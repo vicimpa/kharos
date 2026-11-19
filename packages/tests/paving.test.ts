@@ -3,7 +3,7 @@ import type { Entity } from '@kharos/ecs'
 import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
 import { Terrain, isCliffFoot, terrainAt } from '@kharos/shared/terrain'
 import {
-  BRIDGE_COST, Building, Path, CORE, FOUNDATION_COST, Owner, Pave, Position, ROAD_COST, ROAD_SPEED, Site, Unit,
+  BRIDGE_COST, Building, Path, CORE, FOUNDATION_COST, NO_PAVE, Owner, Pave, Position, ROAD_COST, ROAD_SPEED, Site, Unit,
   FOUNDATION_SPEED, buildSpeed, canBuild, canPave, canPlace, createSim, creditsOf, isPaved, paveCode, paveOwnerAt, spawnStartingUnits, type Sim,
 } from '@kharos/sim-ts'
 import { orderMove, spawnUnit, terrainSpeed } from '@kharos/sim-ts/units'
@@ -314,4 +314,28 @@ test('на дороге не строят: она для транспорта; �
   sim.send(1, { type: 'pave', kind: 'road', tiles: [at.x, at.y], builders })
   seconds(sim, 15)
   expect(isPaved(sim, 'road', at.x, at.y)).toBe(true)
+})
+
+test('один приказ снимает всю выбранную полосу, продолжает начатое и сохраняет чужую дорогу', () => {
+  const sim = createSim({ generator: { ...DEFAULT_SETTINGS.generator, blank: true }, size: 64, rules: { techTree: false } })
+  const builder = spawnUnit(sim, 'builder', 1, 4, 5)
+  for (const x of [0, 1, 4]) lay(sim, 'road', x, 0)
+  lay(sim, 'foundation', 3, 0)
+  sim.paving.lay(2, 0, paveCode('road', 2))
+
+  sim.send(1, { type: 'unpave', tiles: [0, 0], builders: [builder] })
+  sim.advance(TICK)
+  const first = sim.paving.at(0, 0)
+  expect(first).toBeDefined()
+  // Первая работа уже идёт. В полосе есть повтор, пустой тайл, фундамент и дорога другого игрока.
+  sim.send(1, { type: 'unpave', tiles: [0, 0, 1, 0, 2, 0, 3, 0, 3, 0, 4, 0, 5, 0], builders: [builder] })
+  sim.advance(TICK)
+  expect(sim.paving.at(0, 0)).toBe(first)
+  expect(sim.world.count(Pave)).toBe(4)
+  for (const game of [sim, createSim(throughJson(sim.save()))]) {
+    seconds(game, 30)
+    for (const x of [0, 1, 3, 4, 5]) expect(game.paving.laid(x, 0)).toBe(NO_PAVE)
+    expect(game.paving.laid(2, 0)).toBe(paveCode('road', 2))
+    expect(game.world.count(Pave)).toBe(0)
+  }
 })

@@ -1,5 +1,4 @@
-#version 300 es
-precision highp float;
+// Константы тайлов и окна текстуры задаёт mapShader.ts.
 
 in vec2 vUV;
 out vec4 finalColor;
@@ -13,27 +12,6 @@ uniform float uTime; // уже ступенями: анимация болот �
 uniform float uPixel; // тайлов мира на физический пиксель экрана
 uniform float uSamples; // сколько точек усредняется в пикселе издалека: 4, 2 или 1 — настройка графики
 uniform vec3 uDunes; // порог полей барханов в эрге, в красных пустошах и их отступ от других зон
-
-const int SWAMP = 0;
-const int SAND = 1;
-const int ROCK = 2;
-const int MOUNTAIN = 3;
-
-// Размер окна в тайлах (степень двойки). Координаты в шейдере живут по модулю WINDOW,
-// поэтому точности float хватает на любом удалении от начала мира.
-const int WINDOW = 512;
-const float PERIOD = float(WINDOW);
-
-// Сколько «пикселей» пиксель-арта приходится на сторону тайла. Должно совпадать с размером тайла у спрайтов.
-const float TEXELS_PER_TILE = 16.0;
-// Когда тексель становится мельче стольких пикселей экрана, включается сглаживание: иначе сетка текселей
-// спорит с сеткой экрана и даёт рябь.
-const float SMOOTH_BELOW_PIXELS = 2.0;
-
-const int ERG = 0;
-const int SALT_FLATS = 1;
-const int RED_WASTES = 2;
-const int MARSH = 3;
 
 // Палитры от тёмного к светлому, по пять цветов на биом: эрг, солончаки, красные пустоши, топи.
 // Цвета не смешиваются: каждый тексель получает ровно один цвет из набора.
@@ -141,15 +119,12 @@ vec3 zones(vec2 p, vec2 warp) {
   );
 }
 
-// Совпадает с DUNE_SHIFT и Dunes в terrain.ts: барханы песчаного тайла — природные, убраны или насыпаны кистью.
-const int DUNE_SHIFT = 5;
-
 // Поправка поля барханов от тайла: убранные гасят его, насыпанные поднимают выше любого порога.
 float duneBias(ivec2 cell) {
   vec4 data = tile(cell);
   if (int(data.r * 255.0 + 0.5) != SAND) return 0.0;
   int mode = (int(data.a * 255.0 + 0.5) >> DUNE_SHIFT) & 3;
-  return mode == 1 ? -3.0 : mode == 2 ? 1.5 : 0.0;
+  return mode == DUNE_NONE ? -3.0 : mode == DUNE_MANY ? 1.5 : 0.0;
 }
 
 // Поправка в точке: плавно между четырьмя ближайшими тайлами, чтобы край насыпанного поля не шёл по сетке.
@@ -227,11 +202,6 @@ int speck(vec2 p, float scale, float density) {
   return delta.x + delta.y < 0.0 ? 1 : 2;
 }
 
-// Совпадает с PEAK_RADIUS_SCALE в terrain.ts.
-const float PEAK_RADIUS_SCALE = 4.0;
-// На сколько тайлов вокруг искать вершины. Должно быть не меньше PEAK_MAX_RADIUS из terrain.ts.
-const int PEAK_SEARCH = 2;
-
 // Горы в духе Dune II: круглые холмы с лучами от центра, светлые со стороны света и тёмные с обратной.
 // Вершины различаются размером, числом лучей, крутизной и кратером, а соседние срастаются в двойные и тройные.
 // Возвращает индекс цвета в палитре гор или -1, если в этом текселе горы нет.
@@ -287,10 +257,6 @@ int peakShade(vec2 p, float grain, float dither) {
   return bestHeight > 0.0 ? shade(value, dither) : -1;
 }
 
-// Совпадает с CLIFF_BIT в terrain.ts: в байте рельефа два младших бита — ярус, этот — обрывистая кромка.
-const int CLIFF_BIT = 4;
-
-
 // Рельеф тайла: ярус и обрывистость кромки. У гор байт занят вершиной — их ярус считается неизвестным (-1).
 ivec2 relief(ivec2 cell) {
   vec4 data = tile(cell);
@@ -324,10 +290,6 @@ vec2 height(vec2 q) {
 }
 
 float level(float h) { return floor(h + 0.5); }
-
-// Совпадает с STEP_BIT в terrain.ts: рядом с тайлом есть перепад ярусов. Его считает генератор, чтобы шейдер
-// не искал обрывы там, где их нет, — а это почти вся карта.
-const int STEP_BIT = 8;
 
 // Ярус, если вокруг тайла перепадов нет, иначе -1. У гор — тоже -1: их байт рельефа занят вершиной.
 int flatTier(ivec2 cell) {
@@ -430,7 +392,7 @@ vec3 terrainColor(vec2 worldP, float detail, vec4 wall) {
     color = rockColor(biome, shade(value, dither));
   } else if (swamp > 0.5) {
     // Анимация шагами, как покадровая.
-    float time = floor(uTime * 5.0) / 5.0;
+    float time = uTime;
     float ripple = noise(p + vec2(time * 0.12, time * 0.07), vec2(2.5)) * 0.6
       + noise(p - vec2(time * 0.15, 0.0), vec2(6.0)) * 0.4;
     float scum = smoothstep(0.5, 0.62, coarse);

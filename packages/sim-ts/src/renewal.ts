@@ -15,7 +15,7 @@ import type { Sim } from './sim'
  */
 
 /** Стоит ли на месторождении шахта — готовая или строящаяся, чья угодно. */
-export function hasMine(sim: Sim, spot: DepositSpot) {
+function hasMine(sim: Sim, spot: DepositSpot) {
   for (let y = spot.y; y < spot.y + DEPOSIT_SIZE; y++) {
     for (let x = spot.x; x < spot.x + DEPOSIT_SIZE; x++) {
       const building = sim.occupancy.at(x, y)

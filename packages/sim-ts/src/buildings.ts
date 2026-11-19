@@ -1,170 +1,17 @@
 import type { Entity, World } from '@kharos/ecs'
-import buildings from '@kharos/base/buildings.json'
+import { BUILDABLE, BUILDINGS, BUILDING_TYPES, buildingSpec, type BuildingSpec, type BuildingType } from './buildingTypes'
 import { Terrain, isBuildable, isCliffFoot, terrainAt, tileKey } from '@kharos/shared/terrain'
 import { isOwn } from './common'
 import { Accumulator, Assembly, Building, Gate, Health, Interceptor, Inventory, Reactor, Repair, Owner, Position, Producer, Shield, Silo, Site, Wanted } from './components'
-import { equipStorage, type BeamSpec } from './inventory'
-import type { Amounts, Good, Ore, Product } from './resources'
+import { equipStorage } from './storage'
+import type { Amounts, Good, Product } from './resources'
 import type { Sim } from './sim'
-import { mountTurrets, type MountSpec } from './turrets'
+import { mountTurrets } from './turrets'
 import { isPaved, isRoadway } from './paved'
 import { hasResearch, type Topic } from './topics'
 import { TRACE_CELL } from './traces'
-import type { UnitType } from './units'
 
-/** Что симуляция знает о виде здания. Как оно выглядит, знает клиент: см. game/buildings/buildingArt.ts. */
-export interface BuildingSpec {
-  /** Сколько тайлов здание занимает на земле. */
-  width: number
-  height: number
-  /** Цена в кредитах. Из неё же считается время стройки: см. BUILD_RATE. */
-  cost: number
-  /**
-   * Радиус собственной зоны строительства в тайлах от центра здания. Такое здание начинает зону само,
-   * и ставить его можно вне своих зон; остальные здания только расширяют зону, в которой стоят.
-   */
-  zone?: number
-  /** На сколько тайлов расширяет зону готовое здание; без поля — общий EXPAND_RADIUS, 0 — не расширяет. */
-  expand?: number
-  /** Оборонительную постройку можно ставить на песок, где она получает только SAND_DURABILITY прочности. */
-  defense?: boolean
-  /** Абсолютная прочность; без поля считается из цены здания, см. buildingHp в combat.ts. */
-  hp?: number
-  /** Турели на здании: каждая — отдельная прикреплённая сущность, см. turrets.ts. */
-  mounts?: MountSpec[]
-  /** Сколько тайлов от центра видит готовое здание; без поля — на BUILDING_SIGHT от края. См. vision.ts. */
-  sight?: number
-  /** Ворота: открыты, пока рядом нет чужих, см. gates.ts. */
-  gate?: boolean
-  /** На сколько тайлов от центра здание разведывает вспышками, см. radar.ts; с уровнем радиус растёт. */
-  scan?: number
-  /** Энергия: больше нуля — вырабатывает, меньше — потребляет. */
-  power?: number
-  /**
-   * Добывает из месторождения под собой в свой склад, пока там есть место. Что и как быстро — решает
-   * месторождение, см. DEPOSIT_KINDS. Ставится только на месторождение.
-   */
-  extract?: boolean
-  /** Материалы на стройку вдобавок к кредитам: их привозят на площадку грузовики из хранилищ зоны. */
-  materials?: Amounts
-  /** Склад: сколько груза помещается в здании. См. inventory.ts. */
-  inventory?: number
-  /** Какой груз принимает склад здания: без поля — любой. Хранилищам кладут готовое, переработке — руду. */
-  accepts?: readonly Good[]
-  /** Предел по каждому виду груза вдобавок к общему объёму склада: см. roomFor. */
-  limits?: Amounts
-  /** Склад здания — хранилище: в него свозят готовое, из него берут на нужды зоны и на продажу. */
-  stores?: boolean
-  /**
-   * Перерабатывает эту руду из своего склада в её ресурс со скоростью REFINE_RATE. Принимает руду от шахт,
-   * а готовое отдаёт по общим заявкам. На каждую руду — своё здание. См. refining.ts.
-   */
-  refines?: Ore
-  /**
-   * Завод изделия: собирает его из ресурсов своего склада по рецепту. Новый завод стоит выключенным, пока игрок
-   * его не включит. Сырьё заказывает у своей зоны, готовое отдаёт по заявкам и вывозит в хранилища. См. assembly.ts.
-   */
-  assembles?: Product
-  /**
-   * Турели здания стреляют боеприпасами с его склада: каждый выстрел тратит WeaponSpec.ammo, пустой склад —
-   * турель молчит. Склад здание заказывает у зоны само; достроенное стоит пустым, пока не подвезут.
-   */
-  ammo?: boolean
-  /** Транспортный луч: им здание отдаёт ресурсы со своего склада или забирает на него. См. inventory.ts. */
-  beam?: BeamSpec
-  /**
-   * Станция поставки: держит на складе груз машин снабжения и своим лучом грузит их, когда они рядом. Склад заказывает
-   * у зоны сама, как турель патроны; по общим заявкам не отдаёт — это запас армии. См. supply.ts.
-   */
-  depot?: boolean
-  /**
-   * Аэродром: над ним авиация пополняет магазины из хранилищ его сети. В кругах сети, но не над аэродромом, ей
-   * не пополниться — пустая летит сюда или к машине снабжения. См. supply.ts.
-   */
-  rearms?: boolean
-  /**
-   * Станция запроса: держит у себя то, что заказал игрок (Wanted), — грузовики и трубы довозят недостающее, лишнее
-   * увозят в хранилища. Отдаёт запас нуждам своей сети, как хранилище, но не другим станциям. См. logistics.ts.
-   */
-  requester?: boolean
-  /** Через это здание продают ресурсы: грузовики свозят их сюда из хранилищ его зоны, см. trade.ts. */
-  trades?: boolean
-  /** Каких юнитов здание производит, когда достроено. Потребитель энергии при её нехватке производит медленнее. */
-  produces?: UnitType[]
-  /** Доход в кредитах в секунду. У потребителя энергии он падает вместе с её нехваткой. */
-  income?: number
-  /**
-   * Таким зданиям тесно в одной зоне: каждое следующее просит на одну норму энергии больше предыдущего.
-   * Поэтому отдача от них падает, и ставить их без счёта невыгодно.
-   */
-  crowding?: boolean
-  /**
-   * Готовое здание чинит повреждённые свои здания и юниты в этом радиусе, в тайлах от своего центра до края цели,
-   * а пехоте там помогает поправляться быстрее (STATION_REGEN). Не строит. Работает с долей энергии своей зоны.
-   */
-  repair?: number
-  /**
-   * Труба сети: наземная (surface) связывает соседние по стороне трубы и здания; колодец (well) — ещё и с ближайшим
-   * своим колодцем по прямой не дальше UNDERGROUND_REACH, подземным отрезком. См. zones.ts и pipes.ts.
-   */
-  pipe?: 'surface' | 'well'
-  /** Здание не подключается к сети труб: стене нечего брать и отдавать. */
-  isolated?: boolean
-  /** Здание ведёт исследования, см. research.ts. */
-  researches?: boolean
-  /** Генератор щита: радиус купола от центра, ёмкость в единицах прочности и рост в секунду при полной энергии (shields.ts). */
-  shield?: { radius: number; capacity: number; regen: number }
-  /**
-   * Накопитель энергии: копит излишек выработки своей зоны и отдаёт его, когда энергии не хватает. capacity — сколько
-   * держит, в единицах энергии на секунду; rate — сколько энергии в секунду берёт или отдаёт. См. storeEnergy в income.ts.
-   */
-  battery?: { capacity: number; rate: number }
-  /**
-   * Реактор: вырабатывает power, только пока горит стержень, — один на seconds секунд, пока включён, выключенный
-   * не жжёт. Стержни держит на своём складе и заказывает у зоны сам, как турель патроны. См. reactors.ts.
-   */
-  burns?: { good: Product; seconds: number }
-  /**
-   * Разрушенное с топливом внутри взрывается: урон damage в центре до нуля на краю radius, по всем без разбора.
-   * Разбор строителями не взрывает. См. meltdown в reactors.ts.
-   */
-  meltdown?: { radius: number; damage: number }
-  /**
-   * Ракетная шахта: собирает боеголовку — cost кредитов и materials из сети, seconds секунд при полной энергии — и пускает
-   * её в любую точку карты через launch секунд после приказа. Ракета летит speed тайлов в секунду; взрыв blast — урон
-   * damage до core тайлов от точки удара, к radius спадает до нуля. См. silos.ts.
-   */
-  warhead?: {
-    cost: number
-    materials: Amounts
-    seconds: number
-    launch: number
-    speed: number
-    blast: { radius: number; core: number; damage: number }
-  }
-  /**
-   * Перехватчик: собирает ракеты-перехватчики по одной — cost кредитов и materials из сети, seconds секунд при полной
-   * энергии — сам, пока их меньше capacity. Каждая сбивает одну чужую ядерную ракету, чья точка удара не дальше radius
-   * тайлов от его центра, когда та входит в этот круг; ракета-перехватчик летит speed тайлов в секунду. См. silos.ts.
-   */
-  intercept?: { radius: number; cost: number; materials: Amounts; seconds: number; speed: number; capacity: number }
-  /**
-   * Дерево технологий: здание появляется в списке строителя, когда у игрока стоят готовыми все здания из этого списка.
-   * Снесли нужное — новое такое не заложить, пока его не восстановят; построенное остаётся. Главное здание строители
-   * не ставят: его привозит MCV. Покрытия доступны всегда. Строки (BuildingType); имена сверяет тест.
-   */
-  requires?: readonly string[]
-  /**
-   * Исследование (Topic), которое открывает здание вдобавок к requires: без него строители его не ставят. Переработку
-   * открывает исследование её руды, цех — его изделия, армию — свои темы; шахту, космопорт и накопитель — открытия.
-   * Трубы и колодцы строители в меню не берут, их тянут: темы проверяет протяжка, см. pipeStroke.
-   */
-  research?: string
-  /** Место в меню строителя: без поля строители это здание не возводят. См. BUILDABLE. */
-  menu?: number
-  /** Пояснение к записи для того, кто правит данные; игре не нужно. */
-  about?: string
-}
+export { BUILDABLE, BUILDINGS, BUILDING_TYPES, CORE, buildingSpec, type BuildingSpec, type BuildingType } from './buildingTypes'
 
 /** На сколько тайлов от своего центра расширяет зону готовая труба или колодец. */
 export const PIPE_REACH = 3
@@ -180,25 +27,16 @@ export const BUILD_RATE = 20
 /** Доля обычной прочности у оборонительной постройки на песке. */
 export const SAND_DURABILITY = 0.7
 
-/**
- * Виды зданий — данные мода base (packages/base/data/buildings.json). Там же у каждого вида дерево технологий
- * (requires), открывающее его исследование (research) и место в меню строителя (menu).
- */
-export const BUILDINGS = buildings as Record<keyof typeof buildings, BuildingSpec>
-
-export type BuildingType = keyof typeof BUILDINGS
-/** Описание вида здания со всеми необязательными полями. */
-export const buildingSpec = (type: BuildingType): BuildingSpec => BUILDINGS[type]
-/** Главное здание — Settlement Core: в него разворачивается MCV. */
-export const CORE: BuildingType = 'command'
-export const BUILDING_TYPES = Object.keys(BUILDINGS) as BuildingType[]
-/** Что возводят строители, в порядке меню (BuildingSpec.menu). Остальные здания появятся вместе с тем, для чего они нужны. */
-export const BUILDABLE: BuildingType[] = BUILDING_TYPES.filter((type) => BUILDINGS[type].menu !== undefined).sort((a, b) => BUILDINGS[a].menu! - BUILDINGS[b].menu!)
+/** Хранилище ли это: его склад входит в запас игрока, туда свозят добытое и оттуда берут на нужды зоны. */
+export const isStore = (sim: Sim, entity: Entity) => {
+  const type = sim.world.get(entity, Building)?.type
+  return type !== undefined && !!buildingSpec(type).stores
+}
 
 /** Выше этого уровня здания не улучшают. */
 export const MAX_LEVEL = 3
 /** На какую долю от первого уровня каждый следующий поднимает то, что здание делает: второй — в полтора раза, третий — вдвое. */
-export const LEVEL_BONUS = 0.5
+const LEVEL_BONUS = 0.5
 /** Во сколько раз здание этого уровня сильнее первого. */
 export const levelFactor = (level: number) => 1 + LEVEL_BONUS * (level - 1)
 /** Уровень здания; у стройки и у того, что не здание, — первый. */

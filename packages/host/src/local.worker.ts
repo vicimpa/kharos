@@ -5,10 +5,14 @@ import { createLocalServer, type LocalPort } from './local'
  * его запускают обычным воркером, и тогда вкладка с ним одна.
  */
 const server = createLocalServer()
-const scope = self as unknown as LocalPort & { onconnect?: ((event: { ports: LocalPort[] }) => void) | null }
+const scope = self as unknown as LocalPort & { close(): void; onconnect?: ((event: { ports: MessagePort[] }) => void) | null }
 
-if ('onconnect' in scope) scope.onconnect = (event) => server.connect(event.ports[0])
-else server.connect(scope)
+if ('onconnect' in scope) {
+  scope.onconnect = ({ ports: [port] }) => server.connect(port as unknown as LocalPort, () => port.close())
+} else {
+  // Отдельный воркер обслуживает одну вкладку. После отправки последнего сохранения он может завершиться.
+  server.connect(scope, () => scope.close())
+}
 
 let last = performance.now()
 setInterval(() => {

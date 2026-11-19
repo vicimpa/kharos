@@ -2,8 +2,8 @@ import type { Entity } from '@kharos/ecs'
 import { NONE, isOwn } from './common'
 import { Converting, Drop, Hauler, Inventory, Path, Site, Unit } from './components'
 import { amountOf, beamFor, reaches, roomFor, transfer } from './inventory'
-import { releaseHauler, seekBeam, seekDue } from './hauling'
-import { spareOf } from './logistics'
+import { ownTrucks, releaseHauler, seekBeam, seekDue } from './haulers'
+import { spareOf } from './cargoFlows'
 import { GOODS, type Good } from './resources'
 import type { Sim } from './sim'
 
@@ -51,7 +51,7 @@ export function setCarry(sim: Sim, player: number, units: Entity[], from: Entity
   if (!GOODS.includes(resource) || !Number.isFinite(amount) || amount <= 0 || from === to) return false
   if (from !== NONE && !isCarrySource(sim, player, from)) return false
   if (!isCarryTarget(sim, player, to, resource)) return false
-  const trucks = [...new Set(units)].filter((entity) => world.has(entity, Hauler) && world.has(entity, Unit) && isOwn(sim, player, entity))
+  const trucks = ownTrucks(sim, player, units)
   if (!trucks.length) return false
   const share = amount / trucks.length
   for (const truck of trucks) {

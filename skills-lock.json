@@ -1,0 +1,96 @@
+{
+  "skills": {
+    "agent-drift-guard": {
+      "commit": "87ede2c0c296fdde77defbc4a31e247190b97155",
+      "computedHash": "fb6cd2595258b4f456c2defce886568259e407ccc196b718ad869b0c61d8bf93",
+      "skillPath": "agent-drift-guard/SKILL.md",
+      "source": "masterno/agent-skills",
+      "sourceType": "github"
+    },
+    "architectural-refactor": {
+      "commit": "0f90f074fd018ffbd7fab9d96d65fee23d44295d",
+      "computedHash": "0003749b87011bb7b50621ffe64a221d51d737423a32cbb2ba45637b8c5a12c0",
+      "skillPath": "skills/architectural-refactor/SKILL.md",
+      "source": "petekp/agent-skills",
+      "sourceType": "github"
+    },
+    "better-codex": {
+      "commit": "1f594b5dd4db0371bba49e8ca131d69b17218137",
+      "computedHash": "d0dd08f6a8bc73bdc26b9fa89f0c957188f94eadac05ec6f0c7a97c236918d6e",
+      "skillPath": "skills/better-codex/SKILL.md",
+      "source": "noobnooc/agent",
+      "sourceType": "github"
+    },
+    "code-review": {
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "computedHash": "0754aabfc90c431bd4c6136283c4f950deaec881673747d2e4ea01c5d6081e39",
+      "skillPath": "skills/engineering/code-review/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "code-simplifier": {
+      "commit": "4e19a03bb93d845ec806977b17ffa820cba89aeb",
+      "computedHash": "c3d2730f46c10673dce0ccccc068a99f1a081d1929da3317a81fb4d1bf670d81",
+      "skillPath": "skills/code-simplifier/SKILL.md",
+      "source": "codebeat/agent-skills-codex",
+      "sourceType": "github"
+    },
+    "codebase-design": {
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "computedHash": "d40f025dc1b0f2020663260f38f2bcb8d6ed3523afb11e5fda624b01238677e8",
+      "skillPath": "skills/engineering/codebase-design/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "configuration-single-source-of-truth": {
+      "commit": "c0f65bc53c917d50786f8e57d3a889abcdb44087",
+      "computedHash": "e4746d7cb34d4a8611e8ec62561d67f53fd627cd40236405bf0d42b20f811d0c",
+      "skillPath": "skills/configuration-single-source-of-truth/SKILL.md",
+      "source": "pedro-angel/agent-methodology",
+      "sourceType": "github"
+    },
+    "domain-modeling": {
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "computedHash": "0309daaa3e5520b6a1d9c8496bb20284c478748148910730294311ee5690e364",
+      "skillPath": "skills/engineering/domain-modeling/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "grilling": {
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "computedHash": "2ec305e94fd9cc7fb73af2d068c70ab9afe7f9a90d5a0dfb982b00a8f8f350a3",
+      "skillPath": "skills/productivity/grilling/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "improve-codebase-architecture": {
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "computedHash": "5d69191136d3a0d622ff3a4a07dfa96ec286326380946b8a5e335d5cb6f6b8bc",
+      "skillPath": "skills/engineering/improve-codebase-architecture/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "simplicity-audit": {
+      "commit": "0f90f074fd018ffbd7fab9d96d65fee23d44295d",
+      "computedHash": "5a6b35235087a0365fdb34028767c6b18815ced21c03b660c04207c9fa2fed7a",
+      "skillPath": "skills/simplicity-audit/SKILL.md",
+      "source": "petekp/agent-skills",
+      "sourceType": "github"
+    },
+    "tdd": {
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "computedHash": "e3e0f78ff1c2d52ffefa0378baa1e80e129d359288cf9a56f4e59afcd2aac86c",
+      "skillPath": "skills/engineering/tdd/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "tl-knip": {
+      "commit": "0fdf6a1ab28bb40eb9f5d717635617ccf5878dc6",
+      "computedHash": "ac358e098a2aca06da73023b02d2d31860b2580ab309212e4174aceca237926d",
+      "skillPath": "skills/tl-knip/SKILL.md",
+      "source": "toddlevy/tl-agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

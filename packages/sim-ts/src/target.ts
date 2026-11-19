@@ -1,7 +1,7 @@
 import type { Entity } from '@kharos/ecs'
 import { siteAt } from './buildings'
 import { canAttack } from './combat'
-import type { Command } from './commands'
+import type { Command } from './playerCommand'
 import { isOwn } from './common'
 import { Hauler, Owner, Position, Repair, Unit, Upgrade } from './components'
 import { canRepair } from './construction'
@@ -12,7 +12,7 @@ import { canFight } from './turrets'
 import { UNITS } from './units'
 
 /** Насколько мимо юнита можно попасть точкой приказа, чтобы всё равно попасть в него. В тайлах. */
-export const ORDER_MARGIN = 0.3
+const ORDER_MARGIN = 0.3
 
 /**
  * Юнит под точкой в тайлах: ближайший из тех, в чей круг с запасом margin она попала. own — среди юнитов игрока
@@ -59,7 +59,7 @@ export function resolveOrder(sim: Sim, player: number, units: Entity[], point: {
   // Вооружённые по врагу — атакуют: по чужому юниту или зданию в точке.
   const enemy = unitAt(false) ?? damaged
   const fighters = units.some((entity) => canFight(sim, entity))
-  if (fighters && enemy !== undefined && canAttack(sim, player, enemy)) return [{ type: 'attack', units, target: enemy }]
+  if (fighters && enemy !== undefined && canAttack(sim, player, enemy)) return [{ type: 'attack', units, target: enemy, visibleOnly: fog }]
   // Грузовики по своей шахте — привязываются к ней и возят добытое.
   if (trucks && damaged !== undefined && canHaul(sim, player, damaged)) return [{ type: 'haul', units, mine: damaged }]
   // Грузовики по дропу — вывозят его.

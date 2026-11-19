@@ -2,11 +2,12 @@
 
 import type { HudState, Stack, TruckJob } from '../game/hud'
 import { goodCanvas } from '../game/goodIcons'
+import { keyLabel, prefs } from '../game/prefs'
 import type { Minimap } from '../game/minimap'
 import { buildingCanvas, paveCanvas, unitCanvas } from '../game/portraits'
 import { rich, t } from '@kharos/i18n'
 import { RELIEF_BELOW, RELIEF_INCOME, WARES, resourceOf, type Good, type UnitType } from '@kharos/sim-ts'
-import { GRID_KEYS, keyLabel, type FerryDraft, type Slot, type dealOf } from '../ui/commands'
+import { GRID_SIZE, type FerryDraft, type Slot, type dealOf } from '../ui/commands'
 import { markSeen } from '../ui/seen'
 import { sourceOf } from '../ui/sources'
 import { unitStats, unitStatsLine, unitStatsText } from '../ui/unitStats'
@@ -26,7 +27,7 @@ const percent = (value: number) => `${Math.round(value * 100)}%`
 export interface BarActions {
   minimap: Minimap
   lookAt(x: number, y: number): void
-  moveSelected(x: number, y: number): void
+  moveSelected(x: number, y: number, queue: boolean): void
   lookAtSelection(): void
   narrow(type: UnitType, remove: boolean): void
   send: (command: import('@kharos/sim-ts').Command) => void
@@ -64,7 +65,7 @@ function jobText(job: TruckJob) {
 }
 
 /** Мини-карта: левая кнопка (и протяжка) ставит туда камеру, правая шлёт выделенных, Alt — сигнал союзникам. */
-export function minimapView(ui: Ui, side: number, actions: BarActions, touch?: { touchPing: boolean }) {
+export function minimapView(ui: Ui, side: number, actions: BarActions, touch?: { touchPing: boolean; touchQueue: boolean }) {
   const id = 'minimap'
   // Холст карты — пиксель в пиксель с экраном: сторона в пикселях холста интерфейса, рисует его minimap.ts.
   const density = Math.min(2, globalThis.devicePixelRatio || 1)
@@ -74,22 +75,19 @@ export function minimapView(ui: Ui, side: number, actions: BarActions, touch?: {
   const held = ui.held(id)
   const click = ui.clicked(id)
   const ping = touch?.touchPing
-  if (held && !held.click.alt && !ping) {
-    const { x, y } = actions.minimap.tileAt(held.u, held.v)
-    actions.lookAt(x, y)
-  }
+  if (!held && !click) return
+  const rect = ui.rect(id)
+  if (!rect) return
+  const u = (ui.pointer.x - rect.x - 4) / (rect.width - 8)
+  const v = (ui.pointer.y - rect.y - 4) / (rect.height - 8)
+  const { x, y } = actions.minimap.tileAt(u, v)
   if (click) {
-    const rect = ui.rect(id)
-    if (!rect) return
-    const u = (ui.pointer.x - rect.x - 4) / (rect.width - 8)
-    const v = (ui.pointer.y - rect.y - 4) / (rect.height - 8)
-    const { x, y } = actions.minimap.tileAt(Math.max(0, Math.min(1, u)), Math.max(0, Math.min(1, v)))
-    if (click.button === 2 && !click.long) actions.moveSelected(x, y)
-    else if (click.alt || ping) {
+    if (click.alt || ping) {
       actions.send({ type: 'ping', x, y })
       if (touch) touch.touchPing = false
-    } else actions.lookAt(x, y)
-  }
+    } else if (click.button === 2) actions.moveSelected(x, y, click.shift || !!touch?.touchQueue)
+    else actions.lookAt(x, y)
+  } else if (held && !held.click.alt && !ping) actions.lookAt(x, y)
 }
 
 let mapCanvas: HTMLCanvasElement | null = null
@@ -177,7 +175,7 @@ function commandGrid(ui: Ui, slots: (Slot | null)[], stock: Stack[], layout: Hud
         for (let column = 0; column < 4; column++) {
           const i = row * 4 + column
           const slot = slots[i]
-          const hotkey = keyLabel(GRID_KEYS[i])
+          const hotkey = keyLabel(prefs().gridKeys[i])
           if (!slot) {
             ui.box({ width: cellWidth, height: cellHeight, skin: 'well', alpha: 0.35 })
             continue
@@ -238,7 +236,7 @@ function hint(ui: Ui, runs: Run[] | string, width: number, color: string = COLOR
 const richRuns = (parts: (string | Run[])[]): Run[] => parts.flatMap((part) => (typeof part === 'string' ? [part] : part))
 
 /** Сведения о выбранном: портрет (или плитки отряда), название, прочность и всё, что здание или отряд делает сейчас. */
-function info(ui: Ui, state: HudState, width: number, height: number, actions: BarActions, draft: BarDraft, touchQueue = false) {
+function info(ui: Ui, state: HudState, width: number, height: number, actions: BarActions, draft: BarDraft, touch: boolean, touchQueue: boolean) {
   const { units, building, deposit, site, construction, conversion, production, assembly, trade } = state
   const nameOf = (player: number) => state.players.find((one) => one.player === player)?.name ?? ''
   const many = units.length > 1 || (units[0]?.count ?? 0) > 1
@@ -291,6 +289,7 @@ function info(ui: Ui, state: HudState, width: number, height: number, actions: B
     ui.box({ id: 'info:details', direction: 'column', gap: 4, grow: 1, maxHeight: height - 20, scroll: true }, () => {
       ui.box({ id: 'info:title', width: text }, () => ui.text(title, { font: 'title', color: COLORS.bright, shadow: COLORS.ink, lift: 2, ellipsis: true }))
       ui.tip('info:title', many ? title : stats ? unitStatsText(stats) : '')
+      if (production?.exitBlocked) ui.text(t('hud.exitBlocked'), { color: COLORS.warn, wrap: text })
       if (stats) {
         ui.box({ id: 'info:stats', width: text }, () => ui.text(unitStatsLine(stats), { color: COLORS.dim, ellipsis: true }))
         ui.tip('info:stats', unitStatsText(stats))
@@ -426,7 +425,10 @@ function info(ui: Ui, state: HudState, width: number, height: number, actions: B
       }
       if (production && !production.building && production.queue.length > 0) hint(ui, t('hud.packedQueue'), text)
       if (production?.army) hint(ui, t('hud.army', production.army), text)
-      if (production?.building) hint(ui, production.rally ? t('hud.rallySet') : t('hud.rallyTip'), text)
+      if (production?.building) {
+        const key = production.rally ? (touch ? 'hud.rallyTouchSet' : 'hud.rallySet') : (touch ? 'hud.rallyTouchTip' : 'hud.rallyTip')
+        hint(ui, t(key), text)
+      }
       if (construction && !construction.placing && !construction.paving) hint(ui, t('hud.builderTip'), text)
       if (conversion?.kind === 'deploy' && conversion.progress === null && !conversion.choosing) hint(ui, conversion.traveling ? t('hud.deployTravel') : t('hud.mcvTip'), text)
     })
@@ -444,7 +446,7 @@ export function floatingBar(ui: Ui, state: HudState, slots: (Slot | null)[], act
   const { column, beside, compact, columns, dockWidth, selectionWidth, cellWidth, cellHeight } = layout
   const entries = slots.flatMap((slot, index) => slot ? [{ slot, index }] : [])
   const squeeze = touch || column
-  const rows = entries.length ? Math.ceil((squeeze ? entries.length : GRID_KEYS.length) / columns) : 0
+  const rows = entries.length ? Math.ceil((squeeze ? entries.length : GRID_SIZE) / columns) : 0
   const wanted = rows * (cellHeight + CELL_GAP) - CELL_GAP + DOCK_PADDING * 2
   const dockHeight = rows ? Math.max(0, Math.min(wanted, ui.height - top - 2 * GUTTER)) : 0
   const dock = dockHeight || modeHeight
@@ -456,7 +458,7 @@ export function floatingBar(ui: Ui, state: HudState, slots: (Slot | null)[], act
   if (selected && infoHeight >= 48) {
     const anchor = column ? { left: GUTTER, bottom: selectionBottom } : { right: beside && dockHeight ? 2 * GUTTER + dockWidth : GUTTER, bottom: selectionBottom }
     ui.box({ id: 'selection', anchor, skin: 'panel' }, () => {
-      info(ui, state, selectionWidth, infoHeight, actions, draft, touchQueue)
+      info(ui, state, selectionWidth, infoHeight, actions, draft, touch, touchQueue)
     })
   }
   if (dockHeight) {
@@ -507,7 +509,7 @@ export function commandDetails(ui: Ui, slot: Slot, index: number, stock: Stack[]
   const width = Math.min(340, ui.width - 2 * GUTTER)
   const anchor = cellAnchor(ui, index, width)
   const bottom = Math.max(GUTTER, Math.min(anchor.bottom, ui.height - 180))
-  const hotkey = touch ? '' : keyLabel(GRID_KEYS[index])
+  const hotkey = touch ? '' : keyLabel(prefs().gridKeys[index])
   ui.box({ id: 'slot:sheet', anchor: { ...anchor, bottom }, width, direction: 'column', skin: 'panel', padding: 12, gap: 8 }, () => {
     ui.box({ id: 'slot:card', scroll: true, maxHeight: Math.max(44, ui.height - bottom - 84), direction: 'column' }, () => slotCard(ui, slot, hotkey, stock, width - 24))
     ui.box({ direction: 'row', justify: 'between', gap: 4 }, () => {

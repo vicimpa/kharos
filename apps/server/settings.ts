@@ -3,7 +3,7 @@ import { DEFAULT_LIMITS, type ConnectLimits } from '@kharos/host/limits'
 import type { Lang } from '@kharos/i18n'
 import { DEFAULT_SEND_RATE } from '@kharos/host'
 import { DEFAULT_PORT } from '@kharos/protocol'
-import { DEFAULT_RULES, type Rules } from '@kharos/sim-ts'
+import { SESSION_RULES, type Rules } from '@kharos/data/rules'
 import { DEFAULT_WEATHER, type WeatherOptions } from '@kharos/sim-ts/weather'
 import { DEFAULT_TLS, type TlsSettings } from './tls'
 
@@ -40,18 +40,6 @@ export interface ServerSettings {
   sendRate: number
 }
 
-/**
- * Правила серверной сессии, которыми она отличается от матча. Мир живёт две недели, и дерево исследований
- * растянуто на них ростом цены по ярусам сложности: каждый ярус втрое дороже и дольше прошлого. Первая тема — та же,
- * что в матче (100 кредитов и 10 руды): новичку она по силам; последняя — 24 300 кредитов. Всё дерево — 83 тысячи
- * кредитов и около тысячи компонентов (харит с трёх-четырёх месторождений) и девятисот стержней. Срок растянут ещё
- * вдесятеро: первая тема — 3 минуты одной лаборатории, последняя — 13,5 часа, всё дерево — 46 часов. Лаборатории
- * складывают скорость, но не цену: сроки сокращает тот, у кого хватает и сырья, и кредитов.
- * Уровни зданий впятеро дороже матчевых: поднять типовую базу до третьего уровня — 42 тысячи кредитов, 2900
- * стройблоков и 500 компонентов. Замеры — `bun run balance research`.
- */
-export const SESSION_RULES: Partial<Rules> = { researchScale: 1, researchGrowth: 3, researchSlow: 10, upgradeScale: 5 }
-
 /** Настройки по умолчанию; seed у каждого нового сервера свой. */
 export const defaultSettings = (): ServerSettings => ({
   port: DEFAULT_PORT,
@@ -63,7 +51,7 @@ export const defaultSettings = (): ServerSettings => ({
   fog: true,
   generator: { ...DEFAULT_CONFIG, seed: Math.floor(Math.random() * 2 ** 31) },
   weather: { ...DEFAULT_WEATHER },
-  rules: { ...DEFAULT_RULES, ...SESSION_RULES },
+  rules: { ...SESSION_RULES },
   tls: { ...DEFAULT_TLS },
   limits: { ...DEFAULT_LIMITS },
   sendRate: DEFAULT_SEND_RATE,

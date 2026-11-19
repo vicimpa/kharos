@@ -211,7 +211,7 @@ function base() {
       spawnStartingUnits(sim, 1, x + 2, y + 2)
       for (const [entity, unit] of sim.world.query(Unit)) if (unit.type === 'mcv') sim.send(1, { type: 'deploy', unit: entity })
       seconds(sim, 6)
-      for (const [entity, unit] of [...sim.world.query(Unit)]) if (unit.type === 'builder') sim.world.destroy(entity)
+      for (const [entity, unit] of sim.world.query(Unit)) if (unit.type === 'builder') sim.world.destroy(entity)
       return { sim, siteX: x + 7, siteY: y + 4 }
     }
   }

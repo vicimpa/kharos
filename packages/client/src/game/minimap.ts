@@ -51,6 +51,7 @@ export function createMinimap(scene: Scene) {
   /** С какой картой и правкой рисуется местность: клиенту настоящая карта приходит после приветствия, а правки — по ходу игры. */
   let land: Land | null = null
   let revision = 0
+  let depositRevision = -1
   let deposits: { x: number; y: number; color: string }[] = []
 
   /**
@@ -68,12 +69,21 @@ export function createMinimap(scene: Scene) {
     terrain = new ImageData(size, size)
     canvas = new OffscreenCanvas(size, size)
     row = 0
+    depositRevision = -1
+  }
+
+  const refreshDeposits = (sim: Sim) => {
     const { left, top, right, bottom } = sim.bounds
+    depositRevision = sim.deposits.revision
     deposits = []
-    for (let cellY = Math.floor(top / DEPOSIT_CELL); cellY * DEPOSIT_CELL < bottom; cellY++) {
+    // В реплике уже лежат все известные игроку клетки. Генератор нужен только локальному миру редактора.
+    if (!sim.deposits.complete) for (let cellY = Math.floor(top / DEPOSIT_CELL); cellY * DEPOSIT_CELL < bottom; cellY++) {
       for (let cellX = Math.floor(left / DEPOSIT_CELL); cellX * DEPOSIT_CELL < right; cellX++) {
-        for (const spot of depositsIn(sim, cellX, cellY)) deposits.push({ x: spot.x + 1, y: spot.y + 1, color: cssColor(spot.kind) })
+        depositsIn(sim, cellX, cellY)
       }
+    }
+    for (const spots of sim.deposits.cells.values()) {
+      for (const spot of spots) deposits.push({ x: spot.x + 1, y: spot.y + 1, color: cssColor(spot.kind) })
     }
   }
 
@@ -123,6 +133,7 @@ export function createMinimap(scene: Scene) {
         revision = land.revision
         row = 0
       }
+      if (depositRevision !== scene.sim.deposits.revision) refreshDeposits(scene.sim)
       prepare()
       const { world, bounds } = scene.sim
       const view = fit(bounds)
@@ -239,8 +250,12 @@ export function createMinimap(scene: Scene) {
     },
     /** Тайл под точкой мини-карты; координаты — доли стороны от 0 до 1. */
     tileAt(u: number, v: number) {
-      const view = fit(scene.sim.bounds)
-      return { x: view.left + u * view.span, y: view.top + v * view.span }
+      const { bounds } = scene.sim
+      const view = fit(bounds)
+      return {
+        x: Math.max(bounds.left, Math.min(bounds.right - 1, view.left + u * view.span)),
+        y: Math.max(bounds.top, Math.min(bounds.bottom - 1, view.top + v * view.span)),
+      }
     },
   }
 }

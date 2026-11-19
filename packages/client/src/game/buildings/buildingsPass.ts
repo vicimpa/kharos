@@ -4,7 +4,8 @@ import { uploadAtlas, type AtlasFrame, type PackedAtlas, type Sprite } from '../
 import type { Pass } from '../../render/renderer'
 import { createSpriteProgram, createSprites } from '../../render/sprites'
 import type { Entity } from '@kharos/ecs'
-import { Assembly, BUILDINGS, BUILDING_TYPES, Building, CORE, Converting, Deploys, Interceptor, Unit, deploySite, Inventory, Owner, Position, Reactor, Research, Silo, Site, amountOf, buildingSpec, depositAt, loadOf, ORES, ORE_OF, isBurning, isOpenGate, isPipe, loadedPlants, shutDown, siteTicks, type BuildingType } from '@kharos/sim-ts'
+import { Assembly, BUILDING_TYPES, Building, CORE, Converting, Deploys, Interceptor, Unit, deploySite, Inventory, Owner, Position, Reactor, Research, Silo, Site, amountOf, buildingSpec, depositAt, loadOf, ORES, ORE_OF, isBurning, isOpenGate, isPipe, loadedPlants, shutDown, siteTicks, type BuildingType } from '@kharos/sim-ts'
+import { SILO_DOORS_OPEN, SILO_RISE, launchProgress } from '../missiles'
 import { placementOf } from '../placing'
 import type { Scene } from '../scene'
 import { ART_FRAMES, ART_TILE, BUILDING_ART, GATE_OPEN_VARIANT, SILO_DOOR_STEPS, SILO_RISE_STEPS, WALL_CONNECTION, type BuildingArt } from './buildingArt'
@@ -27,9 +28,6 @@ const VISIBLE_MARGIN = 5
 const WORK_HOLD = 0.6
 /** Раз во сколько секунд игры пересчитывается, какие электростанции под нагрузкой. */
 const PLANTS_EVERY = 0.5
-/** Пуск ракетной шахты: какую долю срока расходятся створки и с какой доли поднимается ракета. */
-const DOORS_SHARE = 0.35
-const RISE_FROM = 0.6
 /** Цвет недостроенного: чертёж здания, сквозь который видно землю. Альфа меньше половины — тени от лучей он не даёт. */
 const BLUEPRINT = [0.3, 0.6, 1, 0.4] as const
 /** Призрак здания, которому выбирают место: полупрозрачное здание, красное — если туда нельзя. Теней он не даёт. */
@@ -223,16 +221,16 @@ export function createBuildingsPass(gl: WebGL2RenderingContext, scene: Scene, ar
         return variant
       }
       /**
-       * Ступень пуска шахты: створки расходятся в первую DOORS_SHARE срока пуска, ракета поднимается с RISE_FROM до
+       * Ступень пуска шахты: створки расходятся в первую SILO_DOORS_OPEN срока пуска, ракета поднимается с SILO_RISE до
        * старта. Вне пуска — закрыта.
        */
       const siloVariant = (entity: Entity) => {
         const start = world.get(entity, Silo)?.start ?? -1
         if (start < 0) return 0
-        const share = (simTime.tick + simTime.alpha - start) / Math.round(BUILDINGS.silo.warhead!.launch / simTime.step)
-        const doors = Math.min(SILO_DOOR_STEPS - 1, Math.floor((share / DOORS_SHARE) * (SILO_DOOR_STEPS - 1)))
-        if (share < RISE_FROM) return doors
-        return SILO_DOOR_STEPS - 1 + Math.min(SILO_RISE_STEPS, Math.ceil(((share - RISE_FROM) / (1 - RISE_FROM)) * SILO_RISE_STEPS))
+        const share = launchProgress(start, simTime.tick + simTime.alpha, simTime.step)
+        const doors = Math.min(SILO_DOOR_STEPS - 1, Math.floor((share / SILO_DOORS_OPEN) * (SILO_DOOR_STEPS - 1)))
+        if (share < SILO_RISE) return doors
+        return SILO_DOOR_STEPS - 1 + Math.min(SILO_RISE_STEPS, Math.ceil(((share - SILO_RISE) / (1 - SILO_RISE)) * SILO_RISE_STEPS))
       }
       const see = (position: { x: number; y: number }, type: BuildingType, phase: number, built: number, working = false, neutral = false, entity?: Entity, off = false) => {
         const sheet = sheets.get(type)![wallVariant(position, type, entity)]
@@ -358,9 +356,6 @@ export function createBuildingsPass(gl: WebGL2RenderingContext, scene: Scene, ar
       ghosts.destroy()
       sprites.destroy()
       neutral.destroy()
-      program.destroy()
-      greyProgram.destroy()
-      atlas.texture.destroy()
     },
   }
 }

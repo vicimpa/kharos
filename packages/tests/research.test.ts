@@ -475,13 +475,12 @@ test('правила темпа множат цену и срок, а уровн
 })
 
 test('старое сохранение: техцентр становится лабораторией, игроку засчитано то, что у него стоит', () => {
-  const { sim } = base(['smelter', 'factory'])
+  const { sim, stash } = base(['smelter', 'factory'])
+  stash({ metal: 73 })
   const save = throughJson(sim.save())
   const world = save.world
-  const [id, data] = world.entities.find(([, data]) => (data.Building as { type: string } | undefined)?.type === 'smelter')!
-  void id
   // Подменяем завод на техцентр с начатым исследованием, как в версии 22.
-  const factory = world.entities.find(([, data]) => (data.Building as { type: string } | undefined)?.type === 'factory')![1]
+  const [factoryId, factory] = world.entities.find(([, data]) => (data.Building as { type: string } | undefined)?.type === 'factory')!
   ;(factory.Building as { type: string }).type = 'techCenter'
   factory.Research = { topic: 'armor', progress: 10, cost: 400, parts: 4, ticks: 800 }
   const player = world.entities.find(([, data]) => (data.Player as { id: number } | undefined)?.id === 1)![1].Player as { research: string[]; credits: number }
@@ -495,10 +494,11 @@ test('старое сохранение: техцентр становится �
   expect(player.research).toContain('metalOre')
   expect(player.research).toEqual(expect.arrayContaining(['lasers', 'arcs', 'vehicles', 'parts', 'blocks', 'siliconOre', 'khariteOre']))
   expect(player.research).not.toContain('warheads')
-  void data
   const copy = createSim(save)
   expect(hasResearch(copy, 1, 'metalOre')).toBe(true)
-  expect(amountOf(sim.world.get([...sim.world.query(Inventory)][0][0], Inventory)!, 'metal')).toBeGreaterThanOrEqual(0)
+  expect(copy.world.get(factoryId as Entity, Building)?.type).toBe('lab')
+  expect(creditsOf(copy, 1)).toBe(credits + 400)
+  expect(stockOf(copy, 1).items.metal).toBe(73)
 })
 
 /** Хранилище груза good в базе (base): ряд ставит по одному каждого вида. */

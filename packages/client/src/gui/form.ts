@@ -25,7 +25,7 @@ export function menuButton(
 const FRAME = 4
 
 /** Ширина кнопки с подписью — для переноса рядов. */
-export const buttonWidth = (label: string, padding = 12) => textWidth('body', label) + 1 + (padding + FRAME) * 2
+const buttonWidth = (label: string, padding = 12) => textWidth('body', label) + 1 + (padding + FRAME) * 2
 
 export interface WindowOptions {
   id: string
@@ -173,7 +173,7 @@ export function link(ui: Ui, id: string, label: string, url: string, center = fa
 }
 
 /** Открыть адрес снаружи: на странице — новая вкладка; у оболочки — системный браузер, если он ей доступен. */
-export function openUrl(url: string) {
+function openUrl(url: string) {
   const open = (globalThis as { open?: (url: string, target?: string, features?: string) => unknown }).open
   if (typeof open === 'function') open(url, '_blank', 'noopener,noreferrer')
 }

@@ -1,7 +1,7 @@
 import type { Entity, World } from '@kharos/ecs'
 import { tileKey } from '@kharos/shared/terrain'
 import { Owner, Position, Unit } from './components'
-import { flies, type UnitType } from './units'
+import { flies, type UnitType } from './unitTypes'
 
 /**
  * Следы на земле: колея и шаги, гарь от взрывов, прожоги лучей, остовы техники. Это не картинка клиента,
@@ -38,7 +38,7 @@ const DENSITY: Partial<Record<TraceKind, number>> = { track: 2, scar: 2, burn: 2
 /** Сторона ячейки, по которым разложены следы, в тайлах: хост проверяет только ячейки, которые игрок видит. */
 export const TRACE_CELL = 16
 /** Ячейка следов, в которой лежит точка. */
-export const traceCell = (x: number, y: number) => tileKey(Math.floor(x / TRACE_CELL), Math.floor(y / TRACE_CELL))
+const traceCell = (x: number, y: number) => tileKey(Math.floor(x / TRACE_CELL), Math.floor(y / TRACE_CELL))
 
 const KINDS: TraceKind[] = ['track', 'scar', 'burn', 'wreck']
 

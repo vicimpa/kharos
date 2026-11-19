@@ -1,34 +1,24 @@
-import type { Entity } from '@kharos/ecs'
+import type { Entity, World } from '@kharos/ecs'
 import { setBlend } from '../gl'
 import { Biome, Terrain, biomeAt, terrainAt } from '@kharos/shared/terrain'
-import { ready, uploadAtlas, type PackedAtlas, type Sprite } from '../render/atlas'
+import { uploadAtlas, type PackedAtlas } from '../render/atlas'
 import { createLineProgram, createLines } from '../render/lines'
-import { Pixmap } from '../render/pixmap'
 import type { Pass } from '../render/renderer'
 import { createSpriteProgram, createSprites } from '../render/sprites'
-import { BUILDINGS, Beam, Blast, Building, Chaser, Dig, Ghost, Health, Mark, Missile, Position, Shield, Shot, Silo, UNITS, Unit, WEAPONS, activeRepairs, buildingSpec, flies, type RepairLink, type WeaponSpec } from '@kharos/sim-ts'
-import { chaserAt, missileAt } from './missiles'
+import { BUILDINGS, Beam, Blast, Building, Chaser, Dig, Ghost, Health, Mark, Missile, Position, Shield, Shot, Silo, UNITS, Unit, WEAPONS, activeRepairs, buildingSpec, flies, type Good, type RepairLink, type WeaponSpec } from '@kharos/sim-ts'
+import { SILO_STEAM, chaserAt, launchProgress, missileAt } from './missiles'
 import { GOOD_COLORS } from './resourceColors'
 import type { Scene } from './scene'
-import type { TeamColors } from './units/unitArt'
+import { BLAST_FRAMES, PUFF_KINDS, combatNoise } from './combatArt'
 import { drawnPosition } from './units/unitsPass'
 
-/** Сторона кадра взрыва в пикселях и число кадров от вспышки до дыма. */
-const BLAST_FRAME = 48
-const BLAST_FRAMES = 8
 /** Во сколько раз картинка взрыва шире его радиуса. */
 const BLAST_SCALE = 2.6
 /** Во сколько раз пятно света взрыва шире его радиуса; ореол — вдвое уже. */
 const BLAST_LIGHT = 5
-/** Цвета взрыва по кадрам: от вспышки через огонь к дыму. */
-const BLAST_COLORS = [0xfff6d0, 0xffe07a, 0xffb347, 0xff7a2a, 0xd9481c, 0x8a3a24, 0x55443e, 0x3a3432]
-
 /** Длина следа пули и корпуса ракеты в тайлах. */
 const BULLET_TAIL = 0.45
 const ROCKET_BODY = 0.3
-/** Сторона картинки клуба дыма в пикселях и число разных клубов. */
-const PUFF_FRAME = 16
-const PUFF_KINDS = 3
 /** Больше клубов разом не бывает: самые старые уступают место новым. */
 const PUFF_LIMIT = 700
 /** Через сколько тайлов пути ракета и ядро оставляют за собой клуб дыма. */
@@ -59,7 +49,6 @@ const MISSILE_SMOKE_STEP = 0.35
 /** Длина корпуса ракеты-перехватчика в тайлах. */
 const CHASER_BODY = 0.5
 /** Пар из ствола шахты в пуске: с какой доли срока он идёт и сколько клубов в секунду в самом конце. */
-const STEAM_FROM = 0.45
 const STEAM_RATE = 40
 /** Метки ядерного удара: место пуска — янтарное кольцо, точка удара — красные кольца взрыва и его ядра. */
 const LAUNCH_SITE: Color = [1, 0.7, 0.2]
@@ -77,21 +66,6 @@ const CARGO_STEP = 0.3
 const CARGO_SPEED = 2.5
 /** На сколько тайлов вглубь основания здания уходит транспортный луч. */
 const BEAM_INSET = 0.4
-
-/**
- * Грузовой корабль космопорта: пока только чертёж — полётов в игре нет, и корабль не рисуется.
- * Механика полётов вернётся: по кораблям, летящим к космопорту и обратно, игрок должен находить чужую базу.
- * Тогдашнему художнику понадобятся кадры поворота — их пекут из этого чертежа по углам, как у юнитов.
- */
-/** Сторона кадра корабля в пикселях: с двигательными блоками и носом корабль длиннее юнита, и в кадр 32
- * пикселей он на косых румбах не влезает углами. */
-const SHIP_FRAME = 44
-/** Тона корабля: те же, что у построек и юнитов; бортовые огни — красный слева, зелёный справа. */
-const SHIP_INK = 0x0b111b
-const SHIP_HULL = [0x1c2b3e, 0x2d4560, 0x41617f, 0x6184a3] as const
-const SHIP_IRON = [0x1e2024, 0x3a3d43, 0x5b5f66, 0x8b9097] as const
-const SHIP_PORT = 0xd23a2a
-const SHIP_STARBOARD = 0x3ada6a
 
 /**
  * Пыль под летающими: сколько клубов в секунду на тайл радиуса юнита, с какого расстояния от его середины
@@ -151,114 +125,6 @@ const BAR_BACK: Color = [0.03, 0.05, 0.08]
 const BAR_GOOD: Color = [0.45, 0.9, 0.55]
 const BAR_BAD: Color = [1, 0.35, 0.25]
 
-/** Простое воспроизводимое случайное число от 0 до 1 по двум целым. */
-function noise(a: number, b: number) {
-  const value = Math.sin(a * 127.1 + b * 311.7) * 43758.5453
-  return value - Math.floor(value)
-}
-
-/** Рисует кадр взрыва: огненный шар из клубов растёт, темнеет и расходится кольцом дыма. */
-function drawBlast(frame: number) {
-  const image = new Pixmap(BLAST_FRAME, BLAST_FRAME)
-  const center = BLAST_FRAME / 2
-  const progress = frame / (BLAST_FRAMES - 1)
-  const radius = (center - 2) * (0.3 + 0.7 * Math.sqrt(progress))
-  const CLOUDS = 7
-  /** Клубы по кругу: чем дальше взрыв, тем дальше от центра и мельче. */
-  const clouds = (share: number, size: number, color: number) => {
-    for (let i = 0; i < CLOUDS; i++) {
-      const angle = (i / CLOUDS) * Math.PI * 2 + noise(i, 3) * 0.8
-      const reach = radius * share * (0.75 + noise(i, 5) * 0.25)
-      image.circle(Math.round(center + Math.cos(angle) * reach), Math.round(center + Math.sin(angle) * reach), radius * size, color)
-    }
-  }
-  if (progress < 0.6) {
-    // Огненный шар: тёмная кайма, огонь, светлая сердцевина.
-    image.circle(center, center, radius * 0.8, BLAST_COLORS[Math.min(frame + 2, BLAST_FRAMES - 1)])
-    clouds(0.6, 0.42, BLAST_COLORS[Math.min(frame + 2, BLAST_FRAMES - 1)])
-    image.circle(center, center, radius * 0.68, BLAST_COLORS[frame + 1])
-    clouds(0.45, 0.32, BLAST_COLORS[frame + 1])
-    image.circle(center, center, radius * 0.45, BLAST_COLORS[frame])
-  } else {
-    // Дым: клубы расходятся, середина пустеет.
-    clouds(0.75, 0.34 * (1.4 - progress), BLAST_COLORS[frame])
-    clouds(0.55, 0.2 * (1.4 - progress), BLAST_COLORS[frame - 1])
-  }
-  return image
-}
-
-/** Рисует клуб дыма: несколько кругов вразброс, светлые сверху и тёмные снизу. Цвет задаёт оттенок спрайта. */
-function drawPuff(kind: number) {
-  const image = new Pixmap(PUFF_FRAME, PUFF_FRAME)
-  const center = PUFF_FRAME / 2
-  const LOBES = 5
-  for (const [shift, color] of [[1, 0xa8a8ae], [0, 0xe6e6ea]] as const) {
-    image.circle(center, center + shift, 3.5, color)
-    for (let i = 0; i < LOBES; i++) {
-      const angle = (i / LOBES) * Math.PI * 2 + noise(i, kind) * 1.2
-      const reach = 2.2 + noise(i, kind + 7) * 1.4
-      image.circle(Math.round(center + Math.cos(angle) * reach), Math.round(center + Math.sin(angle) * reach) + shift, 2 + noise(i, kind + 13) * 1.2, color)
-    }
-  }
-  return image
-}
-
-/**
- * Грузовой корабль: вид сверху, носом под углом angle (радианы, 0 — вправо, растёт по часовой стрелке).
- * Чертёж описан так, будто корабль смотрит вправо: along — вперёд, across — вправо от носа.
- * Приметы грузовика — коробчатый корпус, ряд контейнеров вдоль палубы и двигательные блоки за кормой;
- * на скулах носа горят бортовые огни, красный слева и зелёный справа.
- */
-export function drawShip(team: TeamColors, angle: number): Pixmap {
-  const image = new Pixmap(SHIP_FRAME, SHIP_FRAME)
-  // Координаты — от центра спрайта, как у юнитов: сдвиг к центру делает originX в Pixmap.fill.
-  image.originX = image.originY = SHIP_FRAME / 2
-  const sin = Math.sin(angle)
-  const cos = Math.cos(angle)
-  const x = (along: number, across: number) => along * cos - across * sin
-  const y = (along: number, across: number) => along * sin + across * cos
-  /** Брусок вдоль хода: от from до to по оси «вперёд», со сдвигом across вбок. */
-  const bar = (from: number, to: number, across: number, width: number, color: number) =>
-    image.line(x(from, across), y(from, across), x(to, across), y(to, across), width, color)
-  /** Брусок поперёк хода на расстоянии along вперёд. */
-  const beam = (along: number, from: number, to: number, width: number, color: number) =>
-    image.line(x(along, from), y(along, from), x(along, to), y(along, to), width, color)
-  const dot = (along: number, across: number, radius: number, color: number) =>
-    image.circle(x(along, across), y(along, across), radius, color)
-
-  // Корпус — длинная коробка с плоской кормой и тупым носом: так грузовик и узнаётся.
-  bar(-10.5, 11.6, 0, 14, SHIP_INK)
-  bar(-10, 11.2, 0, 12, SHIP_HULL[1])
-  bar(-9.8, 10.8, -5, 0.9, SHIP_HULL[3])
-  // Нос со ступенькой.
-  beam(12.4, -4.6, 4.6, 1.8, SHIP_INK)
-  beam(13.2, -2.6, 2.6, 1.2, SHIP_INK)
-  beam(12.4, -3.8, 3.8, 1, SHIP_HULL[1])
-  // Двигательные блоки позади кормы: вынесены за борт, из их чёрных сопел бьёт выхлоп.
-  for (const side of [-1, 1]) {
-    bar(-13.6, -9.6, side * 5, 5.8, SHIP_INK)
-    bar(-13.2, -10, side * 5, 4.6, SHIP_IRON[2])
-    bar(-13.2, -10, side * 2.6, 1.2, SHIP_IRON[3])
-    bar(-13.6, -12.4, side * 5, 5, SHIP_IRON[0])
-  }
-  // Рубка перед грузом: надстройка во всю палубу со стеклом по передней кромке.
-  beam(9.6, -5.4, 5.4, 3.4, SHIP_INK)
-  beam(9.6, -4.4, 4.4, 2.2, SHIP_HULL[2])
-  beam(10.7, -3.2, 3.2, 1, team[2])
-  // Груз: три контейнера вдоль палубы, между ними — тёмные швы, у правого борта каждого — тень.
-  for (const along of [5.6, -0.2, -6]) {
-    beam(along, -4, 4, 4.6, SHIP_INK)
-    bar(along - 1.8, along + 1.8, 0, 6.6, team[1])
-    bar(along - 1.8, along + 1.8, 2.8, 1.2, team[0])
-  }
-  // Огни на скулах носа: слева красный, справа зелёный.
-  for (const side of [-1, 1]) {
-    dot(11.4, side * 5.4, 1, SHIP_INK)
-    dot(11.4, side * 5.4, 0.6, side < 0 ? SHIP_PORT : SHIP_STARBOARD)
-  }
-  return image
-}
-
 /**
  * Клуб дыма. Живёт только на экране, в симуляции его нет: x, y и скорость — в тайлах, age и life — в секундах,
  * size — начальный поперечник в тайлах, grow — во сколько раз он вырастет к концу, shade — яркость, level — плотность.
@@ -279,12 +145,69 @@ interface Puff {
   color?: Color
 }
 
-/** Взрывы и клубы дыма. */
-export function combatSprites(): Sprite[] {
-  return [
-    ...Array.from({ length: BLAST_FRAMES }, (_, i) => drawBlast(i)),
-    ...Array.from({ length: PUFF_KINDS }, (_, i) => drawPuff(i)),
-  ].map(ready)
+interface BeamAnchor {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+function beamAnchor(world: World, entity: Entity, alpha: number): BeamAnchor | undefined {
+  const position = world.get(entity, Position)
+  if (!position) return undefined
+  const unit = world.get(entity, Unit)
+  if (unit) return { ...drawnPosition(position, unit, alpha), width: 0, height: 0 }
+  const building = world.get(entity, Building)
+  if (!building) return { x: position.x, y: position.y, width: 0, height: 0 }
+  const { width, height } = BUILDINGS[building.type]
+  return { x: position.x, y: position.y, width, height }
+}
+
+/** На здании луч заканчивается внутри основания со стороны центра партнёра; у юнита — в интерполированной позиции. */
+function beamEnd(anchor: BeamAnchor, partner: BeamAnchor) {
+  if (!anchor.width) return anchor
+  const insetX = Math.min(BEAM_INSET, anchor.width / 2)
+  const insetY = Math.min(BEAM_INSET, anchor.height / 2)
+  return {
+    x: Math.min(anchor.x + anchor.width - insetX, Math.max(anchor.x + insetX, partner.x + partner.width / 2)),
+    y: Math.min(anchor.y + anchor.height - insetY, Math.max(anchor.y + insetY, partner.y + partner.height / 2)),
+  }
+}
+
+interface TransportBeam {
+  emitter: Entity
+  target: Entity
+  resource: Good
+  fromX: number
+  fromY: number
+  toX: number
+  toY: number
+}
+
+/** Общая геометрия для света и груза в одном кадре. Несколько лучей используют одну позицию каждого участника. */
+export function transportBeams(world: World, alpha: number): TransportBeam[] {
+  const anchors = new Map<Entity, BeamAnchor | undefined>()
+  const anchorOf = (entity: Entity) => {
+    if (!anchors.has(entity)) anchors.set(entity, beamAnchor(world, entity, alpha))
+    return anchors.get(entity)
+  }
+  const beams: TransportBeam[] = []
+  for (const [emitter, beam] of world.query(Beam)) {
+    if (!beam.links.length) continue
+    const own = anchorOf(emitter)
+    if (!own) continue
+    for (const link of beam.links) {
+      const target = link.target as Entity
+      const partner = anchorOf(target)
+      if (!partner) continue
+      const giving = link.pulling ? partner : own
+      const taking = link.pulling ? own : partner
+      const from = beamEnd(giving, taking)
+      const to = beamEnd(taking, giving)
+      beams.push({ emitter, target, resource: link.resource, fromX: from.x, fromY: from.y, toX: to.x, toY: to.y })
+    }
+  }
+  return beams
 }
 
 /**
@@ -319,6 +242,7 @@ export function createCombatPasses(gl: WebGL2RenderingContext, scene: Scene, art
 
   /** Кто над чем работает в этом кадре: считается раз, в проходе света, и рисуется в обоих. */
   let repairs: RepairLink[] = []
+  let cargoBeams: TransportBeam[] = []
   /** Концы луча работы в этом кадре: от края ремонтника до цели; движущийся юнит — там, где он нарисован. */
   const beamOf = (link: RepairLink, alpha: number) => {
     const { world } = scene.sim
@@ -334,44 +258,6 @@ export function createCombatPasses(gl: WebGL2RenderingContext, scene: Scene, art
       fromY += (toY - fromY) * reach
     }
     return { fromX, fromY, toX, toY }
-  }
-
-  /** Где на сущности конец транспортного луча, протянутого к точке (x, y): юнит — где нарисован, здание — ближняя к точке часть основания. */
-  const endOf = (entity: Entity, x: number, y: number, alpha: number) => {
-    const { world } = scene.sim
-    const position = world.get(entity, Position)
-    if (!position) return undefined
-    const unit = world.get(entity, Unit)
-    if (unit) return drawnPosition(position, unit, alpha)
-    const type = world.get(entity, Building)?.type
-    if (type === undefined) return { x: position.x, y: position.y }
-    const { width, height } = BUILDINGS[type]
-    const insetX = Math.min(BEAM_INSET, width / 2)
-    const insetY = Math.min(BEAM_INSET, height / 2)
-    return {
-      x: Math.min(position.x + width - insetX, Math.max(position.x + insetX, x)),
-      y: Math.min(position.y + height - insetY, Math.max(position.y + insetY, y)),
-    }
-  }
-  /** Центр сущности: от него тянется луч к другой. */
-  const centerOf = (entity: Entity, alpha: number) => {
-    const { world } = scene.sim
-    const position = world.get(entity, Position)
-    if (!position) return undefined
-    const unit = world.get(entity, Unit)
-    if (unit) return drawnPosition(position, unit, alpha)
-    const type = world.get(entity, Building)?.type
-    return type === undefined ? position : { x: position.x + BUILDINGS[type].width / 2, y: position.y + BUILDINGS[type].height / 2 }
-  }
-  /** Концы транспортного луча этого кадра: откуда груз уходит и куда приходит. */
-  const tractorOf = (entity: Entity, target: Entity, pulling: boolean, alpha: number) => {
-    const ownCenter = centerOf(entity, alpha)
-    const otherCenter = centerOf(target, alpha)
-    if (!ownCenter || !otherCenter) return undefined
-    const own = endOf(entity, otherCenter.x, otherCenter.y, alpha)!
-    const other = endOf(target, ownCenter.x, ownCenter.y, alpha)!
-    const [from, to] = pulling ? [other, own] : [own, other]
-    return { fromX: from.x, fromY: from.y, toX: to.x, toY: to.y }
   }
 
   const puff = (x: number, y: number, size: number, life: number, shade: number, level: number, speedX = 0, speedY = 0) => {
@@ -432,12 +318,11 @@ export function createCombatPasses(gl: WebGL2RenderingContext, scene: Scene, art
       }
     }
     // Шахта в пуске парит из открытого ствола, и чем ближе старт, тем гуще.
-    const launchTicks = Math.round(BUILDINGS.silo.warhead!.launch / time.step)
     for (const [, silo, building, position] of world.query(Silo, Building, Position)) {
       if (silo.start < 0) continue
-      const share = (clock - silo.start) / launchTicks
-      if (share < STEAM_FROM) continue
-      const expected = STEAM_RATE * delta * ((share - STEAM_FROM) / (1 - STEAM_FROM)) ** 2
+      const share = launchProgress(silo.start, clock, time.step)
+      if (share < SILO_STEAM) continue
+      const expected = STEAM_RATE * delta * ((share - SILO_STEAM) / (1 - SILO_STEAM)) ** 2
       const count = Math.floor(expected) + (Math.random() < expected % 1 ? 1 : 0)
       const { width, height } = BUILDINGS[building.type]
       const cx = position.x + width / 2 + 0.2
@@ -625,15 +510,11 @@ export function createCombatPasses(gl: WebGL2RenderingContext, scene: Scene, art
         for (const link of repairs) {
           const { toX, toY } = beamOf(link, time.alpha)
           // Свет сварки мерцает.
-          lights.add(toX, toY, 12, 5, 0.5 + 0.5 * noise(link.from + link.to, Math.floor(time.elapsed * WELD_RATE * 2)))
+          lights.add(toX, toY, 12, 5, 0.5 + 0.5 * combatNoise(link.from + link.to, Math.floor(time.elapsed * WELD_RATE * 2)))
         }
 
-        for (const [entity, beam] of world.query(Beam)) {
-          for (const link of beam.links) {
-            const ends = tractorOf(entity, link.target as Entity, link.pulling, time.alpha)
-            if (ends) lights.add((ends.fromX + ends.toX) / 2, (ends.fromY + ends.toY) / 2, 10, 4, 0.5)
-          }
-        }
+        cargoBeams = transportBeams(world, time.alpha)
+        for (const { fromX, fromY, toX, toY } of cargoBeams) lights.add((fromX + toX) / 2, (fromY + toY) / 2, 10, 4, 0.5)
 
         emitSmoke(delta)
         // Дым тормозит, набирает скорость ветра и понемногу всплывает; клубы растут и тают.
@@ -725,7 +606,7 @@ export function createCombatPasses(gl: WebGL2RenderingContext, scene: Scene, art
               line(glow, shot.fromX, shot.fromY, shot.toX, shot.toY, 5, FLAME, left * 0.6)
               for (let i = 1; i <= FLAME_TONGUES; i++) {
                 const share = i / FLAME_TONGUES
-                const sway = (noise(seed, i) - 0.5) * 0.5 * share
+                const sway = (combatNoise(seed, i) - 0.5) * 0.5 * share
                 dot(glow, shot.fromX + dx * share - dy * sway, shot.fromY + dy * share + dx * sway, 3 + share * 6, i % 2 ? FLAME : EMBER, left)
               }
               continue
@@ -745,7 +626,7 @@ export function createCombatPasses(gl: WebGL2RenderingContext, scene: Scene, art
             let lastX = shot.fromX
             let lastY = shot.fromY
             for (let i = 1; i <= joints; i++) {
-              const sway = i === joints ? 0 : (noise(seed, i) - 0.5) * 2 * ARC_SWAY
+              const sway = i === joints ? 0 : (combatNoise(seed, i) - 0.5) * 2 * ARC_SWAY
               const x = shot.fromX + (dx * i) / joints + (-dy / length) * sway
               const y = shot.fromY + (dy * i) / joints + (dx / length) * sway
               line(glow, lastX, lastY, x, y, 5, SPARK, left * 0.8)
@@ -873,7 +754,7 @@ export function createCombatPasses(gl: WebGL2RenderingContext, scene: Scene, art
           const dig = world.get(link.to, Dig)?.kind
           const color = link.demolish ? WRECK : dig === 'peak' ? BLAST : dig === 'cliff' ? GRADE : MEND
           const seed = link.from * 31 + link.to
-          const flicker = 0.55 + 0.45 * noise(seed, Math.floor(time * WELD_RATE * 2))
+          const flicker = 0.55 + 0.45 * combatNoise(seed, Math.floor(time * WELD_RATE * 2))
           line(glow, fromX, fromY, toX, toY, 4, color, 0.35 * flicker)
           line(glow, fromX, fromY, toX, toY, 1.5, color, flicker)
           dot(glow, fromX, fromY, 4, color, 0.8)
@@ -883,8 +764,8 @@ export function createCombatPasses(gl: WebGL2RenderingContext, scene: Scene, art
           const beat = time * WELD_RATE
           const phase = beat - Math.floor(beat)
           for (let i = 0; i < WELD_SPARKS; i++) {
-            const angle = noise(seed + i * 7, Math.floor(beat)) * Math.PI * 2
-            const reach = WELD_SPREAD * (0.4 + 0.6 * noise(seed + i * 13, Math.floor(beat))) * phase
+            const angle = combatNoise(seed + i * 7, Math.floor(beat)) * Math.PI * 2
+            const reach = WELD_SPREAD * (0.4 + 0.6 * combatNoise(seed + i * 13, Math.floor(beat))) * phase
             // Искра падает: чем дальше улетела, тем ниже.
             dot(glow, toX + Math.cos(angle) * reach, toY + Math.sin(angle) * reach + reach * phase * 0.6, 2, i % 2 ? CORE : color, 1 - phase)
           }
@@ -917,18 +798,15 @@ export function createCombatPasses(gl: WebGL2RenderingContext, scene: Scene, art
         }
 
         // Транспортный луч: бирюзовая полоса, по которой груз бежит от того, кто отдаёт, к тому, кто забирает.
-        for (const [entity, beam] of world.query(Beam)) for (const link of beam.links) {
-          const ends = tractorOf(entity, link.target as Entity, link.pulling, alpha)
-          if (!ends) continue
-          const { fromX, fromY, toX, toY } = ends
+        for (const { emitter, target, resource, fromX, fromY, toX, toY } of cargoBeams) {
           if (!visible(fromX, fromY) && !visible(toX, toY)) continue
-          const shimmer = 0.75 + 0.25 * Math.sin(time * 9 + entity + link.target)
+          const shimmer = 0.75 + 0.25 * Math.sin(time * 9 + emitter + target)
           line(glow, fromX, fromY, toX, toY, 7, TRACTOR, 0.18 * shimmer)
           line(glow, fromX, fromY, toX, toY, 2, TRACTOR, 0.55 * shimmer)
           dot(glow, fromX, fromY, 6, TRACTOR, 0.7)
           dot(glow, toX, toY, 6, TRACTOR, 0.7)
           const length = Math.hypot(toX - fromX, toY - fromY)
-          const CARGO = cargoColor(GOOD_COLORS[link.resource])
+          const CARGO = cargoColor(GOOD_COLORS[resource])
           const count = Math.floor(length / CARGO_STEP)
           const shift = ((time * CARGO_SPEED) / CARGO_STEP) % 1
           for (let i = 0; i < count; i++) {
@@ -970,9 +848,6 @@ export function createCombatPasses(gl: WebGL2RenderingContext, scene: Scene, art
         blasts.destroy()
         glow.destroy()
         solid.destroy()
-        spriteProgram.destroy()
-        lineProgram.destroy()
-        atlas.texture.destroy()
       },
     },
   }

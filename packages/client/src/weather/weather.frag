@@ -1,5 +1,4 @@
-#version 300 es
-precision highp float;
+// Константы тайлов и окна текстуры задаёт mapShader.ts.
 
 in vec2 vUV;
 out vec4 finalColor;
@@ -16,11 +15,6 @@ uniform float uPixel; // тайлов мира на физический пик�
 // Настройка графики: 2 — капли ищутся во всех соседних клетках и снег в три слоя; 1 — капли в трёх ближайших
 // соседях и снег в два слоя; 0 — так же, но снег в один слой.
 uniform int uDetail;
-
-// Должны совпадать с terrain.frag.
-const int WINDOW = 512;
-const float PERIOD = float(WINDOW);
-const float TEXELS_PER_TILE = 16.0;
 
 // Что выпадает в каждом биоме: эрг, солончаки, красные пустоши, топи.
 // В пустынях ветер несёт пыль цвета местного песка, на солончаках идёт снег, в топях — дождь и стоит туман.
@@ -131,7 +125,7 @@ float rainDrops(ivec2 texel, float amount) {
 
       float fade = (life - DROP_FALL) / (1.0 - DROP_FALL);
       int type = int(texelFetch(uMap, ivec2(floor(landing / TEXELS_PER_TILE)) & (WINDOW - 1), 0).r * 255.0 + 0.5);
-      if (type == 0) {
+      if (type == SWAMP) {
         // Круг на воде.
         if (abs(length(delta) - (0.8 + fade * 3.2)) < 0.5) alpha = max(alpha, 0.6 * (1.0 - fade));
       } else if (fade < 0.5 && length(delta) < 0.6 + fade * 1.6) {

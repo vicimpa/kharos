@@ -1,6 +1,7 @@
+import { hostText } from '@kharos/i18n'
 import type { BattleConfig } from '@kharos/shared/settings'
-import { createSim, driveBattle, openSpawn, randomArmy, spawnBattle, spawnSandbox, spawnStartingUnits, type Sim, type SimOptions, type SimSave } from '@kharos/sim-ts'
-import { createHost, type Host, type HostNames, type Peer } from './host'
+import { createSim, driveBattle, prepareStartingLand, randomArmy, spawnBattle, spawnSandbox, spawnStartingUnits, type Sim, type SimOptions, type SimSave } from '@kharos/sim-ts'
+import { createHost, NoStartingSite, type Host, type HostNames, type Peer } from './host'
 
 /**
  * Во что играют: обычная игра; показательный бой — две случайные армии сходятся снова и снова, каждый раз в новом
@@ -37,11 +38,19 @@ export interface LocalSetup {
 export type LocalControl =
   | ({ type: 'start' } & LocalSetup)
   | { type: 'restart'; options: SimOptions; battle: BattleConfig }
+  | { type: 'save' }
+  | { type: 'suspend' }
+  | { type: 'resume'; sequence: number; requested?: true }
   | { type: 'leave' }
   | { type: 'reload'; save: SimSave }
 
 /** Что воркер шлёт вкладке, кроме текста протокола: сохранение, чтобы она положила его в свой браузер. */
-export type LocalNotice = { type: 'saved'; save: SimSave }
+export interface SaveRevision {
+  host: string
+  sequence: number
+}
+
+export type LocalNotice = { type: 'saved'; save: SimSave; revision: SaveRevision; requested?: true; resume?: number }
 
 /** Канал до одной вкладки: MessagePort общего воркера или сам обычный воркер. */
 export interface LocalPort {
@@ -61,7 +70,11 @@ export function createWorld(options: SimOptions, mode: GameMode, battle: BattleC
     spawnBattle(sim, LOCAL_PLAYER, 0, 0, own, mirror ? own : randomArmy(budget, weights), gap)
   } else {
     // У начала мира, но не в кармане за обрывами.
-    const spot = openSpawn(sim, 0, 0)
+    const spot = prepareStartingLand(sim)
+    if (!spot) {
+      sim.destroy()
+      throw new NoStartingSite()
+    }
     spawnStartingUnits(sim, LOCAL_PLAYER, spot.x, spot.y)
   }
   return sim
@@ -69,7 +82,7 @@ export function createWorld(options: SimOptions, mode: GameMode, battle: BattleC
 
 export interface LocalServer {
   /** Подключает вкладку. */
-  connect(port: LocalPort): void
+  connect(port: LocalPort, onLeave?: () => void): void
   /** Продвигает игру на seconds реального времени. */
   advance(seconds: number): void
   /** Хост, когда первая вкладка уже завела мир. */
@@ -84,51 +97,98 @@ export function createLocalServer(): LocalServer {
   let host: Host | null = null
   let setup: Omit<LocalSetup, 'save'> | null = null
   const ports = new Set<LocalPort>()
+  // Последняя вкладка в BFCache могла ещё не записать финальный снимок на диск.
+  let parked = false
+  const source = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
+  let sequence = 0
+  const snapshot = (sim: Sim): LocalNotice => ({ type: 'saved', save: sim.save(), revision: { host: source, sequence: ++sequence } })
+  const requested = new Set<LocalPort>()
   let sinceSave = 0
   let sinceOrders = 0
   let battleOver = 0
 
-  const restart = () => {
-    if (!host || !setup) return
-    host.replace(createWorld(setup.options, setup.mode, setup.battle))
+  const restart = (next = setup) => {
+    if (!host || !next) return false
+    try {
+      host.replace(createWorld(next.options, next.mode, next.battle))
+    } catch (error) {
+      if (!(error instanceof NoStartingSite)) throw error
+      return false
+    }
+    setup = next
     battleOver = 0
+    return true
   }
 
   return {
     get host() {
       return host
     },
-    connect(port) {
+    connect(port, onLeave) {
       let peer: Peer | null = null
+      let suspended = false
+      const join = () => {
+        parked = false
+        ports.add(port)
+        peer = host!.join(text => port.postMessage(text))
+      }
       port.onmessage = ({ data }) => {
         if (typeof data === 'string') return peer?.receive(data)
         const control = data as LocalControl
-        if (control.type === 'start' && !peer) {
+        if (control.type === 'start' && !peer && !suspended) {
           // Пока в мир никто не играет, правда — в сохранении вкладки: его могли поправить в редакторе, загрузить из
           // файла или дописать последней записью. Мир, оставшийся в воркере, тогда не продолжается, а заводится заново из
           // него; без сохранения вкладка застаёт мир, каким его оставили.
-          if (!host || (!ports.size && control.save)) {
+          if (!host || (!ports.size && !parked && control.save)) {
             const { save, ...rest } = control
+            const resumed = save && rest.mode === 'play' ? createSim({ ...save, rules: save.rules ?? rest.options.rules }) : null
+            let sim: Sim
+            try {
+              sim = resumed ?? createWorld(rest.options, rest.mode, rest.battle)
+            } catch (error) {
+              if (!(error instanceof NoStartingSite)) throw error
+              port.postMessage(JSON.stringify({ type: 'refused', reason: hostText('noStartingSite') }))
+              return
+            }
             setup = rest
-            const resumed = save && rest.mode === 'play' ? createSim({ ...save, rules: rest.options.rules }) : null
-            const sim = resumed ?? createWorld(rest.options, rest.mode, rest.battle)
             if (host) host.replace(sim)
             else host = createHost(sim, LOCAL_PLAYER, undefined, { names: rest.names })
           }
-          ports.add(port)
-          peer = host.join((text) => port.postMessage(text))
+          join()
+        } else if (control.type === 'resume' && suspended && host) {
+          suspended = false
+          join()
+          // Пока вкладка была заморожена, редактор или соседняя вкладка могли изменить слот.
+          if (setup?.mode === 'play') port.postMessage({ ...snapshot(host.sim), resume: control.sequence, ...(control.requested && { requested: true }) })
         } else if (control.type === 'reload') {
           // Сохранение поправили в редакторе, пока в слот играют: все вкладки получают поправленный мир.
-          if (host && setup?.mode === 'play') host.replace(createSim({ ...control.save, rules: setup.options.rules }))
+          if (host && setup?.mode === 'play') host.replace(createSim({ ...control.save, rules: control.save.rules ?? setup.options.rules }))
         } else if (control.type === 'restart' && setup) {
-          setup = { ...setup, options: control.options, battle: control.battle }
-          restart()
-        } else if (control.type === 'leave') {
-          // Уходящая вкладка уносит мир как есть: в меню список сохранений покажет его свежим.
-          if (peer && host && setup?.mode === 'play') port.postMessage({ type: 'saved', save: host.sim.save() } satisfies LocalNotice)
+          if (!restart({ ...setup, options: control.options, battle: control.battle })) {
+            port.postMessage(JSON.stringify({ type: 'chat', lines: [{ player: 0, name: '', text: hostText('noStartingSite') }] }))
+          }
+        } else if (control.type === 'save' && peer && host && setup?.mode === 'play') {
+          // Приказ перед запросом сохранения мог ещё ждать своего тика.
+          requested.add(port)
+        } else if (control.type === 'leave' || control.type === 'suspend') {
+          const wasPlaying = !!peer
+          const waiting = requested.delete(port)
           peer?.leave()
           peer = null
           ports.delete(port)
+          if (wasPlaying && !ports.size) parked = control.type === 'suspend'
+          if (wasPlaying && host && setup?.mode === 'play') {
+            if (!ports.size) host.advance(host.sim.time.step)
+            // Сообщение замороженному документу может вытеснить его из BFCache. Если есть другая вкладка,
+            // она запишет снимок того же слота. Последняя вкладка получит снимок при первой возможности.
+            const writer = control.type === 'suspend' ? ports.values().next().value ?? port : port
+            writer.postMessage({ ...snapshot(host.sim), ...(writer === port && waiting && { requested: true }) })
+          }
+          if (control.type === 'suspend') suspended = suspended || wasPlaying
+          else {
+            port.onmessage = null
+            onLeave?.()
+          }
         }
       }
     },
@@ -145,13 +205,17 @@ export function createLocalServer(): LocalServer {
           if (!driveBattle(host.sim, LOCAL_PLAYER)) battleOver = seconds
         }
       }
-      host.advance(seconds)
+      const ticks = host.advance(seconds)
       sinceSave += seconds
-      if (setup.mode === 'play' && sinceSave >= SAVE_INTERVAL && ports.size) {
-        sinceSave = 0
-        const notice: LocalNotice = { type: 'saved', save: host.sim.save() }
-        for (const port of ports) port.postMessage(notice)
+      if (setup.mode !== 'play' || !ticks) return
+      const autosave = sinceSave >= SAVE_INTERVAL
+      if (!autosave && !requested.size) return
+      if (autosave) sinceSave = 0
+      const notice = snapshot(host.sim)
+      for (const port of autosave ? ports : requested) {
+        port.postMessage(requested.has(port) ? { ...notice, requested: true } : notice)
       }
+      requested.clear()
     },
   }
 }

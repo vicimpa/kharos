@@ -1,22 +1,19 @@
 /**
  * Пиксельный скин интерфейса: рамки панелей, утопленные окна, кнопки и монета рисуются кодом — как здания и юниты,
  * теми же тонами, — и отдаются стилям как картинки через CSS-переменные (--skin-*). Рамки — девятичастные:
- * SIZE×SIZE пикселей, углы по CORNER пикселей, в стилях каждый пиксель скина — SCALE пикселей экрана
- * (border-image: var(--skin-panel) 4 fill / 8px).
+ * размер среза и экранную толщину задаёт border-image в стилях.
  */
 
 const SIZE = 12
-/** Сторона угла девятичастной рамки в пикселях скина: столько отрезает border-image-slice. */
-export const CORNER = 4
 
 /** Те же тона, что у построек: чернила, сталь от тёмной к светлой, огни команды, золото кредитов. */
 export const INK = '#0b111b'
-export const STEEL = ['#1c2b3e', '#2d4560', '#41617f', '#6184a3', '#9bb9d1'] as const
-export const DEEP = '#0e1825'
-export const WELL = '#070d15'
-export const TEAM = ['#10358f', '#1f63d8', '#5aa9ff', '#e4f4ff'] as const
-export const GOLD = ['#5a3d0c', '#c9962b', '#f0c95a', '#fff1b8'] as const
-export const RED = ['#4a1410', '#a8382a', '#ff6b5a'] as const
+const STEEL = ['#1c2b3e', '#2d4560', '#41617f', '#6184a3', '#9bb9d1'] as const
+const DEEP = '#0e1825'
+const WELL = '#070d15'
+const TEAM = ['#10358f', '#1f63d8', '#5aa9ff', '#e4f4ff'] as const
+const GOLD = ['#5a3d0c', '#c9962b', '#f0c95a', '#fff1b8'] as const
+const RED = ['#4a1410', '#a8382a', '#ff6b5a'] as const
 
 type Paint = (x: number, y: number, width: number, height: number, color: string) => void
 
@@ -72,9 +69,6 @@ const coin = () =>
     paint(2, 2, 2, 1, GOLD[3])
     paint(2, 3, 1, 1, GOLD[3])
   })
-
-/** Пиксель скина на экране: столько пикселей CSS занимает один его пиксель (border-image … / 8px при CORNER = 4). */
-export const SKIN_SCALE = 2
 
 let drawn: Record<SkinName, HTMLCanvasElement> | null = null
 

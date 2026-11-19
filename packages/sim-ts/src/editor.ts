@@ -4,11 +4,11 @@ import { BUILDINGS, canPlace, placeBuilding, type BuildingType } from './buildin
 import { Attached, Builds, Building, Carrier, Ghost, Turret, Health, Inventory, Owner, Path, Player, Position, Unit } from './components'
 import { DEPOSIT_CELL, DEPOSIT_SIZE, addDeposit, depositAt, depositsIn, depositNear, dropDeposit, prepareDeposits, reserveLeft, type DepositKind, type DepositSpot } from './deposits'
 import { creditsOf, addCredits } from './economy'
-import { releaseHauler } from './hauling'
+import { releaseHauler } from './haulers'
 import { apply, type Command } from './commands'
 import { wrap } from './common'
 import { stopAttack } from './combat'
-import { clearOrders } from './orders'
+import { clearOrders } from './orderQueue'
 import { clearTactics } from './tactics'
 import type { Good } from './resources'
 import type { Sim } from './sim'
@@ -187,7 +187,7 @@ export function putBuilding(sim: Sim, type: BuildingType, x: number, y: number, 
 }
 
 /** Может ли юнит вида type стоять на тайле (x, y): наземному — проходимо и не у подножия обрыва (пехоте — можно). */
-export function canPut(sim: Sim, type: UnitType, x: number, y: number) {
+function canPut(sim: Sim, type: UnitType, x: number, y: number) {
   const { bounds } = sim
   if (flies(type)) return x >= bounds.left && y >= bounds.top && x < bounds.right && y < bounds.bottom
   return isWalkable(sim, x, y, UNITS[type].kind === 'infantry')

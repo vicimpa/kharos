@@ -1,10 +1,10 @@
 import type { Component, ComponentInput, Entity } from './component'
 
 /** Данные компонентов запроса, в том же порядке. */
-export type DataOf<C extends Component<any>[]> = { [K in keyof C]: C[K] extends Component<infer T> ? T : never }
+export type DataOf<C extends Component[]> = { [K in keyof C]: C[K] extends Component<infer T> ? T : never }
 
 /** Строка запроса: сущность и данные её компонентов. */
-export type Row<C extends Component<any>[]> = [Entity, ...DataOf<C>]
+export type Row<C extends Component[]> = [Entity, ...DataOf<C>]
 
 /** То, что возвращает наблюдатель: необязательная функция очистки. */
 export type Cleanup = void | (() => void)
@@ -16,11 +16,13 @@ export interface WorldSnapshot {
   /** Номер, который получит следующая новая сущность. */
   next: number
   entities: [id: number, components: Record<string, object>][]
+  /** Порядок обхода тех хранилищ, где он отличается от порядка сущностей в снимке. */
+  order?: Record<string, number[]>
 }
 
 /**
  * Операция над миром в журнале (World.journal): создание и уничтожение сущности, добавление, изменение и снятие
- * компонента, сдвиг номера следующей сущности. Данные — JSON, снятый в момент операции: у set — только изменённые поля.
+ * компонента, восстановление порядка хранилища и номера следующей сущности. Данные add и set снимаются в момент операции.
  */
 export type JournalOp =
   | [op: 'spawn', entity: number]
@@ -29,13 +31,14 @@ export type JournalOp =
   | [op: 'set', entity: number, key: string, patch: string]
   | [op: 'remove', entity: number, key: string]
   | [op: 'next', next: number]
+  | [op: 'order', key: string, entities: number[]]
 
 /** Копия данных компонента. Данные сохраняемых компонентов обязаны переживать JSON. */
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 
 interface Observer {
-  components: Component<any>[]
-  enter: (entity: Entity, ...data: any[]) => Cleanup
+  components: Component[]
+  enter: (entity: Entity, ...data: object[]) => Cleanup
   /** Сущности, для которых наблюдатель сейчас запущен, и их очистка. */
   active: Map<Entity, Cleanup>
 }
@@ -67,6 +70,28 @@ class Store<T extends object> {
     this.data[this.index.get(entity)!] = value
   }
 
+  /** Восстанавливает очередность без повторной рассылки изменений наблюдателям. */
+  restoreOrder(order: number[]) {
+    let at = 0
+    for (const id of order) {
+      const entity = id as Entity
+      const from = this.index.get(entity)
+      // Старый формат мог содержать компонент, который убрала миграция.
+      if (from === undefined || from < at) continue
+      if (from !== at) {
+        const other = this.entities[at]
+        const value = this.data[at]
+        this.entities[at] = entity
+        this.data[at] = this.data[from]
+        this.entities[from] = other
+        this.data[from] = value
+        this.index.set(entity, at)
+        this.index.set(other, from)
+      }
+      at++
+    }
+  }
+
   /** На место удалённого встаёт последний: массивы остаются плотными. */
   remove(entity: Entity) {
     const at = this.index.get(entity)!
@@ -91,17 +116,17 @@ export class World {
   private nextEntity = 1
   private readonly entities = new Set<Entity>()
   /** Хранилища, наблюдатели и слушатели — по номеру компонента. */
-  private readonly stores: (Store<any> | undefined)[] = []
+  private readonly stores: (Store<object> | undefined)[] = []
   private readonly observers: (Observer[] | undefined)[] = []
   private readonly listeners: (Set<ChangeListener> | undefined)[] = []
-  private changed = new Map<Component<any>, Set<Entity>>()
+  private changed = new Map<Component, Set<Entity>>()
   /** Сколько запросов сейчас обходится. Пока идёт обход, состав сущностей не меняется. */
   private iterating = 0
   private deferred: (() => void)[] = []
   /**
    * Журнал: получает каждую операцию над хранилищами в том порядке, в каком она применена. Кто повторит их в том же
-   * порядке, получит тот же мир и тот же порядок обхода запросов, — так зеркалится мир другой симуляции, см.
-   * docs/boundary.md. Правку данных на месте, в обход set(), журнал не видит.
+   * порядке через replay(), получит тот же мир и тот же порядок обхода запросов. Чтобы сообщить журналу
+   * о правке данных на месте, вызови touch().
    */
   journal?: (op: JournalOp) => void
 
@@ -115,7 +140,7 @@ export class World {
     return this.entities.size
   }
 
-  spawn(...inputs: ComponentInput<any>[]): Entity {
+  spawn(...inputs: ComponentInput[]): Entity {
     const entity = this.nextEntity++ as Entity
     this.entities.add(entity)
     this.journal?.(['spawn', entity])
@@ -167,7 +192,7 @@ export class World {
   }
 
   /** Убирает компонент. Во время обхода запроса откладывается до его конца. */
-  remove(entity: Entity, component: Component<any>) {
+  remove(entity: Entity, component: Component) {
     if (this.iterating) {
       this.deferred.push(() => this.remove(entity, component))
       return
@@ -189,7 +214,7 @@ export class World {
     this.mark(entity, component)
   }
 
-  has(entity: Entity, component: Component<any>) {
+  has(entity: Entity, component: Component) {
     return this.stores[component.id]?.has(entity) ?? false
   }
 
@@ -198,7 +223,7 @@ export class World {
    * после set() его нужно прочитать заново.
    */
   get<T extends object>(entity: Entity, component: Component<T>): T | undefined {
-    return this.stores[component.id]?.get(entity)
+    return this.storeOf(component)?.get(entity)
   }
 
   /**
@@ -206,7 +231,7 @@ export class World {
    * Единственный способ изменить отслеживаемый компонент. Если компонента нет, добавляет его.
    */
   set<T extends object>(entity: Entity, component: Component<T>, patch: Partial<T>) {
-    const store: Store<T> | undefined = this.stores[component.id]
+    const store = this.storeOf(component)
     const current = store?.get(entity)
     if (!store || !current) {
       this.add(entity, component(patch))
@@ -229,7 +254,7 @@ export class World {
   }
 
   /** Сообщает подписчикам, что данные компонента поменяли на месте, в обход set(). */
-  touch(entity: Entity, component: Component<any>) {
+  touch(entity: Entity, component: Component) {
     if (!this.has(entity, component)) return
     // Журналу — всё значение: что именно поменяли на месте, мир не знает.
     this.journal?.(['set', entity, component.key, JSON.stringify(this.get(entity, component))])
@@ -237,7 +262,7 @@ export class World {
   }
 
   /** Сколько сущностей с этим компонентом. */
-  count(component: Component<any>) {
+  count(component: Component) {
     return this.stores[component.id]?.entities.length ?? 0
   }
 
@@ -249,8 +274,8 @@ export class World {
    * Пока обход не закончен, spawn() создаёт сущность, но её компоненты, а также add(), remove()
    * и destroy() применяются после обхода.
    */
-  query<C extends Component<any>[]>(...components: C): IterableIterator<Row<C>> {
-    const stores: Store<any>[] = []
+  query<C extends Component[]>(...components: C): IterableIterator<Row<C>> {
+    const stores: Store<object>[] = []
     for (const component of components) {
       const store = this.stores[component.id]
       if (!store) return EMPTY
@@ -286,7 +311,7 @@ export class World {
    *
    * Возвращает отписку; она вызывает очистку для всех сущностей, за которыми наблюдатель ещё следит.
    */
-  observe<C extends Component<any>[]>(components: [...C], enter: (entity: Entity, ...data: DataOf<C>) => Cleanup) {
+  observe<C extends Component[]>(components: [...C], enter: (entity: Entity, ...data: DataOf<C>) => Cleanup) {
     const observer: Observer = { components, enter: enter as Observer['enter'], active: new Map() }
     for (const component of components) (this.observers[component.id] ??= []).push(observer)
     for (const [entity] of this.query(...components)) this.activate(observer, entity)
@@ -305,7 +330,7 @@ export class World {
    * Подписка на изменения компонента: set(), touch(), добавление и удаление. Слушатель получает сущность
    * и сам читает её состояние. Вызывается из flush(), не больше раза на сущность за один flush(). Возвращает отписку.
    */
-  onChange(component: Component<any>, listener: ChangeListener) {
+  onChange(component: Component, listener: ChangeListener) {
     const listeners = (this.listeners[component.id] ??= new Set())
     listeners.add(listener)
     return () => {
@@ -335,8 +360,9 @@ export class World {
    * так в нём не оказывается то, что живёт только на клиенте. keep — какие сущности брать: так хост шлёт
    * игроку только то, что тот видит.
    */
-  snapshot(components: Component<any>[], keep?: (entity: Entity) => boolean): WorldSnapshot {
+  snapshot(components: Component[], keep?: (entity: Entity) => boolean): WorldSnapshot {
     const entities: WorldSnapshot['entities'] = []
+    const rank = new Map<Entity, number>()
     for (const entity of this.entities) {
       if (keep && !keep(entity)) continue
       const data: Record<string, object> = {}
@@ -347,23 +373,51 @@ export class World {
         data[component.key] = copy(value)
         found = true
       }
-      if (found) entities.push([entity, data])
+      if (found) {
+        rank.set(entity, entities.length)
+        entities.push([entity, data])
+      }
     }
-    return { next: this.nextEntity, entities }
+    const snapshot: WorldSnapshot = { next: this.nextEntity, entities }
+    for (const component of components) {
+      const members = this.stores[component.id]?.entities
+      if (!members) continue
+      let previous = -1
+      for (const entity of members) {
+        const index = rank.get(entity)
+        if (index === undefined) continue
+        if (index < previous) {
+          // keep исключает скрытые сущности также из порядка обхода.
+          const order = (snapshot.order ??= {})
+          order[component.key] = members.filter((id) => rank.has(id))
+          break
+        }
+        previous = index
+      }
+    }
+    return snapshot
   }
 
   /**
    * Заменяет содержимое мира снимком: сущности получают прежние номера, поэтому ссылки между ними остаются верными.
    * Компоненты снимка, которых нет в списке, пропускаются. Наблюдатели и подписки срабатывают как обычно.
    */
-  restore(snapshot: WorldSnapshot, components: Component<any>[]) {
+  restore(snapshot: WorldSnapshot, components: Component[]) {
     if (this.iterating) throw new Error('Нельзя восстанавливать мир во время обхода запроса')
     this.clear()
     const byKey = new Map(components.map((component) => [component.key, component]))
-    for (const [id, data] of snapshot.entities) this.insert(id, data, byKey)
-    if (snapshot.next > this.nextEntity) {
-      this.nextEntity = snapshot.next
-      this.journal?.(['next', snapshot.next])
+    let next = Number.isSafeInteger(snapshot.next) ? Math.max(1, snapshot.next) : 1
+    for (const [id, data] of snapshot.entities) {
+      this.insert(id, data, byKey)
+      next = Math.max(next, id + 1)
+    }
+    for (const [key, order] of Object.entries(snapshot.order ?? {})) {
+      const component = byKey.get(key)
+      if (component && Array.isArray(order)) this.restoreStoreOrder(component, order)
+    }
+    if (next !== this.nextEntity) {
+      this.nextEntity = next
+      this.journal?.(['next', next])
     }
   }
 
@@ -371,7 +425,7 @@ export class World {
    * Добавляет одну сущность из снимка под её прежним номером, не трогая остальные. Так клиент дополняет
    * присланный мир тем, что помнит сам.
    */
-  insert(id: number, data: Record<string, object>, components: Component<any>[] | Map<string, Component<any>>) {
+  insert(id: number, data: Record<string, object>, components: Component[] | Map<string, Component>) {
     if (this.iterating) throw new Error('Нельзя добавлять сущности во время обхода запроса')
     const byKey = components instanceof Map ? components : new Map(components.map((component) => [component.key, component]))
     const entity = id as Entity
@@ -389,7 +443,7 @@ export class World {
    * components — компоненты по именам; операции с незнакомым компонентом пропускаются. Данные add и set — JSON-текст
    * или уже разобранный объект.
    */
-  replay(op: JournalOp | [op: 'add' | 'set', entity: number, key: string, data: object], components: ReadonlyMap<string, Component<any>>) {
+  replay(op: JournalOp | [op: 'add' | 'set', entity: number, key: string, data: object], components: ReadonlyMap<string, Component>) {
     switch (op[0]) {
       case 'spawn': {
         const entity = op[1] as Entity
@@ -399,10 +453,15 @@ export class World {
         if (entity >= this.nextEntity) this.nextEntity = entity + 1
         return
       }
+      case 'order': {
+        const component = components.get(op[1])
+        if (component) this.restoreStoreOrder(component, op[2])
+        return
+      }
       case 'destroy':
         return this.destroy(op[1] as Entity)
       case 'next':
-        if (op[1] > this.nextEntity) {
+        if (op[1] !== this.nextEntity) {
           this.nextEntity = op[1]
           this.journal?.(['next', op[1]])
         }
@@ -417,7 +476,19 @@ export class World {
     else this.remove(entity, component)
   }
 
-  private mark(entity: Entity, component: Component<any>) {
+  /** Уникальный id выдаётся самому Component<T>; add создаёт под ним только Store<T>. */
+  private storeOf<T extends object>(component: Component<T>) {
+    return this.stores[component.id] as Store<T> | undefined
+  }
+
+  private restoreStoreOrder(component: Component, order: number[]) {
+    const store = this.stores[component.id]
+    if (!store) return
+    store.restoreOrder(order)
+    this.journal?.(['order', component.key, order.slice()])
+  }
+
+  private mark(entity: Entity, component: Component) {
     // Без слушателей копить изменения незачем.
     if (!this.listeners[component.id]?.size) return
     let entities = this.changed.get(component)
@@ -463,8 +534,8 @@ class Query<R extends unknown[]> implements IterableIterator<R> {
 
   constructor(
     private readonly world: World,
-    private readonly stores: Store<any>[],
-    private readonly driver: Store<any>,
+    private readonly stores: Store<object>[],
+    private readonly driver: Store<object>,
   ) {
     this.row = new Array(stores.length + 1) as unknown as R
     this.result = { done: false, value: this.row }

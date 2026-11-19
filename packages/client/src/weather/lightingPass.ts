@@ -2,7 +2,7 @@ import { bindScreen, createProgram, createQuads, createTarget, setBlend } from '
 import type { Scene } from '../game/scene'
 import { graphics } from '../render/graphics'
 import type { Pass } from '../render/renderer'
-import { blitTexelGrid, createBlitProgram, createTexelGrid, fitTexelGrid } from '../render/texelGrid'
+import { TEXELS_PER_TILE, blitTexelGrid, createBlitProgram, createTexelGrid, fitTexelGrid } from '../render/texelGrid'
 
 /** Цвет, которым огни освещают землю, и цвет их ореола. */
 const LIGHT_COLOR = [0xa8 / 255, 0xd0 / 255, 0xff / 255]
@@ -35,7 +35,7 @@ out vec2 vTexel;
 flat out float vRadius;
 flat out float vLevel;
 
-const float TEXELS_PER_TILE = 16.0;
+const float TEXELS_PER_TILE = float(${TEXELS_PER_TILE});
 
 void main() {
   vRadius = aSpot.z;
@@ -86,7 +86,7 @@ out vec2 vTexel;
 flat out vec4 vBeam;
 flat out vec4 vCone;
 
-const float TEXELS_PER_TILE = 16.0;
+const float TEXELS_PER_TILE = float(${TEXELS_PER_TILE});
 
 void main() {
   vBeam = aBeam;
@@ -114,7 +114,7 @@ uniform vec3 uColor;
 uniform sampler2D uOccluders;
 out vec4 finalColor;
 
-const float TEXELS_PER_TILE = 16.0;
+const float TEXELS_PER_TILE = float(${TEXELS_PER_TILE});
 const float LEVELS = 5.0;
 const float BAYER[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
 // Сколько раз луч зрения проверяется на преграду (настройка графики: 10, 20 или 40) и на сколько пикселей
@@ -164,12 +164,12 @@ void main() {
 export function createLightingPass(gl: WebGL2RenderingContext, scene: Scene, casters: Pass[] = []): Pass {
   const spotProgram = createProgram(gl, SPOT_VERTEX, SPOT_FRAGMENT)
   const blitProgram = createBlitProgram(gl)
-  const cut = createQuads(gl, spotProgram, { aSpot: 4 })
-  const bloom = createQuads(gl, spotProgram, { aSpot: 4 })
-  const lightmap = createTarget(gl)
   // Программа луча собрана под текущую точность теней; сменили настройку — собирается заново вместе с квадратами.
   let steps = SHADOW_STEPS[graphics().shadows]
   let beamProgram = createProgram(gl, BEAM_VERTEX, beamFragment(steps))
+  const cut = createQuads(gl, spotProgram, { aSpot: 4 })
+  const bloom = createQuads(gl, spotProgram, { aSpot: 4 })
+  const lightmap = createTarget(gl)
   let beams = createQuads(gl, beamProgram, { aBeam: 4, aCone: 4 })
   const occluders = createTarget(gl)
   /** Карты освещённости и силуэтов: у них свой размер и свой сдвиг. */
@@ -195,7 +195,6 @@ export function createLightingPass(gl: WebGL2RenderingContext, scene: Scene, cas
 
       if (steps !== SHADOW_STEPS[graphics().shadows]) {
         beams.destroy()
-        beamProgram.destroy()
         steps = SHADOW_STEPS[graphics().shadows]
         beamProgram = createProgram(gl, BEAM_VERTEX, beamFragment(steps))
         beams = createQuads(gl, beamProgram, { aBeam: 4, aCone: 4 })
@@ -247,9 +246,6 @@ export function createLightingPass(gl: WebGL2RenderingContext, scene: Scene, cas
       lightmap.destroy()
       beams.destroy()
       occluders.destroy()
-      beamProgram.destroy()
-      spotProgram.destroy()
-      blitProgram.destroy()
     },
   }
 }

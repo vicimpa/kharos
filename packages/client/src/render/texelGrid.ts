@@ -1,8 +1,8 @@
 import { SCREEN_VERTEX, createProgram, drawQuad, type Program, type Texture } from '../gl'
 import type { Frame, View } from './renderer'
 
-/** Пикселей местности (текселей пиксель-арта) на тайл. */
-export const TEXELS_PER_TILE = 16
+import { TEXELS_PER_TILE } from './tileScale'
+export { TEXELS_PER_TILE } from './tileScale'
 
 /**
  * Карта, в которую проход рисует вместо экрана, — в сетке местности, по пикселю на тексель пиксель-арта. Вблизи
@@ -65,7 +65,7 @@ export function fitTexelGrid(grid: TexelGrid, frame: Frame, closeFrom = 1) {
 }
 
 /** Переносит карту на экран: ближайший пиксель карты, без сглаживания. extra — GLSL, правящий finalColor по tile. */
-export const blitFragment = (extra = '', uniforms = '') => `#version 300 es
+const blitFragment = (extra = '', uniforms = '') => `#version 300 es
 precision highp float;
 in vec2 vUV;
 uniform sampler2D uTexture;

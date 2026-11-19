@@ -1,12 +1,13 @@
 import { component } from '@kharos/ecs'
-import type { BuildingType } from './buildings'
+import type { CarryOrder } from './carrying'
+import type { BuildingType } from './buildingTypes'
 import type { Amounts, Good, Product, Resource } from './resources'
 import type { TurretType } from './turrets'
-import type { UnitType } from './units'
+import type { UnitType } from './unitTypes'
 import type { WeaponType } from './weapons'
 import type { PaveKind } from './paved'
 import type { Stance } from './tactics'
-import type { Command } from './commands'
+import type { QueuedOrder } from './playerCommand'
 
 /** Место на карте в тайлах. У здания — левый верхний тайл основания, у юнита — его центр. */
 export const Position = component('Position', { x: 0, y: 0 })
@@ -60,7 +61,7 @@ export const Unit = component('Unit', {
  * упёрся и не объехал: путь ему проложит planPaths. best — ближе скольких тайлов юнит уже подбирался к нынешней
  * точке пути; −1 — ещё не мерил. Пока он подбирается ближе, wait не растёт: застрявший — не тот, кто стоит, а тот, кто
  * не приближается.
- * slot — гонящийся едет на своё место у цели, см. slotsAround в combat.ts: достав до цели раньше, он не встаёт.
+ * slot — гонящийся едет на своё место у цели, см. attackPositions.ts: достав до цели раньше, он не встаёт.
  */
 export const Path = component('Path', () => ({ points: [] as number[], goalX: 0, goalY: 0, wait: 0, tries: 0, near: 0, roads: false, direct: false, stuck: false, best: -1, slot: false }))
 
@@ -116,7 +117,14 @@ export const Builds = component('Builds', { site: 0, ordered: true, misses: 0 })
  * или, если везёт остаток назад, хранилище. from = -1 — груз уже в кузове. full — набрал и едет к to. misses — сколько
  * раз подряд не нашёл, как подъехать: после нескольких бросает поручение. См. fetching.ts.
  */
-export const Fetch = component('Fetch', () => ({ from: -1, to: -1, resource: 'metal' as Good, amount: 0, full: false, misses: 0 }))
+export const Fetch = component('Fetch', {
+  from: -1,
+  to: -1,
+  resource: 'metal' as Good,
+  amount: 0,
+  full: false,
+  misses: 0,
+})
 
 /**
  * Месторождение, из которого уже добывали: mined — сколько из него забрано; spent — выработано, и на смену ему уже
@@ -141,7 +149,7 @@ export const Hauler = component('Hauler', () => ({
   waiting: false,
   /**
    * Сколько раз подряд грузовик не нашёл, как подъехать к зданию: каждый промах вдвое реже следующая попытка,
-   * чтобы недоступное здание не стоило поиска пути раз в секунду, см. seekDue в hauling.ts.
+   * чтобы недоступное здание не стоило поиска пути раз в секунду, см. seekDue в haulers.ts.
    */
   misses: 0,
   /**
@@ -160,7 +168,7 @@ export const Hauler = component('Hauler', () => ({
    */
   serve: [] as number[],
   /** Ручной приказ игрока «взять здесь, отвезти туда», см. carrying.ts; null — такого приказа нет. */
-  order: null as null | { from: number; to: number; resource: Good; left: number; full: boolean },
+  order: null as CarryOrder | null,
   /**
    * Что игрок велел обеспечить правым щелчком: стройка или здание, которому нужен груз. Грузовик возит только по его
    * заявкам, беря груз где угодно у игрока, а когда заявок у него не осталось — свободен. -1 — такого приказа нет.
@@ -227,9 +235,9 @@ export const Transfer = component('Transfer', () => ({
  * Вооружённый юнит. target — кого он атакует, -1 — никого. chase — гнаться ли за целью, когда она вне дальности:
  * так ведёт себя юнит, которому цель указал игрок или который отвечает на огонь; иначе он бьёт только тех, до кого
  * достаёт с места. cooldown — сколько тиков до следующего выстрела. stuck — сколько раз подряд гонящийся не нашёл,
- * куда идти: чем больше, тем реже он пробует снова.
+ * куда идти: чем больше, тем реже он пробует снова. visibleOnly у приказа точкой ограничивает слежение обзором игрока.
  */
-export const Armed = component('Armed', { target: -1, chase: false, cooldown: 0, stuck: 0, ordered: false })
+export const Armed = component('Armed', { target: -1, chase: false, cooldown: 0, stuck: 0, ordered: false, visibleOnly: true })
 
 /**
  * Выстрел. Position — где снаряд сейчас, prevX и prevY — где был тик назад. Пуля, ракета и ядро летят из (fromX, fromY)
@@ -287,11 +295,21 @@ export const Drop = component('Drop')
 
 /**
  * Тактика юнита — как он ведёт себя без приказа (см. tactics.ts). stance — стойка; patrol — точки патруля x, y
- * подряд, leg — к какой он идёт; пусто — не патрулирует. away — юнит ушёл в погоню с места (homeX, homeY) и вернётся
- * туда, когда бой кончится. resupply — расстрелял магазин и сам идёт к своей сети за боеприпасами, см. supply.ts:
- * в погоню не уходит и на место вернётся полным. Без компонента юнит в обороне.
+ * подряд, leg — номер следующей точки. При away юнит вернётся к (homeX, homeY) после боя или снабжения.
+ * При march эту точку задал игрок приказом движения. При resupply юнит идёт за боеприпасами и временно прекращает погоню.
+ * supplyTried — источники, к которым юнит уже пробовал подъехать без пополнения. Без компонента юнит в обороне.
  */
-export const Tactics = component('Tactics', () => ({ stance: 'defensive' as Stance, patrol: [] as number[], leg: 0, away: false, homeX: 0, homeY: 0, resupply: false }))
+export const Tactics = component('Tactics', () => ({
+  stance: 'defensive' as Stance,
+  patrol: [] as number[],
+  leg: 0,
+  away: false,
+  march: undefined as boolean | undefined,
+  homeX: 0,
+  homeY: 0,
+  resupply: false,
+  supplyTried: [] as number[],
+}))
 
 /**
  * Магазин юнита: сколько боеприпасов при нём. Полный — UnitSpec.ammo, выстрел тратит свою долю, пустой юнит молчит;
@@ -397,7 +415,7 @@ export const Mark = component('Mark', () => ({ kind: 'launch' as 'launch' | 'str
  * Очередь приказов юнита, отданных с Shift: следующий он берёт, когда закончит нынешнее дело. group — общий номер
  * приказа, отданного нескольким юнитам сразу: такой приказ они берут вместе, чтобы встать строем. См. orders.ts.
  */
-export const Orders = component('Orders', () => ({ list: [] as { group: number; command: Command }[] }))
+export const Orders = component('Orders', () => ({ list: [] as { group: number; command: QueuedOrder }[] }))
 
 /**
  * Обречённый: игрок сдался, и через left тиков юнит или здание взорвётся. scuttled — игрок уничтожил юнит сам, а
@@ -443,7 +461,6 @@ export const Scan = component('Scan', { x: 0, y: 0, tick: -1, wait: 0, dark: fal
  */
 export const Dig = component('Dig', { kind: 'peak' as 'peak' | 'cliff', cost: 0, work: 0, peakX: 0, peakY: 0 })
 
-/** Компоненты, которые попадают в сохранение и в сеть. Новый компонент симуляции добавляй сюда. */
 /**
  * Призрак: чужое здание или месторождение, каким клиент видел его последний раз. Живёт только в клиенте: хост
  * о нём не знает и не шлёт, пока место в тумане. Пропадает, когда место снова в обзоре, а здания там нет.
@@ -451,4 +468,5 @@ export const Dig = component('Dig', { kind: 'peak' as 'peak' | 'cliff', cost: 0,
  */
 export const Ghost = component('Ghost', { blocked: false })
 
+/** Реестр сохранения. Публичные проекции его компонентов проверяются в net.test.ts. */
 export const SAVED = [Position, Building, Health, Repair, Turret, Attached, Carrier, Owner, Unit, Path, Player, Producer, Converting, Deploys, Site, Builds, Fetch, Deposit, Hauler, Inventory, Beam, Assembly, Trade, Transfer, Armed, Shot, Blast, Pave, Drop, Tactics, Doomed, Orders, Off, Busy, Batch, Upgrade, Research, Scan, Gate, Shield, Accumulator, Reactor, Burst, Silo, Missile, Interceptor, Chaser, Mark, Glare, Dig, Unreachable, Magazine, Wanted]

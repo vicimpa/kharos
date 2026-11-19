@@ -1,6 +1,6 @@
 import type { Entity, World } from '@kharos/ecs'
 import deposits from '@kharos/base/deposits.json'
-import { Biome, biomeAt, hash, isBuildable, isCliffFoot, terrainAt, tileKey } from '@kharos/shared/terrain'
+import { Biome, DEFAULT_CONFIG, biomeAt, hash, isBuildable, isCliffFoot, terrainAt, keyTile, tileKey } from '@kharos/shared/terrain'
 import { Deposit, Position } from './components'
 import type { Sim } from './sim'
 
@@ -8,12 +8,6 @@ import type { Sim } from './sim'
 export const DEPOSIT_CELL = 40
 /** Сторона месторождения в тайлах. Шахта встаёт ровно на него. */
 export const DEPOSIT_SIZE = 2
-/**
- * В какой доле клеток месторождение есть, если генератор карты не задал своей (GeneratorConfig.depositChance). Выше —
- * плотнее карта: в круге 150 тайлов хватает месторождений на все обязательные виды.
- */
-const DEPOSIT_CHANCE = 0.95
-
 /**
  * Виды месторождений — данные мода base (packages/base/data/deposits.json): запас (от min до max), сколько в секунду
  * из него добывает шахта и доли вида в каждом биоме (biomes).
@@ -153,7 +147,7 @@ export function saveDeposits(layer: DepositLayer): DepositsSave {
   const spots: number[] = []
   const found: number[] = []
   for (const [key, list] of layer.cells) {
-    const { x, y } = keyCell(key)
+    const { x, y } = keyTile(key)
     cells.push(x, y)
     for (const spot of list) {
       spots.push(spot.x, spot.y, DEPOSIT_TYPES.indexOf(spot.kind), spot.reserve)
@@ -173,6 +167,16 @@ export function knowsDeposit(sim: Sim, player: number, spot: DepositSpot) {
   return sim.vision.exploredIn(player, spot.x, spot.y, DEPOSIT_SIZE, DEPOSIT_SIZE)
 }
 
+/** Возрождённый игрок снова ищет новые месторождения и забывает давно выработанные. */
+export function forgetDeposits(layer: DepositLayer, player: number) {
+  for (const spots of layer.cells.values()) {
+    for (const spot of spots) if (spot.found?.includes(player)) spot.found = spot.found.filter(id => id !== player)
+  }
+  for (const ghost of layer.ghosts) if (ghost.players.includes(player)) ghost.players = ghost.players.filter(id => id !== player)
+  layer.ghosts = layer.ghosts.filter(ghost => ghost.players.length)
+  layer.revision++
+}
+
 /** Видит ли игрок сейчас хоть тайл месторождения. */
 export function seesDeposit(sim: Sim, player: number, spot: { x: number; y: number }) {
   for (let y = spot.y; y < spot.y + DEPOSIT_SIZE; y++) for (let x = spot.x; x < spot.x + DEPOSIT_SIZE; x++) if (sim.vision.sees(player, x, y)) return true
@@ -181,8 +185,6 @@ export function seesDeposit(sim: Sim, player: number, spot: { x: number; y: numb
 
 /** Ключ клетки, в которой лежит тайл (x, y). */
 export const cellOf = (x: number, y: number) => tileKey(Math.floor(x / DEPOSIT_CELL), Math.floor(y / DEPOSIT_CELL))
-/** Клетка по ключу tileKey. */
-const keyCell = (key: number) => ({ x: (key % 65536) - 32768, y: Math.floor(key / 65536) - 32768 })
 
 /**
  * Месторождение клетки (cellX, cellY) или null: первое из её месторождений — то, что положил генератор, если его не
@@ -270,7 +272,7 @@ export function adoptLegacyDeposits(sim: Sim) {
 /** Месторождение, которое генератор кладёт в клетку, без правок. */
 function generatedIn(sim: Sim, cellX: number, cellY: number): DepositSpot | null {
   const seed = sim.land.config.seed + SALT
-  if (hash(cellX, cellY, seed) >= (sim.land.config.depositChance ?? DEPOSIT_CHANCE)) return null
+  if (hash(cellX, cellY, seed) >= (sim.land.config.depositChance ?? DEFAULT_CONFIG.depositChance)) return null
   return placeIn(sim, cellX, cellY, (k) => hash(cellX, cellY, seed + k))
 }
 
@@ -294,7 +296,7 @@ export function placeIn(sim: Sim, cellX: number, cellY: number, random: (k: numb
     if (!fits(x, y)) continue
     const kind = kindIn(biomeAt(land, x, y), random(53))
     const { min, max } = DEPOSIT_KINDS[kind]
-    const richness = land.config.depositRichness ?? 1
+    const richness = land.config.depositRichness ?? DEFAULT_CONFIG.depositRichness
     return { x, y, kind, reserve: Math.round((min + random(97) * (max - min)) * richness) }
   }
   return null
@@ -331,7 +333,7 @@ export function depositNear(sim: Sim, x: number, y: number, reach: number): Depo
  * Сущность, которая помнит, сколько из месторождения уже добыто. Появляется, только когда на месторождении
  * закладывают шахту: нетронутые месторождения в мире не хранятся.
  */
-export function depositEntity(sim: Sim, x: number, y: number): Entity | undefined {
+function depositEntity(sim: Sim, x: number, y: number): Entity | undefined {
   let index = minedAt.get(sim.world)
   if (!index) {
     const fresh = new Map<number, Entity>()

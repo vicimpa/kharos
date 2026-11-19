@@ -1,28 +1,26 @@
 import type { Entity } from '@kharos/ecs'
-import { type BuildingType, Building, Site, Producer, Hauler, Inventory, isCarrySource, isCarryTarget, type UnitType, Owner, Position, isOwn, UNITS, Unit, canFight, isStop, siteAt, BUILDINGS, BRIDGE_COST, CLIFF_COST, FOUNDATION_COST, PEAK_COST, ROAD_COST, Silo, canSendDeploy, creditsOf, type DigKind } from '@kharos/sim-ts'
+import { type BuildingType, Building, Site, Producer, isCarrySource, type UnitType, Owner, Position, isOwn, Unit, canAttack, canFight, siteAt, BUILDINGS } from '@kharos/sim-ts'
 import type { CameraMotion } from './cameraMotion'
 import type { Point } from './camera'
-import { DENIED } from './interfaceSounds'
-import { paveStrokeOf, placementOf } from './placing'
-import type { PaveTool, Scene } from './scene'
+import { unitUnder } from './orders'
+import { prefs } from './prefs'
+import { setTargeting, type Scene } from './scene'
+import { canContinueTargeting, chooseTarget, finishTarget, selectedTrucks, storeAt } from './targeting'
 import { TouchGesture } from './touch'
 
 const KEY_SPEED = 900 // пикселей экрана в секунду
 /** Во сколько раз быстрее камера с зажатым Shift. */
 const KEY_BOOST = 3
-/** Насколько близко к краю экрана указатель двигает камеру, пока тянут рамку выделения, в пикселях. */
+/** Ширина полосы прокрутки у края игрового поля в пикселях CSS. */
 const EDGE = 6
 /** Сколько миллисекунд между двумя нажатиями цифры считается повтором: камера едет к группе. */
 const DOUBLE_TAP = 400
 /** Если мышь с нажатой кнопкой сдвинулась меньше, это щелчок, а не перетаскивание. В пикселях экрана. */
 const CLICK_SLOP = 4
-/** Насколько мимо юнита можно щёлкнуть, чтобы всё равно выбрать его. В пикселях экрана. */
-const PICK_MARGIN = 6
 const LEFT = 0
-/** Почём тайл покрытия бывает: дорога по болоту — мост — дороже. Режим держится, пока хватает на самый дешёвый. */
-/** Цены того, что оплачивают сразу: покрытие и землеройные работы. Трубы, колодцы и стены — стройки, их платят по ходу. */
-const PAVE_COSTS: Partial<Record<PaveTool, readonly number[]>> = { foundation: [FOUNDATION_COST], road: [ROAD_COST, BRIDGE_COST], peak: [PEAK_COST], cliff: [CLIFF_COST] }
 const RIGHT = 2
+
+type Modifiers = { shiftKey: boolean; ctrlKey?: boolean; metaKey?: boolean }
 
 /**
  * Управление с холста и клавиатуры.
@@ -49,7 +47,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   const keys = new Set<string>()
   const touch = new TouchGesture()
   /** Какая кнопка сейчас зажата на холсте и где её нажали, в пикселях экрана. */
-  let pressed: { button: number; x: number; y: number; dragged: boolean } | null = null
+  let pressed: { id: number; button: number; x: number; y: number; dragged: boolean } | null = null
   /** Угол рамки выделения на карте, в тайлах: камера может уехать, пока рамку тянут, а угол остаётся на месте. */
   let anchor: { x: number; y: number } | null = null
   /** Прошлый выбор группы: повторный за DOUBLE_TAP наводит на неё камеру. */
@@ -101,32 +99,16 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     return units.length ? units : buildingsInBox(left, top, right, bottom)
   }
   const typeOf = (entity: Entity) => scene.sim.world.get(entity, Building)?.type ?? scene.sim.world.get(entity, Site)?.type
-  /** Прошлый щелчок по зданию: для двойного щелчка. */
-  let lastBuildingClick: { building: Entity; at: number } | null = null
 
-  /** Юнит под точкой в тайлах: ближайший из тех, в чей круг она попала. own — искать среди своих или среди чужих. */
-  const unitAt = (x: number, y: number, own = true) => {
-    const { world } = scene.sim
-    const margin = PICK_MARGIN / camera.zoom
-    let best: Entity | undefined
-    let bestDistance = Infinity
-    for (const [entity, position, unit, owner] of world.query(Position, Unit, Owner)) {
-      if ((owner.player === scene.player) !== own) continue
-      const distance = Math.hypot(position.x - x, position.y - y)
-      if (distance > UNITS[unit.type].radius + margin || distance >= bestDistance) continue
-      best = entity
-      bestDistance = distance
-    }
-    return best
-  }
+  const unitAt = (x: number, y: number) => unitUnder(scene, x, y)
 
   /** Свои юниты вида type, которые видны на экране. */
   const visibleOfType = (type: UnitType) => {
     const { from, to } = camera.visible
     return unitsInBox(from.x, from.y, to.x, to.y).filter((entity) => scene.sim.world.get(entity, Unit)?.type === type)
   }
-  /** Прошлый щелчок по юниту: для двойного щелчка. */
-  let lastClick: { unit: Entity; at: number } | null = null
+  /** Двойной щелчок требует двух последовательных попаданий по одной сущности. */
+  let lastClick: { entity: Entity; at: number } | null = null
 
   /** Выбраны только свои производящие здания: правый щелчок задаёт им всем точку сбора. */
   const rallying = () => {
@@ -141,23 +123,26 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   /** Выбирает units — юнитов или здания; add — добавить к выбранным. Здания с юнитами вместе не выбираются. */
   const select = (units: Entity[], add: boolean) => {
     if (!add) scene.selection.clear()
+    if (!units.length) return
     const { world } = scene.sim
-    const buildings = units.length > 0 && !world.has(units[0], Unit)
+    const buildings = !world.has(units[0], Unit)
     for (const entity of scene.selection) if (world.has(entity, Unit) === buildings) scene.selection.delete(entity)
     for (const entity of units) scene.selection.add(entity)
   }
 
   const onPointerDown = (event: PointerEvent) => {
-    scene.touch = event.pointerType === 'touch'
-    if (scene.touch) {
-      if (paused || pressed || (!touch.active && (!event.isPrimary || covered(event.offsetX, event.offsetY)))) return
+    if (paused || pressed) return
+    if (event.pointerType === 'touch') {
+      if (!touch.active && (!event.isPrimary || covered(event.offsetX, event.offsetY))) return
+      scene.touch = true
       canvas.setPointerCapture(event.pointerId)
       handleTouch(event, 'down')
       return
     }
-    if (touch.active) return
-    if (pressed || covered(event.offsetX, event.offsetY)) return
-    pressed = { button: event.button, x: event.offsetX, y: event.offsetY, dragged: false }
+    if (touch.active || covered(event.offsetX, event.offsetY)) return
+    scene.touch = false
+    camera.pointer = { x: event.offsetX, y: event.offsetY }
+    pressed = { id: event.pointerId, button: event.button, x: event.offsetX, y: event.offsetY, dragged: false }
     anchor = event.button === LEFT ? camera.screenToTile(event.offsetX, event.offsetY) : null
     // В редакторе левая кнопка — инструмент редактора, см. Scene.edit.
     if (scene.edit && event.button === LEFT) {
@@ -174,15 +159,15 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
       return
     }
     // Покрытие тянут от тайла, где зажали левую кнопку.
-    if (scene.paving && event.button === LEFT) {
+    if (scene.targeting?.type === 'pave' && event.button === LEFT) {
       const { x, y } = camera.screenToTile(event.offsetX, event.offsetY)
-      scene.paveFrom = { x: Math.floor(x), y: Math.floor(y) }
+      scene.targeting.from = { x: Math.floor(x), y: Math.floor(y) }
     }
     canvas.setPointerCapture(event.pointerId)
   }
   const onPointerMove = (event: PointerEvent) => {
     if (event.pointerType === 'touch') return handleTouch(event, 'move')
-    if (touch.active) return
+    if (touch.active || paused || (pressed && event.pointerId !== pressed.id)) return
     scene.touch = false
     // Над панелью карта указателя не видит: ни подсветки под ним, ни места постройки.
     camera.pointer = !pressed && covered(event.offsetX, event.offsetY) ? null : { x: event.offsetX, y: event.offsetY }
@@ -195,166 +180,95 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
       motion.drag(event.movementX, event.movementY)
     }
   }
+  /** При наборе патруля и наводке удара протяжка мышью переключает игрока на выделение. */
+  const canBoxSelect = () => !scene.targeting || scene.targeting.type === 'patrol' || scene.targeting.type === 'aim'
   /** Тянет рамку от угла на карте до указателя. */
   const stretchBox = () => {
-    if (!anchor || !camera.pointer || scene.placing || scene.paving || scene.deploying !== null) return
+    if (!anchor || !camera.pointer || !canBoxSelect()) return
     const to = camera.screenToTile(camera.pointer.x, camera.pointer.y)
     scene.selectionBox = { fromX: anchor.x, fromY: anchor.y, toX: to.x, toY: to.y, hits: boxHits(anchor.x, anchor.y, to.x, to.y) }
   }
   const onPointerUp = (event: PointerEvent) => {
     if (event.pointerType === 'touch') return handleTouch(event, 'up')
-    if (!pressed || event.button !== pressed.button) return
-    const { button, dragged } = pressed
+    if (!pressed || event.pointerId !== pressed.id || event.button !== pressed.button) return
+    const { button } = pressed
+    const dragged = pressed.dragged || Math.hypot(event.offsetX - pressed.x, event.offsetY - pressed.y) > CLICK_SLOP
+    camera.pointer = { x: event.offsetX, y: event.offsetY }
+    if (button === LEFT && dragged && !scene.edit) stretchBox()
     pressed = null
     if (button !== LEFT) motion.release()
     release(button, dragged, camera.screenToTile(event.offsetX, event.offsetY), event)
     anchor = null
   }
-  const release = (button: number, dragged: boolean, point: Point, event: { shiftKey: boolean; ctrlKey?: boolean; metaKey?: boolean }) => {
-    // В редакторе правая кнопка — его же: протяжка двигает камеру, щелчок — см. SceneEdit.secondary.
+  const selectAt = (point: Point, event: Modifiers, unit: Entity | undefined) => {
+    const { sim, player, selection } = scene
+    const x = Math.floor(point.x)
+    const y = Math.floor(point.y)
+    const entity = unit ?? sim.occupancy.at(x, y) ?? siteAt(sim, x, y)
+    if (entity === undefined || !isOwn(sim, player, entity)) {
+      lastClick = null
+      select([], event.shiftKey)
+      return
+    }
+    const now = performance.now()
+    const double = lastClick?.entity === entity && now - lastClick.at < DOUBLE_TAP
+    lastClick = { entity, at: now }
+    if (double || event.ctrlKey || event.metaKey) {
+      const { from, to } = camera.visible
+      const alike = unit !== undefined ? visibleOfType(sim.world.get(unit, Unit)!.type) : buildingsInBox(from.x, from.y, to.x, to.y, typeOf(entity))
+      select(alike, event.shiftKey)
+    } else if (event.shiftKey && selection.has(entity)) selection.delete(entity)
+    else select([entity], event.shiftKey)
+  }
+
+  /** Обычный правый щелчок по полю. Хост заново проверит контекст отправленного приказа. */
+  const orderAt = (point: Point, queue: boolean) => {
+    const { sim, player, selection } = scene
+    if (!selection.size) return
+    if (rallying()) {
+      for (const building of selection) sim.send(player, { type: 'rally', building, x: Math.floor(point.x), y: Math.floor(point.y) })
+      return
+    }
+    if (!queue && selectedTrucks(scene).length === selection.size) {
+      const store = storeAt(scene, point)
+      if (store !== undefined && isCarrySource(sim, player, store)) {
+        scene.truckMenu = store
+        return
+      }
+    }
+    sim.send(player, { type: 'order', units: [...selection], x: point.x, y: point.y, queue })
+  }
+
+  const release = (button: number, dragged: boolean, point: Point, event: Modifiers) => {
     if (scene.edit) {
       if (button === LEFT) scene.edit.press(point, 'up', event.shiftKey)
       else if (button === RIGHT && !dragged) scene.edit.secondary(point)
       return
     }
-    // Наводка ядерного удара: щелчок — пуск в эту точку, правая кнопка — отмена. Рамка — обычное выделение.
-    if (scene.aiming !== null) {
-      if (button === LEFT && !dragged) {
-        scene.sim.send(scene.player, { type: 'launch', silo: scene.aiming, x: Math.floor(point.x), y: Math.floor(point.y) })
-        scene.aiming = null
-        return
-      }
-      if (button === RIGHT && !dragged) {
-        scene.aiming = null
-        return
-      }
-      if (dragged) scene.aiming = null
+    const target = scene.targeting
+    if (button !== LEFT) {
+      if (target?.type === 'pave') target.from = null
+      if (dragged && target?.type === 'aim') scene.targeting = null
+      if (button !== RIGHT || dragged) return
+      if (target) chooseTarget(scene, target, point, event.shiftKey, 'secondary')
+      else orderAt(point, event.shiftKey)
+      return
     }
-    // Рамка в наборе патруля — обычное выделение: набор кончается.
-    // Так же и щелчок по своему невыбранному юниту — выбрать его.
-    if (scene.patrolling && button === LEFT) {
-      const unit = dragged ? undefined : unitAt(point.x, point.y)
-      if (dragged || (unit !== undefined && !scene.selection.has(unit))) scene.patrolling = false
+    const box = scene.selectionBox
+    scene.selectionBox = null
+    if (dragged && target?.type !== 'pave') {
+      if (!canBoxSelect()) return
+      scene.targeting = null
+      if (box) return select(box.hits, event.shiftKey)
     }
-
-    if (scene.patrolling) {
-      // Щелчок — патруль до точки, и выбор кончается; Shift+щелчок — ещё точка к патрулю, выбор продолжается.
-      if (button === LEFT && !dragged) {
-        const units = [...scene.selection]
-        scene.sim.send(scene.player, { type: 'patrol', units, points: [Math.floor(point.x), Math.floor(point.y)], append: event.shiftKey })
-        if (!event.shiftKey) scene.patrolling = false
-      }
-      if (button === RIGHT && !dragged) scene.patrolling = false
-    } else if (scene.carrying) {
-      // Ручной приказ грузовикам: щелчок любой кнопкой — по складу, откуда взять (откроется окно приказа), или по
-      // получателю. Правый щелчок мимо — отмена, левый — отказ.
-      if (!dragged && (button === LEFT || button === RIGHT)) {
-        const target = storeAt(point.x, point.y)
-        const pick = scene.carrying
-        if (pick === 'source' ? target !== undefined && isCarrySource(scene.sim, scene.player, target) : target !== undefined && target !== pick.from && isCarryTarget(scene.sim, scene.player, target, pick.resource)) {
-          if (pick === 'source') scene.truckMenu = target!
-          else scene.sim.send(scene.player, { type: 'carry', units: trucksSelected(), from: pick.from, to: target!, resource: pick.resource, amount: pick.amount })
-          scene.carrying = null
-        } else if (button === RIGHT) scene.carrying = null
-        else window.dispatchEvent(new Event(DENIED))
-      }
-    } else if (scene.routing) {
-      // Левый щелчок по своему зданию со складом — ещё остановка; правый — маршрут готов.
-      if (button === LEFT && !dragged) {
-        const building = scene.sim.occupancy.at(Math.floor(point.x), Math.floor(point.y))
-        const last = scene.routing[scene.routing.length - 1]
-        if (building !== undefined && building !== last && isStop(scene.sim, scene.player, building)) scene.routing.push(building)
-      }
-      if (button === RIGHT && !dragged) finishRoute()
-    } else if (scene.serving) {
-      // Левый щелчок по своему зданию со складом — отметить его или снять отметку; правый — готово.
-      if (button === LEFT && !dragged) {
-        const building = scene.sim.occupancy.at(Math.floor(point.x), Math.floor(point.y))
-        if (building !== undefined && isStop(scene.sim, scene.player, building)) {
-          const at = scene.serving.indexOf(building)
-          if (at >= 0) scene.serving.splice(at, 1)
-          else scene.serving.push(building)
-        }
-      }
-      if (button === RIGHT && !dragged) finishServe()
-    } else if (scene.paving) {
-      if (button === RIGHT && !dragged) scene.paving = null
-      const stroke = button === LEFT ? paveStrokeOf(scene) : null
-      scene.paveFrom = null
-      if (stroke) {
-        const tiles = stroke.tiles.filter((_, i) => stroke.allowed[i >> 1])
-        if (tiles.length && stroke.frame) scene.sim.send(scene.player, { type: 'dig', kind: stroke.tool as DigKind, tiles: stroke.frame, builders: [...scene.selection], queue: event.shiftKey })
-        else if (tiles.length) {
-          const builders = [...scene.selection]
-          const { tool } = stroke
-          // С Shift укладка встаёт строителям в очередь, как стройка из меню.
-          const queue = event.shiftKey
-          if (tool === 'well') {
-            if (tiles.length === stroke.tiles.length) scene.sim.send(scene.player, { type: 'wells', tiles, builders, queue })
-          } else if (tool !== 'peak' && tool !== 'cliff') scene.sim.send(scene.player, tool === 'remove' ? { type: 'unpave', tiles, builders, queue } : tool === 'pipe' ? { type: 'pipes', tiles, builders, queue } : tool === 'wall' || tool === 'gate' ? { type: 'walls', tiles, builders, queue, ...(tool === 'gate' && { gate: true }) } : { type: 'pave', kind: tool, tiles, builders, queue })
-        }
-      }
-    } else if (scene.deploying !== null) {
-      // Место для MCV: щелчок — он едет туда и разворачивается, выбор кончается; правая кнопка — отмена.
-      if (button === RIGHT && !dragged) scene.deploying = null
-      const placement = button === LEFT && !dragged ? placementOf(scene) : null
-      if (placement?.allowed) {
-        scene.sim.send(scene.player, { type: 'deploy', unit: scene.deploying!, x: placement.x, y: placement.y })
-        scene.deploying = null
-      } else if (placement) window.dispatchEvent(new Event(DENIED))
-    } else if (scene.placing) {
-      if (button === RIGHT && !dragged) scene.placing = null
-      const placement = button === LEFT && !dragged ? placementOf(scene) : null
-      if (placement?.allowed) {
-        const { type, x, y } = placement
-        scene.sim.send(scene.player, { type: 'build', building: type, x, y, builders: [...scene.selection], queue: event.shiftKey })
-      } else if (placement) window.dispatchEvent(new Event(DENIED))
-    } else if (button === LEFT) {
-      const box = scene.selectionBox
-      scene.selectionBox = null
-      if (dragged && box) {
-        select(boxHits(box.fromX, box.fromY, box.toX, box.toY), event.shiftKey)
-      } else {
-        const unit = unitAt(point.x, point.y)
-        const now = performance.now()
-        const double = unit !== undefined && lastClick?.unit === unit && now - lastClick.at < DOUBLE_TAP
-        lastClick = unit !== undefined ? { unit, at: now } : null
-        if (unit !== undefined && (double || event.ctrlKey || event.metaKey)) {
-          // Двойной щелчок или Ctrl — все свои юниты этого вида на экране.
-          select(visibleOfType(scene.sim.world.get(unit, Unit)!.type), event.shiftKey)
-        } else if (unit !== undefined && event.shiftKey && scene.selection.has(unit)) {
-          // Shift по уже выбранному — снять с него выделение.
-          scene.selection.delete(unit)
-        } else if (unit !== undefined) select([unit], event.shiftKey)
-        else {
-          // Не юнит — тогда, может быть, своё здание или площадка: с Shift — добавить или снять, двойной щелчок
-          // или Ctrl — все свои здания этого вида на экране.
-          const tileX = Math.floor(point.x)
-          const tileY = Math.floor(point.y)
-          const building = scene.sim.occupancy.at(tileX, tileY) ?? siteAt(scene.sim, tileX, tileY)
-          const own = building !== undefined && isOwn(scene.sim, scene.player, building)
-          const twice = own && lastBuildingClick?.building === building && now - lastBuildingClick.at < DOUBLE_TAP
-          lastBuildingClick = own ? { building, at: now } : null
-          if (own && (twice || event.ctrlKey || event.metaKey)) {
-            const { from, to } = camera.visible
-            select(buildingsInBox(from.x, from.y, to.x, to.y, typeOf(building)), event.shiftKey)
-          } else if (own && event.shiftKey && scene.selection.has(building)) scene.selection.delete(building)
-          else if (own) select([building], event.shiftKey)
-          else if (!event.shiftKey) select([], false)
-        }
-      }
-    } else if (button === RIGHT && !dragged && rallying()) {
-      // Выбраны свои производящие здания: правый щелчок ставит им точку сбора.
-      for (const building of scene.selection) scene.sim.send(scene.player, { type: 'rally', building, x: Math.floor(point.x), y: Math.floor(point.y) })
-    } else if (button === RIGHT && !dragged && !event.shiftKey && trucksSelected().length === scene.selection.size && scene.selection.size && isCarrySource(scene.sim, scene.player, storeAt(point.x, point.y) ?? (-1 as Entity))) {
-      // Выбраны одни грузовики, щелчок по своему зданию со складом — окно приказа: что взять, выгрузить, возить, обеспечить.
-      scene.truckMenu = storeAt(point.x, point.y)!
-    } else if (button === RIGHT && !dragged && scene.selection.size) {
-      // С Shift приказ встаёт в очередь: юниты возьмутся за него, когда закончат нынешнее.
-      scene.sim.send(scene.player, { type: 'order', units: [...scene.selection], x: point.x, y: point.y, queue: event.shiftKey })
-    }
+    // В патруле щелчок по другому своему юниту заменяет выделение.
+    const selecting = !scene.targeting || scene.targeting.type === 'patrol'
+    const unit = selecting ? unitAt(point.x, point.y) : undefined
+    if (scene.targeting?.type === 'patrol' && unit !== undefined && !scene.selection.has(unit)) scene.targeting = null
+    if (scene.targeting) chooseTarget(scene, scene.targeting, point, event.shiftKey, 'primary')
+    else selectAt(point, event, unit)
   }
-  const touchPlacement = () => !scene.edit && (scene.placing !== null || scene.deploying !== null)
+  const touchPlacement = () => !scene.edit && (scene.targeting?.type === 'place' || scene.targeting?.type === 'deploy')
   const touchModifiers = () => ({ shiftKey: scene.touchQueue || keys.has('ShiftLeft') || keys.has('ShiftRight') })
   const touchTap = (point: Point, held: boolean) => {
     if (scene.touchPing && !scene.edit) {
@@ -363,18 +277,32 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
       return
     }
     if (touchPlacement()) return
-    const picking = scene.aiming !== null || scene.patrolling || scene.carrying || scene.routing || scene.serving
-    const unit = unitAt(point.x, point.y)
-    const moving = scene.selection.size > 0 && [...scene.selection].some((entity) => scene.sim.world.has(entity, Unit))
-    const order = !held && !picking && unit === undefined && (moving || rallying())
+    const picking = scene.targeting && scene.targeting.type !== 'pave' && scene.targeting.type !== 'place' && scene.targeting.type !== 'deploy'
+    if (held || picking) return release(LEFT, false, point, touchModifiers())
+    const { sim, selection } = scene
+    const moving = [...selection].some((entity) => sim.world.has(entity, Unit))
+    const own = unitAt(point.x, point.y)
+    // На мелком масштабе палец перекрывает сразу несколько бойцов. Выбираем ближайшую видимую цель,
+    // сохраняя точное попадание в здание. Хост заново разрешит контекстный приказ по координатам.
+    if (moving && sim.occupancy.at(Math.floor(point.x), Math.floor(point.y)) === undefined &&
+        [...selection].some((entity) => canFight(sim, entity))) {
+      const enemy = unitUnder(scene, point.x, point.y, false)
+      const target = enemy !== undefined && canAttack(sim, scene.player, enemy) ? sim.world.get(enemy, Position) : null
+      const friendly = own !== undefined ? sim.world.get(own, Position) : null
+      if (target && (!friendly || Math.hypot(target.x - point.x, target.y - point.y) < Math.hypot(friendly.x - point.x, friendly.y - point.y))) {
+        release(RIGHT, false, { x: target.x, y: target.y }, touchModifiers())
+        return
+      }
+    }
+    const order = own === undefined && (moving || rallying())
     release(order ? RIGHT : LEFT, false, point, touchModifiers())
   }
   const handleTouch = (event: PointerEvent, phase: 'down' | 'move' | 'up') => {
     if (paused) return
     const bounds = canvas.getBoundingClientRect()
     const contact = { id: event.pointerId, x: event.clientX - bounds.left, y: event.clientY - bounds.top, time: event.timeStamp }
-    const stroke = !!scene.edit || (!!scene.paving && !scene.touchPing)
-    const box = !touchPlacement() && !scene.touchPing && scene.aiming === null && !scene.carrying && !scene.routing && !scene.serving && !scene.patrolling
+    const stroke = !!scene.edit || (scene.targeting?.type === 'pave' && !scene.touchPing)
+    const box = !scene.touchPing && (!!scene.edit || !scene.targeting || scene.targeting.type === 'pave')
     const tile = (point: Point) => camera.screenToTile(point.x, point.y)
     for (const action of touch.update(phase, contact, stroke, box)) {
       switch (action.kind) {
@@ -397,7 +325,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
           camera.pointer = action.point
           const point = tile(action.point)
           if (scene.edit) scene.edit.press(point, 'down', scene.touchQueue)
-          else scene.paveFrom = { x: Math.floor(point.x), y: Math.floor(point.y) }
+          else if (scene.targeting?.type === 'pave') scene.targeting.from = { x: Math.floor(point.x), y: Math.floor(point.y) }
           break
         }
         case 'strokeMove':
@@ -416,7 +344,9 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   }
   // Если первый палец на поле, второй принадлежит тому же жесту даже над DOM-панелью.
   const onTouchOverPanel = (event: PointerEvent) => {
-    if (paused || !touch.active || event.pointerType !== 'touch' || event.target === canvas) return
+    if (paused || pressed) return
+    if (!touch.active && event.isPrimary && event.target !== canvas) scene.touch = event.pointerType === 'touch'
+    if (!touch.active || event.pointerType !== 'touch' || event.target === canvas) return
     event.preventDefault()
     event.stopPropagation()
     canvas.setPointerCapture(event.pointerId)
@@ -425,23 +355,21 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   const resetTouchStroke = () => {
     anchor = null
     scene.selectionBox = null
-    scene.paveFrom = null
+    if (scene.targeting?.type === 'pave') scene.targeting.from = null
     camera.pointer = null
     scene.edit?.cancel()
   }
-  const onPointerCancel = () => {
-    if (touch.active) resetTouchStroke()
+  const onPointerCancel = (event: PointerEvent) => {
+    if (!touch.has(event.pointerId) && pressed?.id !== event.pointerId) return
     cancelDrag()
-  }
-  const onLostCapture = (event: PointerEvent) => {
-    if ((event.pointerType === 'touch' && touch.has(event.pointerId)) || (event.pointerType !== 'touch' && pressed)) onPointerCancel()
+    camera.pointer = null
   }
   const onPointerLeave = () => {
     camera.pointer = null
   }
   const onWheel = (event: WheelEvent) => {
     event.preventDefault()
-    if (covered(event.offsetX, event.offsetY)) return
+    if (paused || covered(event.offsetX, event.offsetY)) return
     // Точка под курсором остаётся на месте.
     motion.zoomBy(Math.exp(-event.deltaY * 0.0015), event.offsetX, event.offsetY)
   }
@@ -452,6 +380,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     // Не трогаем игру, пока пользователь печатает или крутит ползунок в панели, и пока открыто меню.
     if (event.target instanceof HTMLInputElement || paused) return
     keys.add(event.code)
+    if (event.repeat || event.defaultPrevented) return
     if (event.altKey) {
       // Пока Alt зажат, видны границы зон строительства: посмотреть их можно и без строителя и кредитов.
       if (event.code === 'AltLeft' || event.code === 'AltRight') scene.zonesHeld = true
@@ -466,19 +395,14 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
       if (event.ctrlKey || event.metaKey) assignGroup(digit)
       else selectGroup(digit, event.shiftKey)
     }
-    if ((event.code === 'Enter' || event.code === 'NumpadEnter') && scene.routing) finishRoute()
-    if ((event.code === 'Enter' || event.code === 'NumpadEnter') && scene.serving) finishServe()
+    if ((event.code === 'Enter' || event.code === 'NumpadEnter') && (scene.targeting?.type === 'route' || scene.targeting?.type === 'serve')) finishMode()
     if (event.code === 'KeyX' && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.repeat && scene.selection.size) {
       scene.sim.send(scene.player, { type: 'stop', units: [...scene.selection] })
     }
     // P — патруль, как в StarCraft: дальше щелчок по карте.
     if (event.code === 'KeyP' && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      let fighters = false
-      for (const entity of scene.selection) fighters ||= canFight(scene.sim, entity)
-      if (fighters) {
-        scene.patrolling = true
-        scene.placing = scene.paving = scene.routing = scene.serving = scene.deploying = null
-      }
+      const patrol = { type: 'patrol' } as const
+      if (canContinueTargeting(scene, patrol)) setTargeting(scene, patrol)
     }
     if (event.code === 'Escape') {
       // Сначала брошенная протяжка, потом режим, и только следующим нажатием — выделение.
@@ -489,27 +413,11 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
       else onMenu()
     }
   }
-  /** Свои выбранные грузовики. */
-  const trucksSelected = () => [...scene.selection].filter((entity) => scene.sim.world.has(entity, Hauler) && isOwn(scene.sim, scene.player, entity))
-  /** Склад под точкой: своё здание или стройка, а то и свой юнит со складом, кроме грузовиков; undefined — ничего. */
-  const storeAt = (x: number, y: number): Entity | undefined => {
-    const unit = unitAt(x, y)
-    if (unit !== undefined && scene.sim.world.has(unit, Inventory) && !scene.sim.world.has(unit, Hauler)) return unit
-    return scene.sim.occupancy.at(Math.floor(x), Math.floor(y)) ?? siteAt(scene.sim, Math.floor(x), Math.floor(y))
-  }
-  /** Выходит из режима наведения, ничего не отдавая; false — режима не было. Порядок тот же, что у полосы режима, см. hud.ts. */
+  /** Сначала закрывает сигнал или окно грузовика поверх карты, затем сам выбор цели. */
   const cancelMode = () => {
-    if (scene.truckMenu !== null) scene.truckMenu = null
-    else if (scene.carrying) scene.carrying = null
-    else if (scene.aiming !== null) scene.aiming = null
-    else if (scene.deploying !== null) scene.deploying = null
-    else if (scene.patrolling) scene.patrolling = false
-    else if (scene.routing) scene.routing = null
-    else if (scene.serving) scene.serving = null
-    else if (scene.paving) {
-      scene.paving = null
-      scene.paveFrom = null
-    } else if (scene.placing) scene.placing = null
+    if (scene.touchPing) scene.touchPing = false
+    else if (scene.truckMenu !== null) scene.truckMenu = null
+    else if (scene.targeting) scene.targeting = null
     else return false
     return true
   }
@@ -519,28 +427,25 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
    * (pointercancel) или нажат Esc. true — бросать было что.
    */
   const cancelDrag = () => {
-    const dragged = pressed !== null || touch.active || scene.selectionBox !== null || scene.paveFrom !== null
+    const dragged = pressed !== null || touch.active || scene.selectionBox !== null || (scene.targeting?.type === 'pave' && scene.targeting.from !== null)
     if (touch.active) motion.cancelDrag()
     touch.cancel()
     pressed = null
     anchor = null
     scene.selectionBox = null
-    scene.paveFrom = null
+    if (scene.targeting?.type === 'pave') scene.targeting.from = null
     motion.release()
     scene.edit?.cancel()
     return dragged
   }
-  /** Отдаёт набранный маршрут выбранным грузовикам; меньше двух остановок — набор просто кончается. */
-  const finishRoute = () => {
-    const stops = scene.routing ?? []
-    scene.routing = null
-    if (stops.length > 1) scene.sim.send(scene.player, { type: 'route', units: [...scene.selection], stops })
-  }
-  /** Назначает выбранным грузовикам отмеченные здания; ничего не отмечено — набор просто кончается. */
-  const finishServe = () => {
-    const buildings = scene.serving ?? []
-    scene.serving = null
-    if (buildings.length) scene.sim.send(scene.player, { type: 'serve', units: [...scene.selection], buildings })
+  /** Правая кнопка, Enter и «Готово» завершают один приказ. Для маршрута нужны две остановки. */
+  const finishMode = () => {
+    const draft = scene.targeting
+    if (draft?.type !== 'route' && draft?.type !== 'serve') {
+      cancelMode()
+      return
+    }
+    finishTarget(scene, draft)
   }
   /** Живые свои юниты и здания группы; погибших и чужих (их номер мог достаться новой сущности) группа забывает. */
   const groupOf = (digit: string) => {
@@ -596,6 +501,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     keys.clear()
     scene.zonesHeld = false
     screenPointer = null
+    camera.pointer = null
     // Зажатую мышь вместе с окном отпускает не мышь, а браузер: без этого камера ехала бы за указателем,
     // как будто кнопка всё ещё нажата, а первый щелчок по возвращении пропадал бы.
     cancelDrag()
@@ -609,7 +515,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   canvas.addEventListener('pointermove', onPointerMove)
   canvas.addEventListener('pointerup', onPointerUp)
   canvas.addEventListener('pointercancel', onPointerCancel)
-  canvas.addEventListener('lostpointercapture', onLostCapture)
+  canvas.addEventListener('lostpointercapture', onPointerCancel)
   canvas.addEventListener('pointerleave', onPointerLeave)
   canvas.addEventListener('wheel', onWheel, { passive: false })
   canvas.addEventListener('contextmenu', onContextMenu)
@@ -624,8 +530,10 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   /** Раз в кадр: двигает камеру, пока зажаты клавиши. seconds — время с прошлого кадра. */
   const update = (seconds: number) => {
     const speed = KEY_SPEED * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? KEY_BOOST : 1)
-    // Указатель у края экрана двигает камеру только пока тянут рамку выделения: она растёт за край.
-    const pointer = paused || !scene.selectionBox ? null : scene.touch ? camera.pointer : screenPointer
+    // Рамку можно растянуть за край панели. Свободная мышь прокручивает только над полем и по настройке.
+    let pointer = scene.selectionBox ? (scene.touch ? camera.pointer : screenPointer) : null
+    if (!scene.selectionBox && !scene.touch && !pressed && prefs().edgeScroll) pointer = camera.pointer
+    if (paused) pointer = null
     // Края — у видимой части карты, а не окна: верхняя полоса и нижняя панель закрывают свои края.
     const { inset } = camera
     const edgeX = pointer ? Number(pointer.x >= camera.width - inset.right - EDGE) - Number(pointer.x <= inset.left + EDGE) : 0
@@ -633,7 +541,8 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     const right = Math.sign(Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft')) + edgeX)
     const down = Math.sign(Number(keys.has('KeyS') || keys.has('ArrowDown')) - Number(keys.has('KeyW') || keys.has('ArrowUp')) + edgeY)
     motion.update(seconds, right * speed, down * speed)
-    if (scene.touch && !anchor && !scene.paveFrom && !scene.edit) camera.pointer = !paused && !touchPlacement() ? touch.holding(performance.now()) : null
+    const pavingDrag = scene.targeting?.type === 'pave' && scene.targeting.from !== null
+    if (scene.touch && !anchor && !pavingDrag && !scene.edit) camera.pointer = !paused && !touchPlacement() ? touch.holding(performance.now()) : null
     if (scene.edit) {
       // Редактор сам решает, что показать под указателем; выбора места и приказов игрока в нём нет.
       scene.edit.hover(camera.pointerTile)
@@ -644,51 +553,18 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
 
     // Погибшие и исчезнувшие выпадают из выделения.
     for (const entity of scene.selection) if (!scene.sim.world.alive(entity)) scene.selection.delete(entity)
-    // Место под здание выбирают строителями: без них выбор отменяется.
-    if (scene.placing) {
-      let builders = false
-      for (const entity of scene.selection) builders ||= scene.sim.world.get(entity, Unit)?.type === 'builder'
-      if (!builders) scene.placing = null
-    }
-    // Место выбирают выбранному своему MCV: его сняли с выбора или он уже разворачивается — выбор отменяется.
-    if (scene.deploying !== null && (!scene.selection.has(scene.deploying) || !canSendDeploy(scene.sim, scene.player, scene.deploying))) scene.deploying = null
-    // Не хватает кредитов даже на тайл покрытия — укладка выключается: её оплачивают сразу. Здания и всё, что строят
-    // как здание, закладывают и без кредитов — стройка подождёт их.
-    const prices = scene.paving ? PAVE_COSTS[scene.paving] : undefined
-    if (prices && creditsOf(scene.sim, scene.player) < Math.min(...prices)) scene.paving = null
-    // Наводят готовую боеголовку выбранной своей шахты: шахту сняли с выбора, она пуста или пуск уже идёт — наводка кончается.
-    if (scene.aiming !== null && (!scene.selection.has(scene.aiming) || !scene.sim.world.get(scene.aiming, Silo)?.ready)) scene.aiming = null
-    // Патруль набирают бойцам: без них набор отменяется.
-    if (scene.patrolling) {
-      let fighters = false
-      for (const entity of scene.selection) fighters ||= canFight(scene.sim, entity)
-      if (!fighters) scene.patrolling = false
-    }
-    // Маршрут набирают грузовикам: без них набор отменяется.
-    if (scene.routing) {
-      let trucks = false
-      for (const entity of scene.selection) trucks ||= scene.sim.world.has(entity, Hauler)
-      if (!trucks) scene.routing = null
-    }
-    if (scene.serving) {
-      let trucks = false
-      for (const entity of scene.selection) trucks ||= scene.sim.world.has(entity, Hauler)
-      if (!trucks) scene.serving = null
-    }
-    // Приказ — выбранным грузовикам: без них окно закрывается и выбор кончается, как и без самого склада.
-    if ((scene.carrying || scene.truckMenu !== null) && !trucksSelected().length) scene.carrying = scene.truckMenu = null
-    if (scene.truckMenu !== null && !scene.sim.world.alive(scene.truckMenu)) scene.truckMenu = null
-    if (scene.carrying && scene.carrying !== 'source' && !scene.sim.world.alive(scene.carrying.from as Entity)) scene.carrying = null
-    // Покрытие кладут и снимают строители.
-    if (scene.paving) {
-      let builders = false
-      for (const entity of scene.selection) builders ||= scene.sim.world.get(entity, Unit)?.type === 'builder'
-      if (!builders) scene.paving = null
-    }
+    if (scene.targeting && !canContinueTargeting(scene, scene.targeting)) scene.targeting = null
+    if (scene.truckMenu !== null && (!scene.sim.world.alive(scene.truckMenu) || !selectedTrucks(scene).length)) scene.truckMenu = null
   }
 
   return {
     update,
+    reset() {
+      onBlur()
+      setTargeting(scene, null)
+      camera.pointer = null
+      lastClick = lastGroup = null
+    },
     lookAtSelection,
     selectGroup,
     assignGroup,
@@ -698,12 +574,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
       const { x, y } = camera.viewCenter
       release(LEFT, false, camera.screenToTile(x, y), touchModifiers())
     },
-    /** «Готово» полосы режима: набранный маршрут и список обслуживания отдаются грузовикам, остальные режимы просто кончаются. */
-    finishMode() {
-      if (scene.routing) finishRoute()
-      else if (scene.serving) finishServe()
-      else cancelMode()
-    },
+    finishMode,
     set onMenu(value: () => void) {
       onMenu = value
     },
@@ -726,7 +597,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
       canvas.removeEventListener('pointermove', onPointerMove)
       canvas.removeEventListener('pointerup', onPointerUp)
       canvas.removeEventListener('pointercancel', onPointerCancel)
-      canvas.removeEventListener('lostpointercapture', onLostCapture)
+      canvas.removeEventListener('lostpointercapture', onPointerCancel)
       canvas.removeEventListener('pointerleave', onPointerLeave)
       canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('contextmenu', onContextMenu)

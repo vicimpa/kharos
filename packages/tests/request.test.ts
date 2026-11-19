@@ -63,6 +63,13 @@ test('станция запроса: грузовик довозит заказ�
   expect(amount(sim, yard, 'metal')).toBeCloseTo(90)
 })
 
+test('грузовик вывозит остаток прежней темы из лаборатории без труб', () => {
+  const { sim, buildings: [lab, yard] } = base(['lab', 'metalYard'])
+  sim.world.get(lab, Inventory)!.items.metal = 0.25
+  until(sim, () => amount(sim, yard, 'metal') >= 0.25)
+  expect(amount(sim, lab, 'metal')).toBe(0)
+})
+
 test('станция запроса в сети труб получает заказ по трубам', () => {
   const { sim, buildings: [yard, station] } = base(['metalYard', 'requestStation'], false)
   connectAll(sim, 1)

@@ -6,13 +6,12 @@ import { inflate } from '@kharos/protocol/save'
 import { createDeposits, loadDeposits } from '@kharos/sim-ts/deposits'
 import { createLandMemory } from '@kharos/sim-ts/landMemory'
 import { DEFAULT_RULES, boundsOf, type Command, type Sim } from '@kharos/sim-ts'
-import { createOccupancy } from '@kharos/sim-ts/buildings'
+import { BUILDINGS, createOccupancy, type BuildingType } from '@kharos/sim-ts/buildings'
 import { createPaving, loadPaving, savePaving } from '@kharos/sim-ts/paved'
 import { createPaveMemory } from '@kharos/sim-ts/paveMemory'
 import { createBuildMemory } from '@kharos/sim-ts/buildMemory'
 import { createReceivedTraces } from '@kharos/sim-ts/traces'
 import { createVision } from '@kharos/sim-ts/vision'
-import { BUILDINGS, type BuildingType } from '@kharos/sim-ts/buildings'
 import { Armed, Attached, Blast, Ghost, Position, SAVED, Shot, Turret, Unit } from '@kharos/sim-ts/components'
 import { placeTurret } from '@kharos/sim-ts/turrets'
 import { wrap } from '@kharos/sim-ts/common'
@@ -29,9 +28,11 @@ const REMEMBERED = [...SAVED, Ghost]
  */
 const KEPT: Record<string, string[]> = { Unit: ['facing', 'prevX', 'prevY', 'prevFacing'], Shot: ['prevX', 'prevY', 'age'], Blast: ['age'] }
 /** Компоненты, которые присылает хост, по имени. */
-const BY_KEY = new Map<string, Component<any>>(SAVED.map((component) => [component.key, component]))
+const BY_KEY = new Map<string, Component>(SAVED.map((component) => [component.key, component]))
 
+type Welcome = Extract<ServerMessage, { type: 'welcome' }>
 type Delta = Extract<ServerMessage, { type: 'delta' }>
+const initialTime = (step: number): Time => ({ tick: 0, step, elapsed: 0, delta: 0, alpha: 0 })
 
 /** Дольше скольких тиков копия юнита к присланному месту не ведёт: секунда отставания — уже заметно. */
 const GLIDE_MOST = 20
@@ -75,9 +76,9 @@ export interface Replica extends Sim {
  * та же занятость тайлов. Разница в том, что send() уходит в сеть, а advance() не считает тики, а применяет
  * присланный мир и ведёт alpha, чтобы движение между тиками оставалось плавным.
  */
-export function createReplica(welcome: Extract<ServerMessage, { type: 'welcome' }>, send: (text: string) => void, close: () => void): Replica {
+export function createReplica(welcome: Welcome, send: (text: string) => void, close: () => void): Replica {
   const world = new World()
-  const time: Time = { tick: 0, step: welcome.step, elapsed: 0, delta: 0, alpha: 0 }
+  const time = initialTime(welcome.step)
   /** Турели, которым место на носителе нашлось впервые: компонент добавляется после обхода. */
   const deferred: [Entity, { x: number; y: number }][] = []
   /** Пришедшие изменения мира, ещё не применённые: применяются все и по порядку. */
@@ -92,6 +93,7 @@ export function createReplica(welcome: Extract<ServerMessage, { type: 'welcome' 
    */
   const glides = new Map<Entity, { x: number; y: number; facing: number; left: number }>()
   let failure: string | null = null
+  let destroyed = false
   let player = welcome.player
   /** Чужие здания и месторождения, увиденные раньше: какими их видели последний раз. */
   const memory = new Map<number, Record<string, object>>()
@@ -107,46 +109,48 @@ export function createReplica(welcome: Extract<ServerMessage, { type: 'welcome' 
 
   const occupancy = createOccupancy(world)
   const paving = createPaving(world)
-  /** Какую карту ждём: растёт с каждым приветствием, и карта, пришедшая к прошлому, не ляжет на новый мир. */
-  let landWait = 0
-  /** Правки, пришедшие до карты: она снята раньше них и ляжет поверх, так что их накладываем после. null — карта пришла. */
-  let earlyEdits: number[][] | null = []
+  const deposits = createDeposits(undefined, true)
+  /** Правки, полученные до карты. Каждый мир ждёт свою распаковку. */
+  let pendingLand: { edits: number[][]; error?: string } | null = { edits: [] }
   const receiveLand = async (data: Uint8Array) => {
-    const wait = landWait
-    const bytes = await inflate(data)
-    if (wait !== landWait || !replica.options) return
-    replica.land = loadLand(replica.options.generator, bytes)
-    for (const edits of earlyEdits ?? []) applyEdits(replica.land, edits)
-    earlyEdits = null
+    const request = pendingLand
+    if (!request) return
+    try {
+      const bytes = await inflate(data)
+      if (request !== pendingLand) return
+      const land = loadLand(replica.options.generator, bytes)
+      for (const edits of request.edits) applyEdits(land, edits)
+      replica.land = land
+      pendingLand = null
+    } catch (error) {
+      if (request === pendingLand) request.error = t('errors.landFailed', { reason: error instanceof Error ? error.message : String(error) })
+    }
   }
-  /** Мир по приветствию: при первом подключении и когда хост начинает мир заново. */
-  const meet = ({ options, step, player: own, editor, keep }: Extract<ServerMessage, { type: 'welcome' }>) => {
-    player = own
-    replica.editor = !!editor
+  /** Генератор и правила действуют сразу. Карту и разведанные слои хост присылает следом. */
+  const worldFrom = ({ options, step, player, editor, keep }: Welcome) => {
+    const bounds = boundsOf(options.size, options.height)
+    const tick = () => time.tick
+    const vision = createVision(world, bounds, tick, options.fog !== false)
+    const traces = createReceivedTraces(world, tick, step, (x, y) => vision.sees(player, x, y))
+    loadDeposits(deposits, { cells: [], spots: [] })
+    deposits.pending = true
+    return {
+      options, bounds, vision, traces, land: createLand(options.generator, areaOf(bounds)),
+      rules: { ...DEFAULT_RULES, ...options.rules }, editor: !!editor, kept: !!keep,
+    }
+  }
+  const meet = (next: Welcome) => {
+    player = next.player
+    Object.assign(replica, worldFrom(next))
     replica.views = []
-    replica.kept = !!keep
     memory.clear()
-    replica.options = options
-    replica.bounds = boundsOf(options.size, options.height)
-    // Пока не пришла карта мира, местность — по генератору; правки, пришедшие раньше карты, ждут её.
-    replica.land = createLand(options.generator, areaOf(replica.bounds))
-    replica.deposits.cells.clear()
-    // Покрытие придёт следом за приветствием: прежний мир его не знает.
     paving.clear()
-    // Пусто в слое потому, что он в пути, а не потому, что игрок ничего не знает: уведомления по нему не судят.
-    replica.deposits.pending = true
-    replica.deposits.revision++
-    landWait++
-    earlyEdits = []
-    replica.rules = { ...DEFAULT_RULES, ...options.rules }
-    // Разведанное в новом мире ничего не значит.
-    replica.vision = createVision(world, replica.bounds, () => time.tick, options.fog !== false)
-    replica.traces = createReceivedTraces(world, () => time.tick, step, (x, y) => replica.vision.sees(player, x, y))
+    pendingLand = { edits: [] }
     world.clear()
     world.flush()
     mirror.clear()
     glides.clear()
-    Object.assign(time, { tick: 0, step, elapsed: 0, delta: 0, alpha: 0 })
+    Object.assign(time, initialTime(next.step))
     pending = []
   }
 
@@ -219,16 +223,12 @@ export function createReplica(welcome: Extract<ServerMessage, { type: 'welcome' 
     }
   }
   const replica = {
-    options: undefined as unknown as Replica['options'],
-    bounds: undefined as unknown as Replica['bounds'],
-    land: undefined as unknown as Replica['land'],
+    ...worldFrom(welcome),
     // Знание о правках карты держит хост: клиенту приходит уже то, что он знает.
     landMemory: createLandMemory(),
     // События мира — для модов, а они живут на хосте.
     events: [],
-    // Месторождения присылает хост слоем целиком; пока не прислал — их нет.
-    deposits: createDeposits(undefined, true),
-    rules: undefined as unknown as Replica['rules'],
+    deposits,
     // Кто в сети, клиенту знать незачем: доход считает хост.
     online: null,
     generation: 0,
@@ -236,17 +236,13 @@ export function createReplica(welcome: Extract<ServerMessage, { type: 'welcome' 
     chat: [] as (ChatLine & { at: number })[],
     commands: [] as CommandInfo[],
     admin: false,
-    editor: false,
     views: [] as PlayerView[],
-    kept: false,
     world,
     occupancy,
     paving,
     paveMemory: createPaveMemory(),
     // Чужие здания клиент помнит сам, см. memory; что он видел до входа, присылает хост.
     buildMemory: createBuildMemory(),
-    vision: undefined as unknown as Replica['vision'],
-    traces: undefined as unknown as ReturnType<typeof createReceivedTraces>,
     time,
     respawn() {
       send(JSON.stringify({ type: 'respawn' } satisfies ClientMessage))
@@ -265,7 +261,9 @@ export function createReplica(welcome: Extract<ServerMessage, { type: 'welcome' 
       send(JSON.stringify({ type: 'command', command } satisfies ClientMessage))
     },
     advance(seconds: number) {
-      if (failure !== null) throw new Error(failure)
+      if (destroyed) return 0
+      const error = failure ?? pendingLand?.error
+      if (error !== undefined) throw new Error(error)
       time.delta = seconds
       if (!pending.length) {
         // Следующий тик опаздывает: юниты доезжают до последнего известного места и ждут.
@@ -360,12 +358,16 @@ export function createReplica(welcome: Extract<ServerMessage, { type: 'welcome' 
     },
     save: (): SimSave => ({ version: SAVE_VERSION, ...replica.options, tick: time.tick, world: world.snapshot(SAVED), land: saveLand(replica.land), paving: savePaving(paving) }),
     destroy() {
+      if (destroyed) return
+      destroyed = true
+      pendingLand = null
       close()
       occupancy.destroy()
       paving.destroy()
       world.clear()
     },
     receive(message: ServerMessage) {
+      if (destroyed) return
       if (message.type === 'delta') pending.push(message)
       else if (message.type === 'explored') replica.vision.explore(player, message.map)
       // Виденное до входа: призраками станет в advance, как ушедшее в туман при нас.
@@ -380,14 +382,14 @@ export function createReplica(welcome: Extract<ServerMessage, { type: 'welcome' 
         const at = performance.now()
         replica.chat = [...replica.chat, ...message.lines.map((line) => ({ ...line, at }))].slice(-CHAT_KEPT)
       }
-      else if (message.type === 'land') receiveLand(message.data).catch((error) => replica.fail(t('errors.landFailed', { reason: error instanceof Error ? error.message : String(error) })))
+      else if (message.type === 'land') void receiveLand(message.data)
       else if (message.type === 'deposits') loadDeposits(replica.deposits, message.deposits)
       else if (message.type === 'paving') {
         if (message.reset) paving.clear()
         loadPaving(paving, message.tiles)
       }
       else if (message.type === 'tiles') {
-        if (earlyEdits) earlyEdits.push(message.edits)
+        if (pendingLand) pendingLand.edits.push(message.edits)
         else applyEdits(replica.land, message.edits)
       }
       else if (message.type === 'refused') replica.fail(textOf(message.reason))
@@ -400,6 +402,5 @@ export function createReplica(welcome: Extract<ServerMessage, { type: 'welcome' 
       failure ??= reason
     },
   }
-  meet(welcome)
   return replica
 }

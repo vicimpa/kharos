@@ -1,27 +1,26 @@
 import type { Entity } from '@kharos/ecs'
+import { tileKey } from '@kharos/shared/terrain'
 import { buildingSpec, isReady } from './buildings'
 import { Building, Inventory, Magazine, Owner, Path, Position, Tactics, Unit } from './components'
-import { amountOf, put, reaches, roomFor, take, transfer } from './inventory'
-import { flowsOf, givenBy, offerIndex } from './logistics'
+import { amountOf, put, roomFor, take, transfer } from './inventory'
+import { availableIn, flowsOf, type Flows } from './cargoFlows'
+import { offerIndex } from './cargoRequests'
 import type { Sim } from './sim'
 import { leaveHome, stanceOf } from './tactics'
-import { TURRETS } from './turrets'
+import { TRACE_CELL } from './traces'
+import { turretSpec } from './turrets'
 import { flies, orderMove, unitSpec, type UnitType } from './units'
 import { WEAPONS, type WeaponSpec, type WeaponType } from './weapons'
 import { inCircles, linkGap, networkOf, zonesOf, type Zone } from './zones'
 
 /**
- * Снабжение войск: у юнита магазин (Magazine), выстрел тратит из него свою долю, пустой юнит молчит. В своей сети —
- * внутри её кругов — магазин сам пополняется из её хранилищ, как турель. Пустой юнит вне сети по стойке: держащий
- * позицию стоит и ждёт, остальные сами идут к ближайшей сети с боеприпасами, а наполнив магазин, возвращаются на место,
- * откуда ушли (см. Tactics.away). Пехота ходит в той же сети: её круги и есть «у любого своего здания».
+ * Снабжение войск. Выстрел расходует боеприпасы магазина (Magazine). В кругах своей сети юнит берёт боеприпасы
+ * из её хранилищ. При пустых складах и за пределами сети магазины пополняет машина снабжения в радиусе раздачи.
+ * Саму машину снабжают грузовики по заявке (см. requestsOf), хранилища сети и станция поставки своим лучом.
  *
- * Вне сети магазины пополняет машина снабжения (UnitSpec.supplies): всем своим в её радиусе — со своего склада. Пустые
- * идут и к ней, если она ближе хранилища. Склад машины наполняют грузовики по её заявке (см. requestsOf), хранилища
- * сети, в кругах которой она стоит, и станция поставки (BuildingSpec.depot) — своим лучом, вчетверо быстрее хранилищ.
- *
- * Авиация в кругах сети не пополняется: только над своим аэродромом (BuildingSpec.rearms) — из хранилищ его сети — или
- * у машины снабжения. Пустая летит к ближайшему из них и возвращается, как наземные.
+ * Авиации доступны аэродром с запасом в его сети и машина снабжения. Держащий позицию юнит ждёт на месте.
+ * Остальные опустевшие юниты ищут источник и возвращаются к прежней задаче после пополнения. Если заправка
+ * прервалась и до другого источника не добраться, для возврата достаточно патронов на один выстрел.
  */
 
 /** На сколько секунд непрерывного огня всеми стволами хватает полного магазина. */
@@ -29,7 +28,7 @@ export const MAGAZINE_SECONDS = 50
 /** То же у пехоты: её запас больше, чтобы ответом на снабжение не стала толпа пехоты. */
 export const INFANTRY_MAGAZINE_SECONDS = 120
 /** Сколько боеприпасов в секунду юнит набирает в своей сети. */
-export const REFILL_RATE = 10
+const REFILL_RATE = 10
 /** Раз во сколько тиков пополняются магазины. */
 const SUPPLY_TICKS = 10
 /** Раз во сколько проходов пустой юнит ищет снабжение: поиск пути дорог, а снабжения может и не быть. */
@@ -43,14 +42,16 @@ const SUPPLIER_MARGIN = 1.5
 /** На сколько тайлов от края аэродрома авиация ещё над ним. */
 const AIRFIELD_REACH = 1
 /** Сколько боеприпасов в секунду машина снабжения грузит из хранилищ своей сети. Станция поставки грузит своим лучом. */
-export const SUPPLIER_LOAD = 10
+const SUPPLIER_LOAD = 10
 const EPSILON = 1e-9
 
 /** Сколько стволов у юнита: его оружие и вооружённые турели. */
 function gunsOf(type: UnitType) {
   const spec = unitSpec(type)
   let guns = spec.weapon ? 1 : 0
-  for (const mount of spec.mounts ?? []) if ((TURRETS[mount.turret] as { weapon?: WeaponType }).weapon) guns++
+  for (const mount of spec.mounts ?? []) {
+    if (turretSpec(mount.turret).weapon) guns++
+  }
   return guns
 }
 
@@ -80,7 +81,7 @@ function cheapestShot(type: UnitType) {
     const weapons: WeaponType[] = []
     if (spec.weapon) weapons.push(spec.weapon)
     for (const mount of spec.mounts ?? []) {
-      const weapon = (TURRETS[mount.turret] as { weapon?: WeaponType }).weapon
+      const weapon = turretSpec(mount.turret).weapon
       if (weapon) weapons.push(weapon)
     }
     cost = weapons.length ? Math.min(...weapons.map((weapon) => shotCost(type, WEAPONS[weapon]))) : 0
@@ -140,7 +141,7 @@ interface Supplier {
   y: number
   radius: number
   rate: number
-  stock: Parameters<typeof amountOf>[0]
+  stock: ReturnType<typeof Inventory.create>
 }
 
 /** Машины снабжения всех игроков. */
@@ -155,23 +156,42 @@ function suppliersOf(sim: Sim) {
 
 /**
  * Каждый тик: станции поставки грузят машины снабжения, до которых дотягивается их луч. Каждый тик, а не проходами,
- * потому что луч рисуется по связям нынешнего тика, см. resetBeams. Станции ищутся по тайлам вокруг машины.
+ * потому что луч рисуется по связям нынешнего тика, см. resetBeams. Соседние машины используют одни и те же ячейки зданий.
  */
 function loadAtDepots(sim: Sim, suppliers: readonly Supplier[]) {
   const { world, occupancy } = sim
+  const cells = new Map<number, Entity[]>()
+  function depotsIn(cell: number) {
+    let depots = cells.get(cell)
+    if (!depots) {
+      depots = []
+      for (const entity of occupancy.inCell(cell) ?? []) {
+        const type = world.get(entity, Building)!.type
+        if (!buildingSpec(type).depot) continue
+        const stock = world.get(entity, Inventory)
+        if (stock && amountOf(stock, 'ammo') > 0) depots.push(entity)
+      }
+      cells.set(cell, depots)
+    }
+    return depots
+  }
   for (const supplier of suppliers) {
     if (roomFor(supplier.stock, 'ammo') <= EPSILON) continue
     const reach = Math.ceil(supplier.radius + DEPOT_REACH)
-    const seen = new Set<Entity>()
-    for (let y = Math.floor(supplier.y) - reach; y <= Math.floor(supplier.y) + reach; y++) {
-      for (let x = Math.floor(supplier.x) - reach; x <= Math.floor(supplier.x) + reach; x++) {
-        const depot = occupancy.at(x, y)
-        if (depot === undefined || seen.has(depot)) continue
-        seen.add(depot)
-        const type = world.get(depot, Building)!.type
-        if (!buildingSpec(type).depot || !isReady(sim, supplier.player, depot) || !reaches(sim, depot, supplier.entity)) continue
-        transfer(sim, depot, supplier.entity, 'ammo')
+    const nearby = new Set<Entity>()
+    for (let y = Math.floor((supplier.y - reach) / TRACE_CELL); y <= Math.floor((supplier.y + reach) / TRACE_CELL); y++) {
+      for (let x = Math.floor((supplier.x - reach) / TRACE_CELL); x <= Math.floor((supplier.x + reach) / TRACE_CELL); x++) {
+        for (const depot of depotsIn(tileKey(x, y))) nearby.add(depot)
       }
+    }
+    // Последнее место в кузове получает первая станция в прежнем порядке обхода тайлов.
+    const ordered = [...nearby].sort((a, b) => {
+      const first = world.get(a, Position)!
+      const second = world.get(b, Position)!
+      return first.y - second.y || first.x - second.x
+    })
+    for (const depot of ordered) {
+      if (isReady(sim, supplier.player, depot)) transfer(sim, depot, supplier.entity, 'ammo')
     }
   }
 }
@@ -201,20 +221,22 @@ function airfieldsOf(sim: Sim) {
   return found
 }
 
-/** Сеть аэродрома игрока, над которым точка; undefined — ни над каким. */
-function airfieldAt(airfields: readonly Airfield[], player: number, x: number, y: number) {
+/** Сеть аэродрома игрока с доступным запасом, над которым стоит самолёт. */
+function airfieldAt(airfields: readonly Airfield[], player: number, x: number, y: number, stocked: (zone: Zone) => boolean) {
   for (const airfield of airfields) {
-    if (airfield.player === player && linkGap(x, y, airfield.x, airfield.y, airfield.width, airfield.height) <= AIRFIELD_REACH) return airfield.zone
+    if (airfield.player !== player) continue
+    const distance = linkGap(x, y, airfield.x, airfield.y, airfield.width, airfield.height)
+    if (distance <= AIRFIELD_REACH && stocked(airfield.zone)) return airfield.zone
   }
   return undefined
 }
 
-/** Ближайшая к точке машина снабжения игрока с боеприпасами, в радиусе раздачи которой точка лежит; except — не она. */
-function supplierAt(suppliers: readonly Supplier[], player: number, x: number, y: number, except?: Entity) {
+/** Ближайшая машина игрока, которая может выдать боеприпасы в этой точке. */
+function supplierAt(suppliers: readonly Supplier[], player: number, x: number, y: number) {
   let best: Supplier | undefined
   let bestDistance = Infinity
   for (const supplier of suppliers) {
-    if (supplier.player !== player || supplier.entity === except || amountOf(supplier.stock, 'ammo') <= EPSILON) continue
+    if (supplier.player !== player || amountOf(supplier.stock, 'ammo') <= EPSILON) continue
     const distance = Math.hypot(supplier.x - x, supplier.y - y)
     if (distance <= supplier.radius && distance < bestDistance) {
       best = supplier
@@ -224,66 +246,63 @@ function supplierAt(suppliers: readonly Supplier[], player: number, x: number, y
   return best
 }
 
-/**
- * Раз в SUPPLY_TICKS: магазины юнитов в своих сетях пополняются из хранилищ сети, вне сетей — у машин снабжения, пустые
- * идут к ближайшему снабжению, наполнившие магазин возвращаются. Груз берётся сверх резерва хранилища и сверх
- * обещанного грузовикам — как его берут заявки, см. givenBy. Станции поставки грузят машины снабжения каждый тик.
- */
-export function supply(sim: Sim) {
-  const { world, time } = sim
-  if (!sim.rules.unitAmmo) return
-  const suppliers = suppliersOf(sim)
-  if (suppliers.length) loadAtDepots(sim, suppliers)
-  if (time.tick % SUPPLY_TICKS) return
-  const seconds = SUPPLY_TICKS * time.step
-  // Проход — раз в SUPPLY_TICKS, поэтому очередь юнитов считается проходами, а не тиками, как в onTurn.
-  const pass = time.tick / SUPPLY_TICKS
-  const onPass = (entity: Entity, passes: number) => (pass + entity) % passes === 0
-  let flows: ReturnType<typeof flowsOf> | undefined
+/** Доступные источники на один проход. Груз, обещанный перевозчикам, остаётся на складе. */
+function ammoSources(sim: Sim, suppliers: readonly Supplier[]) {
+  let flows: Flows | undefined
   const offers = offerIndex(sim)
+  const storesIn = (zone: Zone) => offers(zone, 'ammo')
   /** Сколько ещё можно взять с хранилища в этом проходе. */
-  const left = new Map<Entity, number>()
-  const leftIn = (source: Entity) => {
-    let amount = left.get(source)
+  const remaining = new Map<Entity, number>()
+  const availableAt = (source: Entity) => {
+    let amount = remaining.get(source)
     if (amount === undefined) {
       flows ??= flowsOf(sim)
-      amount = Math.max(0, givenBy(sim, source, 'ammo') - (flows.outgoing.get(source)?.ammo ?? 0))
-      left.set(source, amount)
+      amount = availableIn(sim, flows, source, 'ammo')
+      remaining.set(source, amount)
     }
     return amount
   }
-  let airfields: Airfield[] | undefined
-  const stocked = (zone: Zone) => offers(zone, 'ammo').some((source) => leftIn(source) > EPSILON)
-  /** Сеть игрока, в кругах которой точка: из тех, где круги перекрываются, — с боеприпасами. */
-  const zoneAt = (player: number, x: number, y: number) => {
-    let found: Zone | undefined
+  let cachedAirfields: Airfield[] | undefined
+  const airfields = () => cachedAirfields ??= airfieldsOf(sim)
+  const stocked = (zone: Zone) => storesIn(zone).some(source => availableAt(source) > EPSILON)
+  const zoneAt = (player: number, x: number, y: number, airborne = false) => {
+    if (airborne) return airfieldAt(airfields(), player, x, y, stocked)
     for (const zone of zonesOf(sim, player)) {
       if (!inCircles(zone.circles, x, y)) continue
       if (stocked(zone)) return zone
-      found ??= zone
     }
-    return found
   }
   /** Берёт из хранилищ сети до amount боеприпасов; возвращает, сколько взято. */
   const takeFrom = (zone: Zone, amount: number) => {
     let taken = 0
-    for (const source of offers(zone, 'ammo')) {
+    for (const source of storesIn(zone)) {
       if (amount - taken <= EPSILON) break
-      const part = take(world.get(source, Inventory)!, 'ammo', Math.min(amount - taken, leftIn(source)))
-      left.set(source, leftIn(source) - part)
+      const available = availableAt(source)
+      const part = take(sim.world.get(source, Inventory)!, 'ammo', Math.min(amount - taken, available))
+      remaining.set(source, available - part)
       taken += part
     }
     return taken
   }
+  return { suppliers, storesIn, availableAt, airfields, stocked, zoneAt, takeFrom }
+}
 
-  // Машины снабжения в кругах своей сети грузятся из её хранилищ.
-  for (const supplier of suppliers) {
+type AmmoSources = ReturnType<typeof ammoSources>
+
+function loadFromNetworks(sources: AmmoSources, seconds: number) {
+  for (const supplier of sources.suppliers) {
     const room = roomFor(supplier.stock, 'ammo')
     if (room <= EPSILON) continue
-    const zone = zoneAt(supplier.player, supplier.x, supplier.y)
-    if (zone) put(supplier.stock, 'ammo', takeFrom(zone, Math.min(room, SUPPLIER_LOAD * seconds)))
+    const zone = sources.zoneAt(supplier.player, supplier.x, supplier.y)
+    if (zone) put(supplier.stock, 'ammo', sources.takeFrom(zone, Math.min(room, SUPPLIER_LOAD * seconds)))
   }
+}
 
+function refillMagazines(sim: Sim, sources: AmmoSources, seconds: number) {
+  const { world } = sim
+  // Дорогой поиск пути распределён между проходами пополнения.
+  const pass = sim.time.tick / SUPPLY_TICKS
+  const onPass = (entity: Entity, interval: number) => (pass + entity) % interval === 0
   const seekers: Entity[] = []
   for (const [entity, unit, position, owner] of world.query(Unit, Position, Owner)) {
     const capacity = magazineOf(unit.type)
@@ -295,76 +314,103 @@ export function supply(sim: Sim) {
     }
     const tactics = world.get(entity, Tactics)
     const lacking = magazine.ammo < capacity - EPSILON
-    // Авиацию кормит сеть только над аэродромом.
-    const zone = !lacking
-      ? undefined
-      : flies(unit.type)
-        ? airfieldAt((airfields ??= airfieldsOf(sim)), owner.player, position.x, position.y)
-        : zoneAt(owner.player, position.x, position.y)
-    // Вне сети магазин пополняет машина снабжения, в радиусе которой юнит стоит.
-    const supplier = lacking && !zone ? supplierAt(suppliers, owner.player, position.x, position.y) : undefined
-    if (zone) magazine.ammo += takeFrom(zone, Math.min(capacity - magazine.ammo, REFILL_RATE * seconds))
-    else if (supplier) magazine.ammo += take(supplier.stock, 'ammo', Math.min(capacity - magazine.ammo, supplier.rate * seconds))
+    const { x, y } = position
+    const zone = lacking ? sources.zoneAt(owner.player, x, y, flies(unit.type)) : undefined
+    const supplier = lacking && !zone ? supplierAt(sources.suppliers, owner.player, x, y) : undefined
+    const inSupply = !!zone || !!supplier
+    if (zone) {
+      magazine.ammo += sources.takeFrom(zone, Math.min(capacity - magazine.ammo, REFILL_RATE * seconds))
+    } else if (supplier) {
+      magazine.ammo += take(supplier.stock, 'ammo', Math.min(capacity - magazine.ammo, supplier.rate * seconds))
+    }
     if (tactics?.resupply) {
+      if (inSupply) tactics.supplyTried.length = 0
       // Наполнил — встаёт и возвращается, куда помнит (patrol), и снова воюет по стойке. Путь у идущего за снабжением —
       // всегда снабжения: приказ игрока снимает resupply, см. clearTactics.
       if (magazine.ammo >= capacity - EPSILON) {
         tactics.resupply = false
         world.remove(entity, Path)
-      } else if (!zone && !supplier && !world.has(entity, Path) && onPass(entity, RESEEK_PASSES)) seekers.push(entity)
+      } else if (!inSupply && !world.has(entity, Path) && onPass(entity, RESEEK_PASSES)) {
+        seekers.push(entity)
+      }
       continue
     }
-    if (zone || supplier || magazine.ammo >= cheapestShot(unit.type) - EPSILON) continue
+    if (inSupply || magazine.ammo >= cheapestShot(unit.type) - EPSILON) continue
     // Идущий по приказу идёт, куда велели: за боеприпасами он пойдёт, когда встанет.
     if (world.has(entity, Path) || stanceOf(sim, entity) === 'hold' || !onPass(entity, SEEK_PASSES)) continue
     seekers.push(entity)
   }
 
-  // Пустые — к ближайшему хранилищу своей сети, где есть боеприпасы, или к машине снабжения с ними; авиация — к аэродрому,
-  // в сети которого они есть, или к машине. Нет таких — ждут, где стоят.
-  for (const entity of seekers) {
-    const player = world.get(entity, Owner)!.player
-    const { x, y } = world.get(entity, Position)!
-    let best: { x: number; y: number; size: number } | undefined
-    let near = 0
-    let bestDistance = Infinity
-    for (const supplier of suppliers) {
-      if (supplier.player !== player || supplier.entity === entity || amountOf(supplier.stock, 'ammo') <= EPSILON) continue
-      const distance = Math.hypot(supplier.x - x, supplier.y - y)
-      if (distance >= bestDistance) continue
-      best = { x: supplier.x, y: supplier.y, size: 0 }
-      near = Math.max(0, supplier.radius - SUPPLIER_MARGIN)
+  return seekers
+}
+
+function nearestSupplyPoint(sim: Sim, sources: AmmoSources, entity: Entity) {
+  const { world } = sim
+  const player = world.get(entity, Owner)!.player
+  const position = world.get(entity, Position)!
+  const tried = new Set(world.get(entity, Tactics)?.supplyTried)
+  let nearest: { id: Entity; x: number; y: number; near: number } | undefined
+  let bestDistance = Infinity
+  function consider(id: Entity, x: number, y: number, near: number) {
+    if (tried.has(id)) return
+    const distance = Math.hypot(x - position.x, y - position.y)
+    if (distance < bestDistance) {
+      nearest = { id, x, y, near }
       bestDistance = distance
     }
-    if (flies(world.get(entity, Unit)!.type)) {
-      for (const airfield of (airfields ??= airfieldsOf(sim))) {
-        if (airfield.player !== player || !stocked(airfield.zone)) continue
-        const center = { x: airfield.x + airfield.width / 2, y: airfield.y + airfield.height / 2 }
-        const distance = Math.hypot(center.x - x, center.y - y)
-        if (distance >= bestDistance) continue
-        bestDistance = distance
-        best = { ...center, size: 0 }
-        near = Math.min(airfield.width, airfield.height) / 2
-      }
-    } else {
-      for (const zone of zonesOf(sim, player)) {
-        if (!stocked(zone)) continue
-        for (const source of offers(zone, 'ammo')) {
-          if (leftIn(source) <= EPSILON) continue
-          const center = centerOf(sim, source)
-          const distance = Math.hypot(center.x - x, center.y - y)
-          if (distance < bestDistance) {
-            bestDistance = distance
-            best = center
-            near = center.size / 2 + SEEK_NEAR
-          }
-        }
+  }
+  // При равном расстоянии выигрывает первый источник в порядке обхода.
+  for (const supplier of sources.suppliers) {
+    if (supplier.player === player && supplier.entity !== entity && amountOf(supplier.stock, 'ammo') > EPSILON) {
+      consider(supplier.entity, supplier.x, supplier.y, Math.max(0, supplier.radius - SUPPLIER_MARGIN))
+    }
+  }
+  if (flies(world.get(entity, Unit)!.type)) {
+    for (const field of sources.airfields()) {
+      if (field.player === player && sources.stocked(field.zone)) {
+        consider(field.entity, field.x + field.width / 2, field.y + field.height / 2, Math.min(field.width, field.height) / 2)
       }
     }
-    if (!best) continue
-    leaveHome(sim, entity)
-    orderMove(sim, entity, Math.floor(best.x), Math.floor(best.y), undefined, 0, near)
-    if (!world.has(entity, Path)) continue
-    world.get(entity, Tactics)!.resupply = true
+  } else {
+    for (const zone of zonesOf(sim, player)) {
+      for (const source of sources.storesIn(zone)) {
+        if (sources.availableAt(source) <= EPSILON) continue
+        const center = centerOf(sim, source)
+        consider(source, center.x, center.y, center.size / 2 + SEEK_NEAR)
+      }
+    }
   }
+  return nearest
+}
+
+function seekAmmo(sim: Sim, sources: AmmoSources, entity: Entity) {
+  const destination = nearestSupplyPoint(sim, sources, entity)
+  if (!destination) {
+    const tactics = sim.world.get(entity, Tactics)
+    if (tactics) {
+      tactics.supplyTried.length = 0
+      if (!isEmpty(sim, entity)) tactics.resupply = false
+    }
+    return
+  }
+  leaveHome(sim, entity)
+  const trip = sim.world.get(entity, Tactics)!
+  // Если путь оборвётся, следующий поиск попробует другой источник.
+  trip.supplyTried.push(destination.id)
+  trip.resupply = true
+  orderMove(sim, entity, Math.floor(destination.x), Math.floor(destination.y), undefined, 0, destination.near)
+}
+
+export function supply(sim: Sim) {
+  if (!sim.rules.unitAmmo) return
+  const suppliers = suppliersOf(sim)
+  if (suppliers.length) loadAtDepots(sim, suppliers)
+  if (sim.time.tick % SUPPLY_TICKS) return
+
+  const seconds = SUPPLY_TICKS * sim.time.step
+  const sources = ammoSources(sim, suppliers)
+  loadFromNetworks(sources, seconds)
+  const seekers = refillMagazines(sim, sources, seconds)
+  // Выбор маршрута учитывает остатки после пополнения всех магазинов.
+  for (const entity of seekers) seekAmmo(sim, sources, entity)
 }

@@ -13,13 +13,13 @@
  */
 import {
   ASSEMBLE_RATE, BUILDINGS, DEPOSIT_KINDS, Inventory, MAX_LEVEL, PRODUCT_SPECS, REFINE_RATIO, RESOURCE_SPECS, TOPICS, amountOf, connectAll, createSim,
-  cycleSeconds, depositIn, levelGain, priceOf, tierOf, upgradeCost, DEFAULT_RULES, type BuildingType, type DepositSpot, type Rules, type Sim, type Topic,
+  cycleSeconds, depositIn, levelGain, priceOf, tierOf, upgradeCost, type BuildingType, type DepositSpot, type Sim, type Topic,
 } from '@kharos/sim-ts'
 import { setWorking } from '@kharos/sim-ts/assembly'
 import { put } from '@kharos/sim-ts/inventory'
 import { DEPOSIT_CELL, reserveLeft } from '@kharos/sim-ts/deposits'
 import { placeBuilding } from '@kharos/sim-ts/buildings'
-import { SESSION_RULES } from '../../apps/server/settings'
+import { DEFAULT_RULES, SESSION_RULES, type Rules } from '@kharos/data/rules'
 import { placeNearMine } from './economy'
 import { TICK, newSim, options, printTable, rings, round } from './lib'
 
@@ -91,11 +91,11 @@ function printMap() {
     }
     const mean = (list: number[]) => list.reduce((sum, value) => sum + value, 0) / list.length
     const parts = mean(totals) / REFINE_RATIO / KHARITE_PER_PART
-    rows.push([`${size}×${size}`, Math.round(all / 3), `${Math.min(...counts)}–${Math.max(...counts)}`, Math.round(parts), round(parts / ladder(SESSION).parts, 1)])
+    rows.push([`${size}×${size}`, Math.round(all / 3), `${Math.min(...counts)}–${Math.max(...counts)}`, Math.round(parts), round(parts / ladder(SESSION_RULES).parts, 1)])
   }
   printTable(['карта', 'месторожд.', 'из них харит', 'компонентов', 'деревьев'], rows, 12, 13)
   console.log('  компонентов — если весь харит карты пустить в цех; деревьев — сколько полных деревьев исследований')
-  console.log(`  по правилам сервера (×${SESSION.researchScale}, ярус ×${SESSION.researchGrowth}) это кормит, если харит не продавать и не тратить на технику`)
+  console.log(`  по правилам сервера (×${SESSION_RULES.researchScale}, ярус ×${SESSION_RULES.researchGrowth}) это кормит, если харит не продавать и не тратить на технику`)
   console.log('\nХарит вокруг базы (карта 2048, базы — вдали от края)')
   printTable(
     ['радиус', 'компонентов', 'от–до', 'месторожд.'],
@@ -180,7 +180,6 @@ function measureLine() {
 
 /** Правила темпа исследований. */
 type Pace = Pick<Rules, 'researchScale' | 'researchGrowth' | 'researchSlow'>
-const SESSION: Rules = { ...DEFAULT_RULES, ...SESSION_RULES }
 const pace = (researchScale: number, researchGrowth: number, researchSlow = 1): Pace => ({ researchScale, researchGrowth, researchSlow })
 
 /** Типовой порядок тем: по ярусам сложности, в ярусе — как в описании. Цена от порядка не зависит. */
@@ -232,7 +231,7 @@ function timeline(pace: Pace, scale: Scale, rate: number, move: number, labs = 1
 
 /** 4. Лестница: цены ступеней, когда они открываются, и что будет при других правилах. */
 function printLadder(rate: number, first: number) {
-  const session = SESSION
+  const session = SESSION_RULES
   const whole = ladder(session)
   console.log(`\nЛестница исследований по правилам сервера: цена ×${session.researchScale}, каждый ярус ×${session.researchGrowth}, срок ещё ×${session.researchSlow}; порядок — по ярусам`)
   printTable(
@@ -298,15 +297,15 @@ function printLevels() {
   for (const [type, count] of upgradable) {
     const cells: number[] = []
     for (let level = 1; level < MAX_LEVEL; level++) {
-      const { credits, materials } = upgradeCost(type, level, SESSION.upgradeScale)
+      const { credits, materials } = upgradeCost(type, level, SESSION_RULES.upgradeScale)
       cells.push(credits * count, (materials.blocks ?? 0) * count, (materials.parts ?? 0) * count)
     }
     cells.forEach((value, i) => (total[i] += value))
     rows.push([`${type} ×${count}`, ...cells])
   }
   rows.push(['вся база', ...total])
-  const tree = ladder(SESSION)
-  console.log(`\nУровни зданий по правилам сервера (×${SESSION.upgradeScale}): поднять типовую базу (${upgradable.reduce((sum, [, count]) => sum + count, 0)} зданий) до второго и до третьего уровня`)
+  const tree = ladder(SESSION_RULES)
+  console.log(`\nУровни зданий по правилам сервера (×${SESSION_RULES.upgradeScale}): поднять типовую базу (${upgradable.reduce((sum, [, count]) => sum + count, 0)} зданий) до второго и до третьего уровня`)
   printTable(['здание', 'кр → 2', 'блоков', 'компон.', 'кр → 3', 'блоков', 'компон.'], rows, 16, 9)
   console.log(`  обе ступени — ${total[0] + total[3]} кр, ${total[1] + total[4]} стройблоков и ${total[2] + total[5]} компонентов: ${round(((total[0] + total[3]) / tree.cost) * 100, 0)}% кредитов и ${round(((total[2] + total[5]) / tree.parts) * 100, 0)}% компонентов дерева исследований`)
   console.log(`  сами уровни открывают темы levels2 (${tree.steps.find((step) => step.topic === 'levels2')!.parts} компонентов) и levels3 (${tree.steps.find((step) => step.topic === 'levels3')!.parts})`)

@@ -1,5 +1,5 @@
 import { peakOf, tileKey } from '@kharos/shared/terrain'
-import { BUILDINGS, CORE, canDeployAt, DEPOSIT_SIZE, Owner, Pave, PAVE_LIMIT, digsIn, paveOwnerAt, peakTiles, type DigKind, canBuild, canPlace, canPave, creditsOf, depositNear, paveCost, buildingWithin, pipeAt, pipeStroke, wallStroke, isWellPair, wellsKept, UNDERGROUND_REACH, type BuildingSpec, type BuildingType } from '@kharos/sim-ts'
+import { BUILDINGS, CORE, canDeployAt, DEPOSIT_SIZE, Owner, Pave, PAVE_LIMIT, digsIn, paveOwnerAt, peakTiles, type Command, type DigKind, canBuild, canPlace, canPave, creditsOf, depositNear, paveCost, buildingWithin, pipeAt, pipeStroke, wallStroke, isWellPair, wellsKept, UNDERGROUND_REACH, type BuildingSpec, type BuildingType } from '@kharos/sim-ts'
 import type { PaveTool, Scene } from './scene'
 
 /** Где встанет здание, которое игрок сейчас выбирает место: левый верхний тайл основания и годится ли место. */
@@ -25,13 +25,14 @@ export function placementOf(scene: Scene): Placement | null {
   const tileX = Math.floor(tile.x)
   const tileY = Math.floor(tile.y)
   // Место для MCV — то же главное здание серединой под указателем; годится — где он сможет развернуться.
-  if (scene.deploying !== null) {
+  const { targeting } = scene
+  if (targeting?.type === 'deploy') {
     const x = tileX - Math.floor(BUILDINGS[CORE].width / 2)
     const y = tileY - Math.floor(BUILDINGS[CORE].height / 2)
-    return { type: CORE, x, y, allowed: canDeployAt(scene.sim, scene.player, scene.deploying, x, y) }
+    return { type: CORE, x, y, allowed: canDeployAt(scene.sim, scene.player, targeting.unit, x, y) }
   }
-  const type = scene.placing
-  if (!type) return null
+  if (targeting?.type !== 'place') return null
+  const type = targeting.building
   const { width, height, extract }: BuildingSpec = BUILDINGS[type]
   let x = tileX - Math.floor(width / 2)
   let y = tileY - Math.floor(height / 2)
@@ -79,8 +80,7 @@ function wellStrokeOf(scene: Scene, from: { x: number; y: number }, tile: { x: n
 }
 
 /** Тайлы, которые накроет укладка покрытия, пока игрок тянет её мышью, и сколько она стоит. */
-export interface PaveStroke {
-  tool: PaveTool
+export type PaveStroke = {
   /** Тайлы x, y подряд; allowed — ляжет ли тут покрытие (или снимется), по тайлу. */
   tiles: number[]
   allowed: boolean[]
@@ -88,11 +88,27 @@ export interface PaveStroke {
   short: boolean[]
   /** Цена всего, что ляжет; у снятия — ноль. */
   cost: number
-  /**
-   * Что слать хосту вместо разрешённых тайлов: у землеройных работ — саму рамку. Подсвечены тайлы работ (гора целиком,
-   * кромки над подножием), а заказ хост соберёт из рамки так же, см. digsIn.
-   */
-  frame?: number[]
+} & (
+  | { tool: Exclude<PaveTool, DigKind> }
+  // Для землеройных работ подсвечены сами работы; хост собирает их из исходной рамки.
+  | { tool: DigKind; frame: number[] }
+)
+
+/** Приказ использует те же разрешённые клетки, которые показаны на карте перед отпусканием. */
+export function pavingCommand(stroke: PaveStroke, builders: number[], queue: boolean): Command | null {
+  const tiles = stroke.tiles.filter((_, i) => stroke.allowed[i >> 1])
+  if (!tiles.length) return null
+  switch (stroke.tool) {
+    case 'peak':
+    case 'cliff': return { type: 'dig', kind: stroke.tool, tiles: stroke.frame, builders, queue }
+    case 'well': return tiles.length === stroke.tiles.length ? { type: 'wells', tiles, builders, queue } : null
+    case 'remove': return { type: 'unpave', tiles, builders, queue }
+    case 'pipe': return { type: 'pipes', tiles, builders, queue }
+    case 'gate': return { type: 'walls', tiles, builders, queue, gate: true }
+    case 'wall': return { type: 'walls', tiles, builders, queue }
+    case 'foundation':
+    case 'road': return { type: 'pave', kind: stroke.tool, tiles, builders, queue }
+  }
 }
 
 /** Землеройные работы в рамке tiles: подсвечены тайлы каждой работы; на что не хватит кредитов — жёлтым. */
@@ -122,10 +138,11 @@ function digStrokeOf(scene: Scene, tool: DigKind, frame: number[]): PaveStroke {
  * не зажали — один тайл под указателем. Больше PAVE_LIMIT тайлов разом не кладут. Вне режима укладки — null.
  */
 export function paveStrokeOf(scene: Scene): PaveStroke | null {
-  const tool = scene.paving
+  const { targeting } = scene
   const tile = scene.camera.pointerTile
-  if (!tool || !tile) return null
-  const from = scene.paveFrom ?? tile
+  if (targeting?.type !== 'pave' || !tile) return null
+  const { tool } = targeting
+  const from = targeting.from ?? tile
   const tiles: number[] = []
   if (tool === 'well') return wellStrokeOf(scene, from, tile)
   if (tool === 'road' || tool === 'pipe' || tool === 'wall' || tool === 'gate') {
@@ -135,16 +152,15 @@ export function paveStrokeOf(scene: Scene): PaveStroke | null {
       const stepX = Math.sign(b.x - a.x)
       const stepY = Math.sign(b.y - a.y)
       const length = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y))
-      for (let i = skipFirst ? 1 : 0; i <= length; i++) tiles.push(a.x + stepX * i, a.y + stepY * i)
+      for (let i = skipFirst ? 1 : 0; i <= length && tiles.length < PAVE_LIMIT * 2; i++) tiles.push(a.x + stepX * i, a.y + stepY * i)
     }
     walk(from, corner, false)
     walk(corner, tile, true)
   } else {
-    for (let y = Math.min(from.y, tile.y); y <= Math.max(from.y, tile.y); y++) {
-      for (let x = Math.min(from.x, tile.x); x <= Math.max(from.x, tile.x); x++) tiles.push(x, y)
+    for (let y = Math.min(from.y, tile.y); y <= Math.max(from.y, tile.y) && tiles.length < PAVE_LIMIT * 2; y++) {
+      for (let x = Math.min(from.x, tile.x); x <= Math.max(from.x, tile.x) && tiles.length < PAVE_LIMIT * 2; x++) tiles.push(x, y)
     }
   }
-  tiles.length = Math.min(tiles.length, PAVE_LIMIT * 2)
   if (tool === 'peak' || tool === 'cliff') return digStrokeOf(scene, tool, tiles)
   const { sim, player } = scene
   const allowed: boolean[] = []

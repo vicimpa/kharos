@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { decodeSave, encodeSave } from '@kharos/protocol/save'
 import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
 import { Armed, Hauler, Orders, Path, Position, canPlace, createSim, depositIn, resolveOrder, type Sim } from '@kharos/sim-ts'
 import { dropItems } from '@kharos/sim-ts/drops'
@@ -64,4 +65,44 @@ test('приказ точкой бойцу: с Shift встаёт в очере�
   }
   expect(() => sim.advance(TICK)).not.toThrow()
   expect(sim.world.get(gunner, Armed)).toMatchObject({ target: foe, ordered: true })
+})
+
+test('в смешанной группе приказ грузовику подобрать груз сохраняет очередь сопровождения', () => {
+  const sim = createSim({ ...options, generator: { ...options.generator, blank: true }, fog: false })
+  const truck = spawnUnit(sim, 'truck', 1, 0, 0)
+  const escort = spawnUnit(sim, 'buggy', 1, 1, 0)
+  const drop = dropItems(sim, 4, 0, { metal: 12 })!
+  order(sim, 1, [escort], 15, 5)
+  order(sim, 1, [escort], 15, 15, true)
+  const queue = structuredClone(sim.world.get(escort, Orders)!.list)
+  order(sim, 1, [truck, escort], 4.5, 0.5)
+  expect(sim.world.get(truck, Hauler)?.pickup).toBe(drop)
+  expect(sim.world.get(escort, Orders)?.list).toEqual(queue)
+})
+
+test('зенитка и транспорт со своим маршрутом не задерживают атаку танка из общей очереди', () => {
+  const sim = createSim({ ...options, generator: { ...options.generator, blank: true }, fog: false })
+  const tank = spawnUnit(sim, 'tank', 1, 0, 0)
+  const flak = spawnUnit(sim, 'flak', 1, 0, 2)
+  const truck = spawnUnit(sim, 'truck', 1, 0, 4)
+  const foe = spawnUnit(sim, 'truck', 2, 4, 0)
+  order(sim, 1, [flak, truck], 25, 4)
+  order(sim, 1, [tank, flak, truck], 4.5, 0.5, true)
+  expect(sim.world.get(flak, Orders)?.list ?? []).toHaveLength(0)
+  expect(sim.world.get(truck, Orders)?.list ?? []).toHaveLength(0)
+  expect(Array.from(sim.world.query(Armed), ([, armed]) => armed.ordered && armed.target === foe)).toContain(true)
+})
+
+test('прежнее сохранение со смешанной очередью выпускает танк в бой, пока грузовик едет', async () => {
+  const sim = createSim({ ...options, generator: { ...options.generator, blank: true }, fog: false })
+  const tank = spawnUnit(sim, 'tank', 1, 0, 0)
+  const truck = spawnUnit(sim, 'truck', 1, 0, 4)
+  const foe = spawnUnit(sim, 'truck', 2, 4, 0)
+  order(sim, 1, [truck], 25, 4)
+  for (const entity of [tank, truck]) sim.world.add(entity, Orders({ list: [{ group: 18, command: { type: 'attack', target: foe, units: [] } }] }))
+  const loaded = createSim((await decodeSave(await encodeSave(sim.save()))).save)
+  loaded.advance(TICK)
+  expect(Array.from(loaded.world.query(Armed), ([, armed]) => armed.ordered && armed.target === foe)).toContain(true)
+  expect(loaded.world.has(truck, Path)).toBe(true)
+  expect(loaded.world.get(truck, Orders)?.list).toBeEmpty()
 })

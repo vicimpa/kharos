@@ -8,7 +8,7 @@ import { loadSave, storeSave } from '../../game/storage'
 import { t } from '@kharos/i18n'
 import type { MapSettings } from '@kharos/shared/settings'
 import { reloadLocal } from '../../net/connect'
-import { decodeSave, encodeSave, readJson, type Sections } from '@kharos/protocol/save'
+import { decodeSave, encodeSave, extraSections, type Sections } from '@kharos/protocol/save'
 import { Ghost, createSim, type Sim, type SimSave } from '@kharos/sim-ts'
 import { erase, playersOf } from '@kharos/sim-ts/editor'
 import { applyEdit } from '@kharos/sim-ts/editOps'
@@ -34,7 +34,8 @@ async function open(launch: EditorLaunch): Promise<Opened> {
     if (!save) throw new Error(t('menu.notSavedYet'))
     return { save }
   }
-  return decodeSave(launch.file)
+  const { save, sections } = await decodeSave(launch.file)
+  return { save, sections: extraSections(sections) }
 }
 
 export function createEditor(launch: EditorLaunch, settings: MapSettings, overlay: ScreenOverlay, exit: () => void): Screen {
@@ -44,7 +45,9 @@ export function createEditor(launch: EditorLaunch, settings: MapSettings, overla
   let panel: EditorPanel | null = null
   let error: unknown = null
   let status = ''
-  let dirty = false
+  let revision = 0
+  let savedRevision = 0
+  let saving = false
   /** «Выйти» с несохранённым нажато один раз: второе нажатие подтверждает. */
   let leaving = false
   let closed = false
@@ -64,7 +67,7 @@ export function createEditor(launch: EditorLaunch, settings: MapSettings, overla
         game,
         apply: (edit) => applyEdit(world, edit),
         changed: () => {
-          dirty = true
+          revision++
           status = ''
           leaving = false
         },
@@ -73,30 +76,31 @@ export function createEditor(launch: EditorLaunch, settings: MapSettings, overla
     .catch((reason: unknown) => (error = reason))
 
   const save = async () => {
-    if (!sim || !opened) return
-    // Призрак юнита под указателем — не часть мира.
-    for (const [ghost] of sim.world.query(Ghost)) erase(sim, ghost)
-    const { fog: _, ...rest } = sim.save()
-    // Без тумана разведанной была бы вся карта: игроки получают прежнее разведанное.
-    const result: SimSave = { ...rest, ...(opened.save.fog === false && { fog: false }), explored: opened.save.explored }
+    if (!sim || !opened || saving) return
+    const snapshotRevision = revision
+    saving = true
     try {
+      // Призрак юнита под указателем — не часть мира.
+      for (const [ghost] of sim.world.query(Ghost)) erase(sim, ghost)
+      const { fog: _, ...rest } = sim.save()
+      // Без тумана разведанной была бы вся карта: игроки получают прежнее разведанное.
+      const result: SimSave = { ...rest, ...(opened.save.fog === false && { fog: false }), explored: opened.save.explored }
       if ('slot' in launch) {
         await storeSave(launch.slot.id, result)
         // Если в слот играют в другой вкладке, её мир — поправленный: иначе автосохранение игры затёрло бы правки.
         reloadLocal(slotWorker(launch.slot.id), result)
         status = t('editor.savedToSlot')
       } else {
-        // Свои разделы файла (игроки сервера, имя слота) пишутся обратно как были.
-        const extras: Record<string, unknown> = {}
-        for (const tag of opened.sections?.keys() ?? []) {
-          if (!['META', 'WRLD', 'LAND', 'EXPL'].includes(tag)) extras[tag] = readJson(opened.sections!.get(tag))
-        }
-        download(launch.name.endsWith('.kharos') ? launch.name : `${launch.name}.kharos`, await encodeSave(result, extras))
+        download(launch.name.endsWith('.kharos') ? launch.name : `${launch.name}.kharos`, await encodeSave(result, opened.sections))
         status = t('editor.fileDownloaded')
       }
-      dirty = false
+      savedRevision = snapshotRevision
+      if (revision !== savedRevision) status = ''
+      leaving = false
     } catch (reason) {
       status = reason instanceof Error ? reason.message : String(reason)
+    } finally {
+      saving = false
     }
   }
 
@@ -112,13 +116,14 @@ export function createEditor(launch: EditorLaunch, settings: MapSettings, overla
         return
       }
       if (!panel) return
+      const dirty = savedRevision !== revision
       const name = 'slot' in launch ? launch.slot.name : launch.name
       panel.draw(ui, t('editor.title'), `${name}${status ? ` · ${status}` : ''}`, 8, () => {
-        if (menuButton(ui, 'editor:exit', leaving ? `${t('editor.exit')}?` : t('editor.exit'), { tip: leaving ? t('editor.exitConfirm') : undefined, danger: leaving })) {
+        if (menuButton(ui, 'editor:exit', leaving ? `${t('editor.exit')}?` : t('editor.exit'), { tip: leaving ? t('editor.exitConfirm') : undefined, danger: leaving, disabled: saving })) {
           if (dirty && !leaving) leaving = true
           else exit()
         }
-        if (menuButton(ui, 'editor:save', `${'slot' in launch ? t('editor.save') : t('editor.downloadFile')}${dirty ? ' •' : ''}`, { primary: true })) void save()
+        if (menuButton(ui, 'editor:save', `${'slot' in launch ? t('editor.save') : t('editor.downloadFile')}${dirty ? ' •' : ''}`, { primary: true, disabled: saving })) void save()
       })
     },
     destroy() {

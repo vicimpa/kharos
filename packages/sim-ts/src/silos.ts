@@ -39,7 +39,7 @@ export const LAUNCH_MARK = 60
 /** За сколько секунд до удара тем, чьё под ним, звучит второй сигнал. */
 export const WARNING = 15
 /** Раз во сколько секунд сверяется, чьё под ударом: этим игрокам видна его точка. */
-export const WATCH = 1
+const WATCH = 1
 /** Сколько секунд вспышка взрыва открывает всем его круг. */
 export const GLARE = 5
 
@@ -48,7 +48,7 @@ export const GLARE = 5
  * ударом. На симуляцию высота не влияет, но по ней рисуются и ракета, и её встреча с перехватчиком, и вспышка сбитой.
  */
 export const CRUISE = 2.5
-export const CLIMB = 3
+const CLIMB = 3
 
 /** На какой высоте ракета, которая летит age секунд и которой осталось left тайлов до точки удара. */
 export const missileLift = (age: number, left: number) => CRUISE * Math.max(0, Math.min(1, age / CLIMB, left / (WARHEAD.speed * CLIMB)))

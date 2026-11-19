@@ -231,7 +231,6 @@ export const SOUNDS = {
 } satisfies Record<string, (rate: number, variant: number) => Float32Array>
 
 export type SoundName = keyof typeof SOUNDS
-export const SOUND_NAMES = Object.keys(SOUNDS) as SoundName[]
 /** Вариантов у каждого звука. */
 export const SOUND_VARIANTS = 3
 
@@ -307,7 +306,6 @@ function steps(rate: number) {
  */
 export const LOOPS = { hum, machinery, drill, steps } satisfies Record<string, (rate: number) => Float32Array>
 export type LoopName = keyof typeof LOOPS
-export const LOOP_NAMES = Object.keys(LOOPS) as LoopName[]
 
 /**
  * Звуки фона: далеко, на заброшенной земле, — и каждый тянется дольше выстрела. Играет их фон (ambience.ts) редко и
@@ -403,7 +401,9 @@ export const DISTANT_NAMES = Object.keys(DISTANT_SOUNDS) as DistantName[]
 export const NOISE_LEVEL = 0.25
 
 /** Цвет шума: белый — шипение, розовый — ровный шелест, бурый — глухой гул. */
-export type NoiseColor = 'white' | 'pink' | 'brown'
+/** Длительность петель шума для ветра в секундах. */
+export const NOISE_LOOPS = [['white', 3], ['pink', 8], ['brown', 8]] as const
+export type NoiseColor = typeof NOISE_LOOPS[number][0]
 
 /** Петля шума длиной seconds: конец переходит в начало без шва, и её можно крутить сколько угодно. */
 export function noiseLoop(rate: number, seconds: number, seed: number, color: NoiseColor) {

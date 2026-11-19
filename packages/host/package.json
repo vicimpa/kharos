@@ -13,7 +13,6 @@
     "./port": "./src/port.ts"
   },
   "dependencies": {
-    "@kharos/data": "*",
     "@kharos/ecs": "*",
     "@kharos/i18n": "*",
     "@kharos/protocol": "*",

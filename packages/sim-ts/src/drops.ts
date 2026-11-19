@@ -1,8 +1,8 @@
 import type { Entity } from '@kharos/ecs'
 import { BUILDINGS } from './buildings'
 import { Building, Drop, Inventory, Position, Site, Unit } from './components'
-import { amountOf, loadOf } from './inventory'
-import { GOODS, type Amounts } from './resources'
+import { amountOf, loadOf, put } from './inventory'
+import { GOODS, entriesOf, type Amounts } from './resources'
 import type { Sim } from './sim'
 
 /**
@@ -35,15 +35,31 @@ export function dropItems(sim: Sim, x: number, y: number, items: Amounts) {
   return drop
 }
 
-/** Бросает весь груз сущности на землю под ней: у здания — на тайл в середине основания, у юнита — на его тайл. */
+/** Кладёт оплаченный или возвращаемый груз в склад, излишек остаётся у получателя на земле. */
+export function unloadCargo(sim: Sim, entity: Entity, cargo: Amounts) {
+  const inventory = sim.world.get(entity, Inventory)
+  const spill: Amounts = {}
+  for (const [resource, amount] of entriesOf(cargo)) {
+    const left = amount - (inventory ? put(inventory, resource, amount) : 0)
+    if (left > EPSILON) spill[resource] = left
+  }
+  if (Object.keys(spill).length) dropAtEntity(sim, entity, spill)
+}
+
+/** Бросает весь груз сущности на землю под ней. */
 export function dropCargo(sim: Sim, entity: Entity) {
+  const inventory = sim.world.get(entity, Inventory)
+  if (inventory && !sim.world.has(entity, Drop)) dropAtEntity(sim, entity, inventory.items)
+}
+
+/** У здания груз лежит в середине основания, у юнита — под ним. */
+function dropAtEntity(sim: Sim, entity: Entity, items: Amounts) {
   const { world } = sim
-  const inventory = world.get(entity, Inventory)
   const position = world.get(entity, Position)
-  if (!inventory || !position || world.has(entity, Drop)) return
+  if (!position) return
   const type = world.get(entity, Building)?.type ?? (world.has(entity, Unit) ? undefined : world.get(entity, Site)?.type)
   const { width, height } = type === undefined ? { width: 0, height: 0 } : BUILDINGS[type]
-  dropItems(sim, position.x + Math.floor(width / 2), position.y + Math.floor(height / 2), inventory.items)
+  dropItems(sim, position.x + Math.floor(width / 2), position.y + Math.floor(height / 2), items)
 }
 
 /** Уничтожает дропы под основанием, на котором встаёт здание. */

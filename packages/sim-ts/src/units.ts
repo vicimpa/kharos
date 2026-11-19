@@ -1,105 +1,24 @@
 import type { Entity } from '@kharos/ecs'
-import units from '@kharos/base/units.json'
-import { Biome, Terrain, biomeAt, isCliffFoot, isPassable, terrainAt, tileKey } from '@kharos/shared/terrain'
+import { UNITS, flies, onFoot, unitSpec, type UnitType } from './unitTypes'
+import { Biome, Terrain, biomeAt, isCliffFoot, isPassable, terrainAt, keyTile, tileKey } from '@kharos/shared/terrain'
 import { FOUNDATION_SPEED, ROAD_SPEED, isPaved } from './paved'
 import { isOwn } from './common'
-import { isOpenGate } from './buildings'
+import { BUILDINGS, CORE, isOpenGate } from './buildings'
 import { Armed, Converting, Hauler, Health, Magazine, Owner, Repair, Path, Position, Producer, Unit } from './components'
 import { unitSight } from './vision'
 import { STARTING_CREDITS, addCredits } from './economy'
-import { equipStorage, type BeamSpec } from './inventory'
-import type { Amounts, Good } from './resources'
+import { equipStorage } from './storage'
 import { SEARCH_LIMIT, beyondWindow, findPath, searchCut, smoothPath } from './path'
 import type { Sim } from './sim'
-import { mountTurrets, turretSpec, type MountSpec } from './turrets'
-import type { UnitClass, WeaponType } from './weapons'
+import { mountTurrets, turretSpec } from './turrets'
 
-/** Что симуляция знает о виде юнита. Как он выглядит, знает клиент: см. game/units/unitArt.ts. */
-export interface UnitSpec {
-  /** Скорость в тайлах в секунду. */
-  speed: number
-  /** Как быстро поворачивает, в радианах в секунду. */
-  turn: number
-  /** Радиус в тайлах: по нему юнит выбирается мышью и не пускает в себя других юнитов. */
-  radius: number
-  /** Цена в кредитах и время производства в секундах. */
-  cost: number
-  buildTime: number
-  /** Класс: пехота, машина, тяжёлая техника или летающий. Летающим не мешают ни местность, ни здания, ни наземные юниты. */
-  kind: UnitClass
-  /** Прочность: сколько урона юнит выдерживает. */
-  hp: number
-  /** Чем вооружён; без оружия юнит в бою не участвует. См. combat.ts. */
-  weapon?: WeaponType
-  /** Строит и чинит всё своё в этом радиусе, в тайлах от своего центра до края цели. См. construction.ts. */
-  repair?: number
-  /** Турели на юните: каждая — своя сущность, см. turrets.ts. */
-  mounts?: MountSpec[]
-  /**
-   * Материалы на производство вдобавок к кредитам: их привозят производителю грузовики из хранилищ его зоны,
-   * и пока их нет, заказ не начинается. Без них — только кредиты.
-   */
-  materials?: Amounts
-  /**
-   * Виды зданий (BuildingType), которые должны у игрока стоять готовыми, чтобы юнит можно было заказать: так устроены
-   * тиры. Строки, а не BuildingType: виды зданий сами ссылаются на виды юнитов. Имена сверяет тест.
-   */
-  requires?: readonly string[]
-  /** Тема исследования (Topic), без которой юнит не заказать сверх темы его производителя. Строка по той же причине; имена сверяет тест. */
-  research?: string
-  /** Склад: сколько ресурсов юнит везёт. См. inventory.ts. */
-  inventory?: number
-  /** Какой груз принимает склад юнита: без поля — любой. */
-  accepts?: readonly Good[]
-  /** Грузовик: возит груз по заявкам зон, из шахты, по маршруту. См. hauling.ts. */
-  hauls?: boolean
-  /** Транспортный луч: им юнит отдаёт ресурсы со своего склада или забирает на него. */
-  beam?: BeamSpec
-  /** Сколько тайлов от центра юнит видит; без поля — по классу, и не меньше дальности оружия. См. vision.ts. */
-  sight?: number
-  /**
-   * Магазин: сколько боеприпасов в полном, около десятой доли цены юнита. Его хватает на MAGAZINE_SECONDS огня
-   * всеми стволами (пехоте — дольше), см. supply.ts. Без поля юнит стреляет бесплатно: безоружные и пока энергетическое
-   * оружие — лазер и разряд.
-   */
-  ammo?: number
-  /**
-   * Машина снабжения: своим в радиусе radius тайлов от её центра пополняет магазины со своего склада, каждому до rate
-   * в секунду. Склад ей наполняют грузовики по заявке, хранилища её сети и станция поставки. См. supply.ts.
-   */
-  supplies?: { radius: number; rate: number }
-  /**
-   * Сколько места юнит занимает в лимите армии (Rules.armyLimit): пехота и рабочие — по одному, лёгкая техника — два,
-   * тяжёлая и ударная авиация — три, носитель — четыре, машина снабжения — два, как лёгкая техника: она обслуживает
-   * армию. MCV не в счёт: базу поднять заново можно всегда.
-   */
-  supply: number
-  /** Пояснение к записи для того, кто правит данные; игре не нужно. */
-  about?: string
-}
-
-/**
- * Виды юнитов — данные мода base (packages/base/data/units.json). Боевые числа подобраны под боевой треугольник: у
- * каждого юнита есть контр-юниты, ни один не бьёт всех. Как это выглядит на деле — видно прогоном `bun run balance`.
- */
-export const UNITS = units as Record<keyof typeof units, UnitSpec>
-
-export type UnitType = keyof typeof UNITS
-export const UNIT_TYPES = Object.keys(UNITS) as UnitType[]
-
-/** Сколько места юнит занимает в лимите армии (Rules.armyLimit), см. UnitSpec.supply. */
-export const SUPPLY = Object.fromEntries(UNIT_TYPES.map((type) => [type, UNITS[type].supply])) as Record<UnitType, number>
-/** Описание вида юнита со всеми необязательными полями. */
-export const unitSpec = (type: UnitType): UnitSpec => UNITS[type]
+export { UNITS, UNIT_TYPES, SUPPLY, flies, onFoot, unitSpec, type UnitType } from './unitTypes'
 
 /** Боевой ли вид: вооружён сам или несёт вооружённые турели. */
 export const isFighter = (type: UnitType) => {
   const { weapon, mounts } = unitSpec(type)
   return !!weapon || !!mounts?.some(({ turret }) => turretSpec(turret).weapon)
 }
-
-/** Летает ли юнит этого вида. */
-export const flies = (type: UnitType) => unitSpec(type).kind === 'air'
 
 /** Лежит ли тайл внутри карты. */
 export function inBounds(sim: Sim, x: number, y: number) {
@@ -113,9 +32,6 @@ export function inBounds(sim: Sim, x: number, y: number) {
  */
 export const canStand = (sim: Sim, air: boolean, x: number, y: number, foot = false) => (air ? inBounds(sim, x, y) : isWalkable(sim, x, y, foot))
 
-/** Ходит ли юнит этого типа пешком: пехоте можно к подножию обрыва. */
-export const onFoot = (type: UnitType) => UNITS[type].kind === 'infantry'
-
 /** Какую долю прочности пехотинец восстанавливает сам за секунду. */
 export const INFANTRY_REGEN = 0.02
 
@@ -123,7 +39,7 @@ export const INFANTRY_REGEN = 0.02
  * С чем игрок появляется в мире: MCV, две багги и взвод пехоты — отбиться от первого налёта. Строителей нет: их
  * заказывают в развёрнутом главном здании, на это есть кредиты (STARTING_CREDITS).
  */
-const STARTING_UNITS: UnitType[] = ['mcv', 'buggy', 'buggy', 'infantry', 'infantry', 'infantry']
+export const STARTING_UNITS: readonly UnitType[] = ['mcv', 'buggy', 'buggy', 'infantry', 'infantry', 'infantry']
 
 /**
  * Может ли наземный юнит находиться в тайле: внутри карты, на песке или скале, не в здании (открытые ворота не в счёт) и не у подножия обрыва —
@@ -160,26 +76,44 @@ export function vehicleReach(sim: Sim, x: number, y: number, limit: number, foot
 }
 
 /** Сколько тайлов вокруг точки появления должно быть доступно технике: иначе база заперта обрывами. */
-export const SPAWN_ROOM = 2000
+const SPAWN_ROOM = 2000
 
 /** Не заперто ли место (x, y): техника отсюда доедет хотя бы до SPAWN_ROOM тайлов. */
 export const notWalledIn = (sim: Sim, x: number, y: number) => isWalkable(sim, x, y) && vehicleReach(sim, x, y, SPAWN_ROOM).size >= SPAWN_ROOM
 
-/**
- * Ближайшее к (x, y) место появления, не запертое обрывами (см. notWalledIn): кольцами наружу, с шагом в несколько
- * тайлов. Не нашлось в радиусе — сама точка (x, y).
- */
-export function openSpawn(sim: Sim, x: number, y: number, radius = 64): { x: number; y: number } {
-  const STEP = 4
-  for (let ring = 0; ring <= radius; ring += STEP) {
-    for (let dy = -ring; dy <= ring; dy += STEP) {
-      for (let dx = -ring; dx <= ring; dx += STEP) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue
-        if (notWalledIn(sim, x + dx, y + dy)) return { x: x + dx, y: y + dy }
-      }
+type SpawnTile = { x: number; y: number }
+
+/** Ближайшая пригодная точка с выездом для техники. В тесном мире выбираем крупнейший доступный карман. */
+export function openSpawn(sim: Sim, x: number, y: number, radius?: number): SpawnTile
+export function openSpawn(sim: Sim, x: number, y: number, radius: number, fits: (x: number, y: number) => boolean): SpawnTile | undefined
+export function openSpawn(sim: Sim, x: number, y: number, radius = 64, fits?: (x: number, y: number) => boolean): SpawnTile | undefined {
+  const { left, top, right, bottom } = sim.bounds
+  const checked = new Set<number>()
+  let best: SpawnTile | undefined
+  let bestRoom = 0
+  const consider = (tileX: number, tileY: number) => {
+    if (checked.has(tileKey(tileX, tileY)) || !isWalkable(sim, tileX, tileY) || (fits && !fits(tileX, tileY))) return false
+    const room = vehicleReach(sim, tileX, tileY, SPAWN_ROOM)
+    if (room.size >= SPAWN_ROOM) return true
+    if (room.size > bestRoom) {
+      bestRoom = room.size
+      best = { x: tileX, y: tileY }
+    }
+    for (const key of room) checked.add(key)
+    return false
+  }
+  if (consider(x, y)) return { x, y }
+  for (let ring = 1; ring <= radius; ring++) {
+    for (let cx = Math.max(left, x - ring); cx <= Math.min(right - 1, x + ring); cx++) {
+      if (y - ring >= top && consider(cx, y - ring)) return { x: cx, y: y - ring }
+      if (y + ring < bottom && consider(cx, y + ring)) return { x: cx, y: y + ring }
+    }
+    for (let cy = Math.max(top, y - ring + 1); cy <= Math.min(bottom - 1, y + ring - 1); cy++) {
+      if (x - ring >= left && consider(x - ring, cy)) return { x: x - ring, y: cy }
+      if (x + ring < right && consider(x + ring, cy)) return { x: x + ring, y: cy }
     }
   }
-  return { x, y }
+  return best ?? (fits ? undefined : { x, y })
 }
 
 /** Медленнее этой доли скорости местность не замедляет: иначе юнит застрял бы навсегда. */
@@ -307,7 +241,7 @@ const GROUP_SPACING = 2
  * fromRadius — с какого кольца начинать: 1 пропускает саму точку. blocked — тайлы, которые тоже не годятся.
  * air — места для летающих: им годится любой тайл карты.
  */
-export function freeTilesNear(sim: Sim, x: number, y: number, count: number, fromRadius = 0, blocked?: TileSet, air = false) {
+export function freeTilesNear(sim: Sim, x: number, y: number, count: number, fromRadius = 0, blocked?: TileSet, air = false, foot = false) {
   // Кольца до восьмого — всегда; большой армии — столько, чтобы места хватило каждому, с запасом на непроходимое.
   const searchRadius = Math.min(MAX_GROUP_RADIUS, Math.max(8, Math.ceil(Math.sqrt(count))))
   const tiles: number[] = []
@@ -319,7 +253,7 @@ export function freeTilesNear(sim: Sim, x: number, y: number, count: number, fro
         const tileX = x + dx * GROUP_SPACING
         const tileY = y + dy * GROUP_SPACING
         if (tiles.length >= count * 2 || blocked?.has(tileKey(tileX, tileY))) continue
-        if (canStand(sim, air, tileX, tileY)) tiles.push(tileX, tileY)
+        if (canStand(sim, air, tileX, tileY, foot)) tiles.push(tileX, tileY)
       }
     }
   }
@@ -344,13 +278,36 @@ export function spawnUnit(sim: Sim, type: UnitType, player: number, x: number, y
   return entity
 }
 
+/** Выбирает проходимые позиции MCV и охраны, учитывая место для будущего основания. */
+export function startingFormation(sim: Sim, x: number, y: number) {
+  if (!isWalkable(sim, x, y)) return
+  const { width, height } = BUILDINGS[CORE]
+  const left = x - Math.floor(width / 2)
+  const top = y - Math.floor(height / 2)
+  // Охрана стоит за пределами основания в том же проходимом кармане. На узкой карте допустим строй плотнее.
+  const room = vehicleReach(sim, x, y, width * height + STARTING_UNITS.length * 5)
+  const usual = freeTilesNear(sim, x, y, STARTING_UNITS.length)
+  if (usual.length === STARTING_UNITS.length * 2 && usual.every((v, i) => i % 2 !== 0 || room.has(tileKey(v, usual[i + 1])))) return usual
+  const tiles = [[x, y]]
+  const compact: number[][] = []
+  for (const key of room) {
+    const cell = keyTile(key)
+    if (cell.x >= left && cell.x < left + width && cell.y >= top && cell.y < top + height) continue
+    const list = (cell.x - x) % 2 === 0 && (cell.y - y) % 2 === 0 ? tiles : compact
+    list.push([cell.x, cell.y])
+    if (tiles.length === STARTING_UNITS.length) break
+  }
+  tiles.push(...compact.slice(0, STARTING_UNITS.length - tiles.length))
+  if (tiles.length === STARTING_UNITS.length) return tiles.flat()
+}
+
 /**
  * Стартовый набор игрока вокруг тайла (x, y) и стартовые кредиты.
  * Возвращает созданных юнитов; их меньше, если места не хватило.
  */
 export function spawnStartingUnits(sim: Sim, player: number, x: number, y: number) {
   addCredits(sim, player, STARTING_CREDITS)
-  const tiles = freeTilesNear(sim, x, y, STARTING_UNITS.length)
+  const tiles = startingFormation(sim, x, y) ?? freeTilesNear(sim, x, y, STARTING_UNITS.length)
   const units: Entity[] = []
   for (let i = 0; i < STARTING_UNITS.length && i * 2 < tiles.length; i++) {
     units.push(spawnUnit(sim, STARTING_UNITS[i], player, tiles[i * 2], tiles[i * 2 + 1]))
@@ -412,7 +369,7 @@ export function orderMove(sim: Sim, entity: Entity, x: number, y: number, ignore
   const jam = tries >= JAM_TRIES
   const taken = standingUnits(sim, ignore ?? new Set([entity]), UNITS[type].radius, air, jam)
   if (!near && taken.has(tileKey(x, y))) {
-    const [freeX, freeY] = freeTilesNear(sim, x, y, 1, 1, taken, air)
+    const [freeX, freeY] = freeTilesNear(sim, x, y, 1, 1, taken, air, onFoot(type))
     if (freeX === undefined) return void world.remove(entity, Path)
     x = freeX
     y = freeY
@@ -486,24 +443,27 @@ export function orderMove(sim: Sim, entity: Entity, x: number, y: number, ignore
  * Летающие и наземные расходятся по местам порознь: друг другу они не мешают.
  */
 export function orderGroupMove(sim: Sim, all: Entity[], x: number, y: number) {
-  const air = flies(sim.world.get(all[0], Unit)!.type)
-  const units = all.filter((entity) => flies(sim.world.get(entity, Unit)!.type) === air)
-  if (units.length < all.length) orderGroupMove(sim, all.filter((entity) => !units.includes(entity)), x, y)
-  // Друг другу юниты группы не препятствие: они трогаются вместе.
-  const group = new Set(units)
-  const radius = Math.max(...units.map((entity) => UNITS[sim.world.get(entity, Unit)!.type].radius))
-  const taken = standingUnits(sim, group, radius, air)
-  const tiles = freeTilesNear(sim, x, y, units.length, 0, taken, air)
-  if (air) sendToTiles(sim, units, tiles, group)
-  else aimAtTiles(sim, units, tiles)
+  const ground: Entity[] = []
+  const flying: Entity[] = []
+  for (const entity of all) {
+    const group = flies(sim.world.get(entity, Unit)!.type) ? flying : ground
+    group.push(entity)
+  }
+  if (ground.length) aimGroup(sim, ground, x, y, false)
+  if (flying.length) aimGroup(sim, flying, x, y, true)
 }
 
-/**
- * Раздаёт наземным юнитам тайлы (x, y подряд), каждому свой, но путь не прокладывает: юнит сразу едет к своему тайлу
- * напрямую, объезжая встречное на ходу. Путь ищется, только если упрётся (planPaths) или увидит дорогу (movement.ts):
- * в открытом поле армия в тысячи юнитов не ищет путей вовсе.
- */
-function aimAtTiles(sim: Sim, units: Entity[], tiles: number[]) {
+/** Проходимость и занятость мест считаются раз для всей группы одного слоя. */
+function aimGroup(sim: Sim, units: Entity[], x: number, y: number, air: boolean) {
+  let radius = 0
+  let foot = true
+  for (const entity of units) {
+    const { type } = sim.world.get(entity, Unit)!
+    radius = Math.max(radius, UNITS[type].radius)
+    foot &&= onFoot(type)
+  }
+  const taken = standingUnits(sim, new Set(units), radius, air)
+  const tiles = freeTilesNear(sim, x, y, units.length, 0, taken, air, foot)
   if (!tiles.length) return
   const { world } = sim
   units.forEach((entity, i) => {
@@ -511,7 +471,7 @@ function aimAtTiles(sim: Sim, units: Entity[], tiles: number[]) {
     const at = Math.min(i * 2, tiles.length - 2)
     const x = tiles[at]
     const y = tiles[at + 1]
-    world.add(entity, Path({ points: [x + 0.5, y + 0.5], goalX: x, goalY: y, wait: 0, tries: 0, near: 0, roads: false, direct: true, stuck: false, best: -1, slot: false }))
+    world.add(entity, Path({ points: [x + 0.5, y + 0.5], goalX: x, goalY: y, wait: 0, tries: 0, near: 0, roads: false, direct: !air, stuck: false, best: -1, slot: false }))
   })
 }
 
@@ -539,7 +499,7 @@ export function unitsIn(sim: Sim, x: number, y: number, width: number, height: n
  * Отправляет юнитов, оказавшихся внутри основания здания, на свободные тайлы рядом.
  * inside — кого именно отправлять; по умолчанию всех, кто там есть.
  */
-export function evictUnits(sim: Sim, x: number, y: number, width: number, height: number, inside = unitsIn(sim, x, y, width, height)) {
+function evictUnits(sim: Sim, x: number, y: number, width: number, height: number, inside = unitsIn(sim, x, y, width, height)) {
   if (!inside.length) return
   const group = new Set(inside)
   const taken = standingUnits(sim, group, UNITS.mcv.radius)

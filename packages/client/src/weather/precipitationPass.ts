@@ -1,10 +1,13 @@
 import { SCREEN_VERTEX, bindScreen, createProgram, createTarget, drawQuad, setBlend } from '../gl'
 import type { Scene } from '../game/scene'
 import { WINDOW, wrap, type LandWindow } from '../map/landWindow'
+import { MAP_FRAGMENT_HEADER } from '../map/mapShader'
 import { graphics } from '../render/graphics'
 import type { Pass } from '../render/renderer'
 import { TEXELS_PER_TILE, blitTexelGrid, createBlitProgram, createTexelGrid, fitTexelGrid } from '../render/texelGrid'
 import fragment from './weather.frag?raw'
+
+const WEATHER_FRAGMENT = MAP_FRAGMENT_HEADER + fragment
 
 /**
  * Проход осадков по биомам: пыль в пустынях, снег на солончаках, дождь в топях. Биомы берёт из того же окна местности, что и шейдер карты.
@@ -13,7 +16,7 @@ import fragment from './weather.frag?raw'
  * и переносятся на экран, см. texelGrid.ts.
  */
 export function createPrecipitationPass(gl: WebGL2RenderingContext, scene: Scene, landWindow: LandWindow): Pass {
-  const program = createProgram(gl, SCREEN_VERTEX, fragment)
+  const program = createProgram(gl, SCREEN_VERTEX, WEATHER_FRAGMENT)
   const blit = createBlitProgram(gl)
   const target = createTarget(gl)
   const grid = createTexelGrid()
@@ -54,8 +57,6 @@ export function createPrecipitationPass(gl: WebGL2RenderingContext, scene: Scene
       blitTexelGrid(gl, blit, grid, frame, target.texture)
     },
     destroy() {
-      program.destroy()
-      blit.destroy()
       target.destroy()
     },
   }

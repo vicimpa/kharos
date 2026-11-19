@@ -100,7 +100,7 @@ export function createFogPass(gl: WebGL2RenderingContext, scene: Scene): Pass {
     },
     destroy() {
       sprites.destroy()
-      program.destroy()
+
       texture?.destroy()
     },
   }

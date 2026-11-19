@@ -64,15 +64,19 @@ export class Loop {
    */
   advance(seconds: number) {
     const { world, time } = this
+    if (!Number.isFinite(seconds) || seconds < 0) seconds = 0
     this.pending += seconds
 
     let ticks = 0
-    while (this.pending >= time.step) {
+    // Несколько дробных кадров могут дать на несколько ULP меньше целого тика.
+    const tolerance = time.step * Number.EPSILON * 8
+    while (this.pending + tolerance >= time.step) {
       if (ticks === this.maxTicks) {
         this.pending %= time.step
+        if (time.step - this.pending <= tolerance) this.pending = 0
         break
       }
-      this.pending -= time.step
+      this.pending = Math.max(0, this.pending - time.step)
       time.delta = time.step
       time.alpha = 0
       for (const system of this.update) system(world, time)

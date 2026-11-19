@@ -5,7 +5,7 @@ import { createHost } from '@kharos/host'
 import { decodeServer } from '@kharos/protocol'
 import { createReplica, type Replica } from '@kharos/client/net/replica'
 import {
-  Doomed, Hauler, Inventory, Owner, Path, Tactics, amountOf, canPlace, createSim, fromClient, giftable, handOver, offerAlliance,
+  Converting, Deploys, Unit, Doomed, Hauler, Inventory, Owner, Path, Tactics, amountOf, canPlace, createSim, fromClient, giftable, handOver, offerAlliance,
   type BuildingType, type Command, type Sim,
 } from '@kharos/sim-ts'
 import { placeBuilding } from '@kharos/sim-ts/buildings'
@@ -136,27 +136,27 @@ afterEach(() => {
 
 test('о передаче юнитов весть идёт обеим сторонам, а чужим — молчание', () => {
   const host = createHost(createSim({ generator: DEFAULT_SETTINGS.generator, size: 256 }))
-  const ours = spawnUnit(host.sim, 'truck', 1, 4, 4)
   const first = joinHost(host, 'Вася')
   const second = joinHost(host, 'Петя')
+  const ours = spawnUnit(host.sim, 'truck', first.player, 4, 4)
   const all = [first, second]
   run(host, all, 0.5)
 
   // Не союзник: ни перехода, ни вести.
-  first.sim.send(1, { type: 'gift', units: [ours], to: 2 })
+  first.sim.send(first.player, { type: 'gift', units: [ours], to: second.player })
   run(host, all, 0.2)
   expect(first.chat).not.toContain('giftSent')
-  expect(host.sim.world.get(ours, Owner)!.player).toBe(1)
+  expect(host.sim.world.get(ours, Owner)!.player).toBe(first.player)
 
   first.say('/ally Петя')
   second.say('/ally Вася')
-  first.sim.send(1, { type: 'gift', units: [ours], to: 2 })
+  first.sim.send(first.player, { type: 'gift', units: [ours], to: second.player })
   run(host, all, 0.2)
   expect(first.chat).toContain('giftSent')
   expect(second.chat).toContain('giftGot')
-  expect(host.sim.world.get(ours, Owner)!.player).toBe(2)
+  expect(host.sim.world.get(ours, Owner)!.player).toBe(second.player)
   // Пустой отдать нечего — и весть об этом не идёт.
-  first.sim.send(1, { type: 'gift', units: [ours], to: 2 })
+  first.sim.send(first.player, { type: 'gift', units: [ours], to: second.player })
   run(host, all, 0.2)
   expect(first.chat.filter((line) => line === 'giftSent')).toHaveLength(1)
   expect(second.chat.filter((line) => line === 'giftGot')).toHaveLength(1)
@@ -164,11 +164,14 @@ test('о передаче юнитов весть идёт обеим сторо
 
 function joinHost(host: ReturnType<typeof createHost>, name: string) {
   let replica: Replica | undefined
+  let player = 0
   const chat: string[] = []
   const peer = host.join((data) => {
     const message = decodeServer(data)
-    if (message.type === 'welcome' && !replica) replica = createReplica(message, (reply) => peer.receive(reply), () => peer.leave())
-    else replica!.receive(message)
+    if (message.type === 'welcome' && !replica) {
+      player = message.player
+      replica = createReplica(message, (reply) => peer.receive(reply), () => peer.leave())
+    } else replica!.receive(message)
     if (message.type === 'chat') for (const line of message.lines) chat.push(Array.isArray(line.text) ? line.text[0] : line.text)
   }, undefined, name)
   const say = (text: string) => {
@@ -179,7 +182,7 @@ function joinHost(host: ReturnType<typeof createHost>, name: string) {
     Date.now = now
   }
   let said = 1
-  return { peer, sim: replica!, chat, say }
+  return { peer, sim: replica!, player, chat, say }
 }
 
 const run = (host: ReturnType<typeof createHost>, clients: { sim: Replica }[], seconds: number) => {
@@ -230,4 +233,26 @@ test('меню юнитов: без выбранных юнитов отдава
   // Союзников нет — ячейка есть, но недоступна.
   const lone = menu([12], players.slice(0, 1))
   expect(lone.grid('root')[11]).toMatchObject({ label: 'Отдать союзнику', disabled: true, title: 'Союзников нет: предложите союз в списке по Tab' })
+})
+
+test('передача MCV союзнику отменяет поездку и уже начатое развёртывание', () => {
+  for (const traveling of [true, false]) {
+    const sim = createSim(options)
+    account(sim, 1, 2)
+    ally(sim, 1, 2)
+    const at = spot(sim, 'command')
+    const mcv = spawnUnit(sim, 'mcv', 1, at.x + (traveling ? 6 : 1), at.y + 1)
+    sim.send(1, traveling ? { type: 'deploy', unit: mcv, x: at.x, y: at.y } : { type: 'deploy', unit: mcv })
+    sim.advance(STEP)
+    expect(sim.world.has(mcv, traveling ? Deploys : Converting)).toBe(true)
+    sim.send(1, { type: 'gift', units: [mcv], to: 2 })
+    sim.advance(STEP)
+    expect(sim.world.has(mcv, Deploys)).toBe(false)
+    expect(sim.world.has(mcv, Converting)).toBe(false)
+    seconds(sim, 15)
+    expect(sim.world.get(mcv, Owner)?.player).toBe(2)
+    expect(sim.world.get(mcv, Unit)?.type).toBe('mcv')
+    expect(sim.world.has(mcv, Deploys)).toBe(false)
+    expect(sim.world.has(mcv, Converting)).toBe(false)
+  }
 })

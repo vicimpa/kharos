@@ -1,6 +1,6 @@
 import type { Entity } from '@kharos/ecs'
 import type { BuildingType } from './buildings'
-import type { Command } from './commands'
+import type { Command } from './playerCommand'
 import { depositAt, reserveLeft, type DepositKind } from './deposits'
 import {
   addPlayer,

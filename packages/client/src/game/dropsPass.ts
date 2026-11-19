@@ -1,14 +1,13 @@
 import { setBlend } from '../gl'
 import { ready, uploadAtlas, type PackedAtlas, type Sprite } from '../render/atlas'
 import { Pixmap } from '../render/pixmap'
+import { TEXELS_PER_TILE } from '../render/tileScale'
 import type { Pass } from '../render/renderer'
 import { createSpriteProgram, createSprites } from '../render/sprites'
 import { Drop, GOODS, Inventory, Position, amountOf, loadOf, type Good } from '@kharos/sim-ts'
 import { GOOD_COLORS } from './resourceColors'
 import type { Scene } from './scene'
 
-/** Пикселей спрайта на тайл, как у местности. */
-const ART_TILE = 16
 const INK = 0x1c1712
 /** Сколько ящиков в кучке: от одного до четырёх, по тому, сколько груза лежит. Ящик — на столько единиц. */
 const CRATES = 4
@@ -27,7 +26,7 @@ const shade = (color: number, level: number) =>
 
 /** Кучка ящиков: деревянные короба с полосой цвета груза, count штук. */
 function drawPile(good: Good, count: number) {
-  const image = new Pixmap(ART_TILE, ART_TILE)
+  const image = new Pixmap(TEXELS_PER_TILE, TEXELS_PER_TILE)
   const band = GOOD_COLORS[good]
   for (let i = 0; i < count; i++) {
     const [x, y, side] = SPOTS[i]
@@ -78,8 +77,6 @@ export function createDropsPass(gl: WebGL2RenderingContext, scene: Scene, art: P
     },
     destroy() {
       sprites.destroy()
-      program.destroy()
-      atlas.texture.destroy()
     },
   }
 }

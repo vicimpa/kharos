@@ -301,8 +301,6 @@ export function createPowerPass(gl: WebGL2RenderingContext, scene: Scene, art: P
     },
     destroy() {
       sprites.destroy()
-      program.destroy()
-      atlas.texture.destroy()
     },
   }
 }

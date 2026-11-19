@@ -1,13 +1,13 @@
 import type { Entity } from '@kharos/ecs'
 import { allied } from './allies'
-import { BUILDINGS, CORE, buildingSpec, isReady } from './buildings'
-import { Building, Inventory, Owner, Position, Trade, Transfer } from './components'
+import { BUILDINGS, CORE, buildingSpec } from './buildings'
+import { Building, Inventory, Owner, Position, Transfer } from './components'
 import { dropItems } from './drops'
 import { addCredits, pay } from './economy'
 import { put, take } from './inventory'
 import { GOODS, type Amounts, type Good } from './resources'
 import type { Sim } from './sim'
-import { flightTicks, SELL_SECONDS } from './trade'
+import { canSell, flightTicks, SELL_SECONDS } from './trade'
 import { zonesOf } from './zones'
 
 /**
@@ -20,13 +20,13 @@ import { zonesOf } from './zones'
  */
 
 /** Сколько секунд летит корабль с подарком: столько же, сколько рейс космопорта. */
-export const TRANSFER_SECONDS = SELL_SECONDS
+const TRANSFER_SECONDS = SELL_SECONDS
 
 /** Наибольшее, что корабль берёт одного груза: трюм не бездонный. */
 export const TRANSFER_CAPACITY = 500
 
 /** Главное здание игрока: к нему летит подарок. Нет его — принять нечего. */
-export function coreOf(sim: Sim, player: number): Entity | undefined {
+function coreOf(sim: Sim, player: number): Entity | undefined {
   for (const [entity, building, owner] of sim.world.query(Building, Owner)) {
     if (building.type === CORE && owner.player === player && sim.world.has(entity, Position)) return entity
   }
@@ -34,35 +34,17 @@ export function coreOf(sim: Sim, player: number): Entity | undefined {
 }
 
 /** Готовый ли свой космопорт и свободен ли он: корабль у космопорта один — ни рейса, ни второго подарка. */
-export function canFerry(sim: Sim, player: number, port: Entity) {
-  const type = sim.world.get(port, Building)?.type
-  return type !== undefined && !!buildingSpec(type).trades && isReady(sim, player, port) && !sim.world.has(port, Transfer) && !sim.world.has(port, Trade)
-}
+export const canFerry = canSell
 
-/** Кладёт груз в хранилища всех зон игрока. Возвращает, сколько вошло. */
-function putIntoStores(sim: Sim, player: number, resource: Good, amount: number) {
+/** Возвращает, сколько груза удалось передать через хранилища игрока в порядке обхода зон. */
+function transferCargo(sim: Sim, player: number, resource: Good, amount: number, move: typeof take) {
   let left = amount
   for (const zone of zonesOf(sim, player)) {
     for (const entity of zone.buildings) {
       const inventory = sim.world.get(entity, Inventory)
       const type = sim.world.get(entity, Building)?.type
       if (!inventory || type === undefined || !buildingSpec(type).stores) continue
-      left -= put(inventory, resource, left)
-      if (left <= 0) return amount
-    }
-  }
-  return amount - left
-}
-
-/** Берёт груз из хранилищ всех зон игрока, сколько есть. Возвращает, сколько взято. */
-export function takeFromStores(sim: Sim, player: number, resource: Good, amount: number) {
-  let left = amount
-  for (const zone of zonesOf(sim, player)) {
-    for (const entity of zone.buildings) {
-      const inventory = sim.world.get(entity, Inventory)
-      const type = sim.world.get(entity, Building)?.type
-      if (!inventory || type === undefined || !buildingSpec(type).stores) continue
-      left -= take(inventory, resource, left)
+      left -= move(inventory, resource, left)
       if (left <= 0) return amount
     }
   }
@@ -89,8 +71,8 @@ export function sendFerry(sim: Sim, player: number, port: Entity, to: number, cr
   if (!asked && !Object.keys(cargo).length) return false
   if (asked && !pay(sim, player, asked)) return false
   for (const [resource, amount] of Object.entries(cargo) as [Good, number][]) {
-    const got = takeFromStores(sim, player, resource, amount)
-    if (got >= 1) cargo[resource] = got
+    const got = transferCargo(sim, player, resource, amount, take)
+    if (got > 0) cargo[resource] = got
     else delete cargo[resource]
   }
   // Ничего не набралось: забирать было нечего, и корабль не выходит — деньги остаются у игрока.
@@ -118,7 +100,7 @@ export function ferry(sim: Sim) {
     // Груз идёт в хранилища получателя; то, что не вошло, падает на землю у его главного здания.
     const spill: Amounts = {}
     for (const [resource, amount] of Object.entries(transfer.goods) as [Good, number][]) {
-      const stored = putIntoStores(sim, transfer.to, resource, amount)
+      const stored = transferCargo(sim, transfer.to, resource, amount, put)
       if (amount - stored >= 1e-9) spill[resource] = amount - stored
     }
     if (Object.keys(spill).length) spills.push({ x: transfer.x, y: transfer.y, items: spill })

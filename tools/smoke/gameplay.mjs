@@ -1,0 +1,360 @@
+// Проверяет собранную игру вводом браузера. Каждый сценарий получает новый профиль и хранилище.
+// Перед запуском: bun run build. Первый раз: bunx playwright-core install chromium.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdir } from 'node:fs/promises'
+import { chromium } from 'playwright-core'
+import { preview } from 'vite'
+import { editor } from './editor.mjs'
+import { gridKeys } from './gridKeys.mjs'
+import { controlFocus } from './controlFocus.mjs'
+
+const output = '.cache/smoke/gameplay'
+const ui = (page, id) => page.locator(`[data-ui-id="${id}"]`)
+const server = await preview({ root: process.env.KHAROS_WEB_ROOT ?? 'apps/web', preview: { host: '127.0.0.1', port: 0 }, logLevel: 'error' })
+const url = `http://127.0.0.1:${server.httpServer.address().port}`
+let browser
+try {
+  await mkdir(output, { recursive: true })
+  browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--enable-unsafe-swiftshader'] })
+  if (process.argv.includes('--profile')) {
+    for (let run = 0; run < 3; run++) await profile()
+  }
+  else if (process.argv.includes('--battle-profile')) await profile('battle')
+  else if (process.argv.includes('--memory')) await memoryProfile()
+  else {
+    const runs = [
+      ['production', { width: 1280, height: 800 }, false, production],
+      ['desktop', { width: 1280, height: 800 }, false, desktop],
+      ['mobile', { width: 390, height: 844 }, true, mobile],
+      ['ru-mobile', { width: 390, height: 844 }, true, russianMobile, 'ru-RU'],
+      ['hybrid', { width: 1024, height: 768 }, true, hybrid],
+      ['control-focus', { width: 1024, height: 768 }, true, page => controlFocus(page, newGame)],
+      ['gridkeys', { width: 1280, height: 800 }, false, gridKeys],
+      ['editor', { width: 390, height: 844 }, true, editor],
+    ]
+    const flags = process.argv.slice(2)
+    for (const flag of flags) {
+      if (!runs.some(([name]) => flag === '--' + name)) throw new Error('Неизвестный сценарий: ' + flag)
+    }
+    for (const [name, viewport, touch, run, locale] of runs) {
+      if (!flags.length || flags.includes('--' + name)) await scenario(name, viewport, touch, run, locale)
+    }
+  }
+} finally {
+  await browser?.close()
+  await server.close()
+}
+
+async function scenario(name, viewport, touch, run, locale = 'en-US') {
+  const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, deviceScaleFactor: touch ? 2 : 1, locale })
+  const errors = []
+  const listen = page => {
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+  }
+  context.on('page', listen)
+  context.setDefaultTimeout(45000)
+  const page = await context.newPage()
+  try {
+    await page.goto(url)
+    await run(page, listen)
+    assert.deepEqual(errors, [], 'Ошибки браузера')
+    console.log(`OK ${name}`)
+  } catch (reason) {
+    await page.screenshot({ path: `${output}/${name}-failure.png` })
+    console.error(await page.locator('body').innerText(), errors)
+    throw reason
+  } finally { await page.context().close() }
+}
+
+async function newGame(page, touch = false) {
+  const press = async id => touch ? ui(page, id).tap() : ui(page, id).click()
+  await press('loading:proceed')
+  await press('menu:new')
+  await ui(page, 'menu:new:seed').fill('177')
+  await ui(page, 'menu:new:seed').press('Enter')
+  await press('menu:new:size:0')
+  await press('menu:new:start')
+  await ui(page, 'steps').waitFor()
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('kharos.saves'))[0].seed), 177)
+  // После раскладки верхней панели карта начинается под строками её кнопок.
+  if (touch) await page.waitForFunction(() => {
+    const tools = document.querySelector('[data-ui-id="touch:tools"]')
+    const map = document.querySelector('[data-ui-id="map-panel"]')
+    return tools && map && map.getBoundingClientRect().top >= tools.getBoundingClientRect().bottom
+  })
+  const field = await page.locator('#root > canvas').boundingBox()
+  const map = await ui(page, 'map-panel').boundingBox()
+  return { x: Math.round(field.x + field.width / 2), y: Math.round((map.y + field.y + field.height) / 2) }
+}
+
+async function production(page) {
+  const buffer = execFileSync('bun', ['tools/smoke/productionExitSave.ts'])
+  await ui(page, 'loading:proceed').click()
+  await ui(page, 'menu:saves').click()
+  const chooser = page.waitForEvent('filechooser')
+  await ui(page, 'menu:saves:load').click()
+  await (await chooser).setFiles({ name: 'factory.kharos', mimeType: 'application/octet-stream', buffer })
+  await page.getByText('Closed exits', { exact: true }).waitFor()
+  const id = await page.evaluate(() => JSON.parse(localStorage.getItem('kharos.saves'))[0].id)
+  await ui(page, `save:${id}:play`).click()
+  await ui(page, 'menu').waitFor()
+  await page.mouse.click(640, 400)
+  const warning = ui(page, 'selection').getByText('Unit ready. Clear an exit beside this building.')
+  await warning.waitFor()
+  assert.ok(await warning.evaluate(element => {
+    const box = element.getBoundingClientRect()
+    const clip = element.closest('.kharos-ui-scroll').getBoundingClientRect()
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+    return box.top >= clip.top && box.bottom <= clip.bottom && !!hit?.closest('[data-ui-id="selection"]')
+  }), 'Игрок видит причину сразу после выбора, без прокрутки карточки')
+  await page.getByRole('button', { name: 'Cancel order', exact: true }).click()
+  await warning.waitFor({ state: 'hidden' })
+  await ui(page, 'queue:0').waitFor({ state: 'hidden' })
+}
+
+async function desktop(page, listen) {
+  await newGame(page)
+  // Камера начинает в центре стартового MCV. Сначала рамка и контекстный приказ сопровождению.
+  await page.mouse.move(545, 320)
+  await page.mouse.down()
+  await page.mouse.move(735, 383, { steps: 5 })
+  await page.mouse.up()
+  await ui(page, 'selection').waitFor()
+  await page.keyboard.press('Control+1')
+  await page.mouse.click(830, 420, { button: 'right' })
+  await page.mouse.click(640, 425)
+  await page.getByRole('button', { name: 'Deploy', exact: true }).waitFor()
+  await page.keyboard.press('1')
+  await page.getByRole('button', { name: 'Deploy', exact: true }).waitFor({ state: 'hidden' })
+  await page.mouse.click(640, 425)
+  await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+  await page.mouse.click(640, 400)
+  await page.waitForFunction(() => document.querySelector('[data-ui-id="steps"]')?.textContent.includes('1/12'))
+  await page.mouse.click(640, 425)
+  await page.getByRole('button', { name: 'Builder', exact: true }).click()
+  await page.waitForFunction(() => document.querySelector('[data-ui-id="steps"]')?.textContent.includes('2/12'))
+  await page.screenshot({ path: `${output}/desktop.png` })
+  await ui(page, 'menu').click()
+  await page.keyboard.press('r')
+  await ui(page, 'pause:resume').click()
+  await ui(page, 'pause:resume').waitFor({ state: 'hidden' })
+  assert.equal(await ui(page, 'tech:window').count(), 0)
+  await ui(page, 'menu').click()
+  // Настоящая транзакция успешно выполнила put, но отменена до commit.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    window.restoreSaveWrites = () => { IDBObjectStore.prototype.put = put }
+    IDBObjectStore.prototype.put = function (...args) {
+      const request = put.apply(this, args)
+      if (this.name === 'saves' && typeof args[1] === 'string') request.addEventListener('success', () => this.transaction.abort())
+      return request
+    }
+  })
+  await ui(page, 'pause:exit').click()
+  await page.getByText('Could not save the game', { exact: true }).waitFor()
+  await page.evaluate(() => window.restoreSaveWrites())
+  await ui(page, 'pause:exit').click()
+  await ui(page, 'menu:main').waitFor()
+  const slot = await page.evaluate(() => JSON.parse(localStorage.getItem('kharos.saves'))[0])
+  assert.ok(slot.tick > 0)
+  assert.equal(slot.seed, 177)
+  // Новый контекст импортирует только хранилища. Живой SharedWorker исходного мира недоступен.
+  const cold = await browser.newContext({ viewport: page.viewportSize(), locale: 'en-US', storageState: await page.context().storageState({ indexedDB: true }) })
+  cold.on('page', listen)
+  const resumed = await cold.newPage()
+  await resumed.goto(url)
+  await ui(resumed, 'loading:proceed').click()
+  await ui(resumed, 'menu:resume').click()
+  await resumed.waitForFunction(() => document.querySelector('[data-ui-id="steps"]')?.textContent.includes('2/12'))
+  await ui(resumed, 'menu').click()
+  await ui(resumed, 'pause:surrender').click()
+  await ui(resumed, 'pause:surrender').click()
+  await ui(resumed, 'play:defeat:again').click()
+  await resumed.waitForFunction(() => document.querySelector('[data-ui-id="steps"]')?.textContent.includes('0/12'))
+  await cold.close()
+  // Портим только тестовую копию и проверяем, что продолжение не запускает автосохранение нового мира.
+  await page.evaluate(id => new Promise((resolve, reject) => {
+    const open = indexedDB.open('kharos')
+    open.onsuccess = () => {
+      const db = open.result
+      const tx = db.transaction('saves', 'readwrite')
+      tx.objectStore('saves').put(new Uint8Array([0]), id)
+      tx.oncomplete = () => { db.close(); resolve() }
+      tx.onabort = () => reject(tx.error)
+    }
+    open.onerror = () => reject(open.error)
+  }), slot.id)
+  await ui(page, 'menu:resume').click()
+  await ui(page, 'play:reload').waitFor()
+  await page.getByText('This is not a save file', { exact: true }).waitFor()
+}
+
+async function hybrid(page) {
+  const start = await newGame(page, true)
+  await page.touchscreen.tap(start.x, start.y)
+  await ui(page, 'touch:clear').waitFor()
+  await page.mouse.click(start.x, start.y)
+  await ui(page, 'touch:clear').waitFor({ state: 'hidden' })
+  await page.keyboard.press('Control+2')
+  await ui(page, 'group:2').waitFor()
+  await ui(page, 'menu').tap()
+  await ui(page, 'pause:resume').tap()
+  await ui(page, 'touch:tools').waitFor()
+  await page.screenshot({ path: `${output}/hybrid.png` })
+  await page.getByRole('button', { name: 'Deploy', exact: true }).tap()
+  // На зерне 177 под MCV есть площадка, немного южнее — уступ. Визир и доступность кнопки следуют за местностью.
+  const place = ui(page, 'mode:place')
+  await place.waitFor()
+  assert.equal(await place.getAttribute('aria-disabled'), 'false')
+  const cdp = await page.context().newCDPSession(page)
+  const pan = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: 510, y, id: 1 }] })
+  await pan('touchStart', 410)
+  await pan('touchMove', 314)
+  await page.waitForFunction(() => document.querySelector('[data-ui-id="mode:place"]')?.getAttribute('aria-disabled') === 'true')
+  await pan('touchMove', 410)
+  await page.waitForFunction(() => document.querySelector('[data-ui-id="mode:place"]')?.getAttribute('aria-disabled') === 'false')
+  // Палец остановился на площадке перед отпусканием, так что броска камеры нет.
+  await page.waitForTimeout(300)
+  await pan('touchEnd')
+  await place.tap()
+  await page.waitForFunction(() => document.querySelector('[data-ui-id="steps"]')?.textContent.includes('1/12'))
+}
+
+async function mobile(page) {
+  const start = await newGame(page, true)
+  await page.touchscreen.tap(start.x, start.y)
+  await ui(page, 'touch:clear').waitFor()
+  const cdp = await page.context().newCDPSession(page)
+  const gesture = (type, points) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: points.map(([x, y], i) => ({ x, y, id: i + 1 })),
+  })
+  await gesture('touchStart', [[140, 320], [250, 320]])
+  await gesture('touchMove', [[105, 320], [285, 320]])
+  await gesture('touchEnd', [])
+  await ui(page, 'touch:clear').waitFor()
+  await ui(page, 'touch:groups').tap()
+  await ui(page, 'group:1').tap()
+  await ui(page, 'touch:groups').tap()
+  await ui(page, 'touch:clear').tap()
+  await ui(page, 'touch:groups').tap()
+  await ui(page, 'group:1').tap()
+  await ui(page, 'touch:clear').waitFor()
+  await ui(page, 'touch:groups').tap()
+  await page.screenshot({ path: `${output}/phone.png` })
+  await page.setViewportSize({ width: 844, height: 390 })
+  await ui(page, 'menu').tap()
+  await ui(page, 'pause:resume').tap()
+  await ui(page, 'pause:resume').waitFor({ state: 'hidden' })
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+  await page.screenshot({ path: `${output}/landscape.png` })
+}
+
+async function russianMobile(page) {
+  const start = await newGame(page, true)
+  assert.equal(await page.locator('html').getAttribute('lang'), 'ru')
+  await page.touchscreen.tap(start.x, start.y)
+  await page.getByRole('button', { name: 'Развернуть', exact: true }).tap()
+  // Визир в середине поля над кнопкой размещения. Штаб появится на этом месте.
+  await ui(page, 'mode').waitFor()
+  const map = await ui(page, 'map-panel').boundingBox()
+  const mode = await ui(page, 'mode').boundingBox()
+  const baseY = Math.round((map.y + mode.y) / 2)
+  await ui(page, 'mode:place').tap()
+  await page.waitForFunction(() => document.querySelector('[data-ui-id="steps"]')?.textContent.includes('1/12'))
+  await page.touchscreen.tap(start.x, baseY)
+  await page.getByRole('button', { name: 'Строитель', exact: true }).tap()
+  await page.waitForFunction(() => document.querySelector('[data-ui-id="steps"]')?.textContent.includes('2/12'))
+  await ui(page, 'selection').getByText('Коснитесь карты, чтобы задать точку сбора.').waitFor()
+  await page.touchscreen.tap(60, 390)
+  await page.waitForFunction(() => {
+    const text = document.querySelector('[data-ui-id="selection"]')?.innerText.replace(/\s+/g, ' ')
+    return text?.includes('Готовые юниты идут к флагу. Коснитесь карты, чтобы перенести его.')
+  })
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+  await page.screenshot({ path: `${output}/ru-mobile.png` })
+}
+
+// Интервал rAF включает ожидание кадра. Счётчик вызовов WebGL учитывает только вызовы игры.
+async function profile(mode = 'sandbox') {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'en-US' })
+  try {
+    await page.addInitScript(() => {
+      let count = 0
+      for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+        const original = WebGL2RenderingContext.prototype[name]
+        WebGL2RenderingContext.prototype[name] = function (...args) { count++; return original.apply(this, args) }
+      }
+      window.readDraws = () => count
+    })
+    await page.goto(url + '/?' + mode)
+    await ui(page, 'loading:proceed').click({ timeout: 60000 })
+    await ui(page, 'menu').waitFor()
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Performance.enable')
+    const metrics = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(({name,value}) => [name,value]))
+    // Даём стартовому снимку и атласам попасть в кадр перед выборкой.
+    await page.waitForTimeout(2000)
+    const before = await metrics()
+    const frames = await page.evaluate(() => new Promise(resolve => {
+      const gl = document.querySelector('#root > canvas').getContext('webgl2')
+      const ext = gl.getExtension('WEBGL_debug_renderer_info')
+      const gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)
+      const ms = []
+      const draws = []
+      let last = 0
+      let previous = window.readDraws()
+      const frame = now => {
+        const current = window.readDraws()
+        if (last) { ms.push(now - last); draws.push(current - previous) }
+        previous = current
+        last = now
+        if (draws.length === 100) {
+          ms.sort((a,b) => a-b)
+          draws.sort((a,b) => a-b)
+          resolve({ samples: draws.length, gpu, frameP50: ms[50], frameP95: ms[95], drawsP50: draws[50], drawsP95: draws[95] })
+        } else requestAnimationFrame(frame)
+      }
+      requestAnimationFrame(frame)
+    }))
+    const after = await metrics()
+    console.log(JSON.stringify({ mode, ...frames, taskSeconds: after.TaskDuration-before.TaskDuration, scriptSeconds: after.ScriptDuration-before.ScriptDuration, heapStart: before.JSHeapUsedSize, heapEnd: after.JSHeapUsedSize }))
+  } finally { await page.context().close() }
+}
+
+// Отдельный проход, чтобы профилировщик аллокаций не влиял на замер частоты кадров.
+async function memoryProfile() {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'en-US' })
+  try {
+    await page.goto(url + '/?sandbox')
+    await ui(page, 'loading:proceed').click({ timeout: 60000 })
+    await ui(page, 'menu').waitFor()
+    await page.waitForTimeout(2000)
+    const cdp = await page.context().newCDPSession(page)
+    const events = []
+    cdp.on('Tracing.dataCollected', ({ value }) => {
+      for (const event of value) {
+        if (event.ph === 'X' && ['MinorGC', 'MajorGC'].includes(event.name)) events.push(event)
+      }
+    })
+    await cdp.send('HeapProfiler.startSampling', {
+      samplingInterval: 32768, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true,
+    })
+    await cdp.send('Tracing.start', { categories: 'devtools.timeline', transferMode: 'ReportEvents' })
+    const start = performance.now()
+    await page.waitForTimeout(8000)
+    const { profile } = await cdp.send('HeapProfiler.stopSampling')
+    const elapsedSec = (performance.now() - start) / 1000
+    const finished = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve))
+    await cdp.send('Tracing.end')
+    await finished
+    const countBytes = node => node.selfSize + node.children.reduce((sum, child) => sum + countBytes(child), 0)
+    const sampledBytes = countBytes(profile.head)
+    const gc = Object.fromEntries(['MinorGC', 'MajorGC'].map(name => {
+      const spans = events.filter(event => event.name === name)
+      return [name, { count: spans.length, totalMs: spans.reduce((sum, event) => sum + event.dur / 1000, 0) }]
+    }))
+    console.log(JSON.stringify({ elapsedSec, sampledBytes, mibPerSecond: sampledBytes / 1048576 / elapsedSec, gc }))
+  } finally { await page.context().close() }
+}

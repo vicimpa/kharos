@@ -110,6 +110,30 @@ test('приказ группы ждёт всех: пока один едет, �
   expect(sim.world.has(a, Path)).toBe(false)
 })
 
+test('после отмены общей стройки каждый строитель продолжает собственную очередь', () => {
+  const { sim, builders: [first, second], site } = start()
+  expect(apply(sim, 1, { type: 'build', building: 'generator', ...site, builders: [] })).toBe(true)
+  const building = siteAt(sim, site.x, site.y)!
+  sim.send(1, { type: 'assist', units: [first, second], site: building, queue: true })
+  const destinations = [[first, site.x + 5], [second, site.x + 1]] as const
+  const y = site.y + 6
+  for (const [unit, x] of destinations) sim.send(1, { type: 'move', units: [unit], x, y, queue: true })
+  sim.send(1, { type: 'cancelBuild', site: building })
+  sim.advance(TICK)
+  expect(sim.world.alive(building)).toBe(false)
+  for (const [unit, x] of destinations) {
+    const orders = sim.world.get(unit, Orders)!.list
+    expect(orders).toHaveLength(1)
+    expect(orders[0].command).toMatchObject({ type: 'move', x, y })
+  }
+  seconds(sim, 20)
+  for (const [unit, x] of destinations) {
+    const position = sim.world.get(unit, Position)!
+    expect(sim.world.get(unit, Orders)!.list).toBeEmpty()
+    expect(Math.hypot(position.x - x, position.y - y)).toBeLessThan(2)
+  }
+})
+
 test('очередь построек: стройка закладывается сразу, строитель берётся за неё, закончив прежнее', () => {
   const { sim, builders, site } = start()
   const [builder] = builders
@@ -214,4 +238,16 @@ test('приказ точкой строителю: по своей стройк
   sim.advance(TICK)
   expect(sim.world.has(second, Builds)).toBe(false)
   expect(sim.world.get(second, Path)).toMatchObject({ goalX: site.x + 6, goalY: site.y + 6 })
+})
+
+test('стройка с Shift не задерживается из-за очереди выбранной машины сопровождения', () => {
+  const { sim, builders: [builder], site } = start()
+  const escort = unitsOf(sim, 'buggy')[0]
+  sim.send(1, { type: 'move', units: [escort], x: site.x + 6, y: site.y + 8 })
+  sim.send(1, { type: 'build', building: 'generator', ...site, builders: [builder, escort], queue: true })
+  sim.advance(TICK)
+  const placed = siteAt(sim, site.x, site.y)!
+  expect(placed).toBeDefined()
+  expect(sim.world.get(builder, Builds)?.site).toBe(placed)
+  expect(sim.world.get(escort, Orders)?.list ?? []).toBeEmpty()
 })
