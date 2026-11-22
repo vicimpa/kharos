@@ -4,7 +4,7 @@ import { uploadAtlas, type AtlasFrame, type PackedAtlas, type Sprite } from '../
 import type { Pass } from '../../render/renderer'
 import { createSpriteProgram, createSprites } from '../../render/sprites'
 import type { Entity } from '@kharos/ecs'
-import { Assembly, BUILDING_TYPES, Building, CORE, Converting, Deploys, Interceptor, Unit, deploySite, Inventory, Owner, Position, Reactor, Research, Silo, Site, amountOf, buildingSpec, depositAt, loadOf, ORES, ORE_OF, isBurning, isOpenGate, isPipe, loadedPlants, shutDown, siteTicks, type BuildingType } from '@kharos/sim-ts'
+import { Assembly, BUILDING_TYPES, Building, CORE, Converting, Deploys, Ghost, Interceptor, Unit, deploySite, Inventory, Owner, Position, Reactor, Research, Silo, Site, amountOf, buildingSpec, depositAt, loadOf, ORES, ORE_OF, isBurning, isOpenGate, isPipe, loadedPlants, shutDown, siteTicks, type BuildingType } from '@kharos/sim-ts'
 import { SILO_DOORS_OPEN, SILO_RISE, launchProgress } from '../missiles'
 import { placementOf } from '../placing'
 import type { Scene } from '../scene'
@@ -103,6 +103,7 @@ interface Visible {
   neutral: boolean
   /** Своё выключенное: темнее, без огней, анимация стоит. */
   off: boolean
+  remembered: boolean
 }
 
 /**
@@ -236,8 +237,9 @@ export function createBuildingsPass(gl: WebGL2RenderingContext, scene: Scene, ar
         const sheet = sheets.get(type)![wallVariant(position, type, entity)]
         if (position.x + sheet.art.width < camera.x - halfWidth || position.x > camera.x + halfWidth) return
         if (position.y + sheet.art.height < camera.y - halfHeight || position.y > camera.y + halfHeight) return
-        const frame = (((off ? 0 : step) + phase) % ART_FRAMES) + (working && sheet.art.working ? ART_FRAMES : 0)
-        visible.push({ x: position.x, y: position.y, sheet, frame, bottom: position.y + sheet.art.height, built, neutral, off })
+        const remembered = entity !== undefined && world.has(entity, Ghost)
+        const frame = remembered ? phase % ART_FRAMES : (((off ? 0 : step) + phase) % ART_FRAMES) + (working && sheet.art.working ? ART_FRAMES : 0)
+        visible.push({ x: position.x, y: position.y, sheet, frame, bottom: position.y + sheet.art.height, built, neutral, off, remembered })
       }
 
       visible.length = 0
@@ -275,16 +277,16 @@ export function createBuildingsPass(gl: WebGL2RenderingContext, scene: Scene, ar
       for (const [entity, deploys, owner] of world.query(Deploys, Owner)) {
         if (owner.player === scene.player && !world.has(entity, Converting)) planned.push(deploys)
       }
-      if (!visible.length && !placement && !planned.length) return
-      // Нижние здания рисуются позже и перекрывают верхние.
-      visible.sort((a, b) => a.bottom - b.bottom)
-
       shadows.clear()
       sprites.clear()
       neutral.clear()
+      ghosts.clear()
+      if (!visible.length && !placement && !planned.length) return
+      // Нижние здания рисуются позже и перекрывают верхние.
+      visible.sort((a, b) => a.bottom - b.bottom)
       const shift = SHADOW_SHIFT / ART_TILE
-      for (const { x, y, sheet, frame, built, neutral: grey, off } of visible) {
-        const batch = grey ? neutral : sprites
+      for (const { x, y, sheet, frame, built, neutral: grey, off, remembered } of visible) {
+        const batch = remembered ? ghosts : grey ? neutral : sprites
         const { u, v, width: frameWidth, height: frameHeight } = sheet.frames[frame]
         const left = x - pad - camera.x
         const top = y - pad - camera.y
@@ -302,8 +304,8 @@ export function createBuildingsPass(gl: WebGL2RenderingContext, scene: Scene, ar
           )
           continue
         }
-        shadows.push(left + shift, top + shift, spriteWidth, spriteHeight, u, v, frameWidth, frameHeight, 0, 0, 0, SHADOW_ALPHA)
-        if (off) {
+        if (!remembered) shadows.push(left + shift, top + shift, spriteWidth, spriteHeight, u, v, frameWidth, frameHeight, 0, 0, 0, SHADOW_ALPHA)
+        if (off || remembered) {
           batch.push(left, top, spriteWidth, spriteHeight, u, v, frameWidth, frameHeight, ...SWITCHED_OFF)
           continue
         }
@@ -320,7 +322,6 @@ export function createBuildingsPass(gl: WebGL2RenderingContext, scene: Scene, ar
       }
 
       // Призрак выбираемого места — поверх всех зданий, своим слоем: тенью от лучей он не служит.
-      ghosts.clear()
       for (const { x, y } of planned) {
         const sheet = sheets.get(CORE)![0]
         const { u, v, width: frameWidth, height: frameHeight } = sheet.frames[step % ART_FRAMES]

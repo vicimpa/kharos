@@ -534,6 +534,7 @@
     "depositTip": "Месторождение: {name:lower}",
     "orBuy": "или купить: {building}",
     "leftUnknown": "остаток неизвестен",
+    "lastKnownReserve": "при последней разведке: {amount}",
     "left": "осталось {amount}",
     "depleted": "выработано",
     "depositDepleted": "месторождение выработано",

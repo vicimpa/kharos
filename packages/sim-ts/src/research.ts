@@ -1,8 +1,7 @@
-import { keyTile } from '@kharos/shared/terrain'
 import type { Entity, Time, WorldSnapshot } from '@kharos/ecs'
 import { BUILDING_TYPES, RESEARCH_FOR, buildingSpec, isReady } from './buildings'
 import { Building, Inventory, Off, Owner, Player, Position, Research, Site } from './components'
-import { DEPOSIT_CELL, depositAt, depositsIn } from './deposits'
+import { depositAt, visibleDeposits } from './deposits'
 import { amountOf, take } from './inventory'
 import { spend } from './economy'
 import { powerSupply } from './income'
@@ -118,10 +117,7 @@ function learn(sim: Sim, entity: Entity, topic: Topic) {
 /** Виды месторождений, которые игрок видит сейчас: по ячейкам, где ему виден хоть один тайл. */
 function depositsSeen(sim: Sim, player: number) {
   const kinds = new Set<string>()
-  for (const key of sim.vision.seenCells(player, DEPOSIT_CELL)) {
-    const { x: cellX, y: cellY } = keyTile(key)
-    for (const spot of depositsIn(sim, cellX, cellY)) if (sim.vision.sees(player, spot.x, spot.y)) kinds.add(spot.kind)
-  }
+  for (const spot of visibleDeposits(sim, player)) kinds.add(spot.kind)
   return kinds
 }
 

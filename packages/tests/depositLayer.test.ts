@@ -3,9 +3,11 @@ import { DEFAULT_CONFIG, Terrain, setTile } from '@kharos/shared/terrain'
 import { createHost } from '@kharos/host'
 import { decodeServer } from '@kharos/protocol'
 import { createReplica, type Replica } from '@kharos/client/net/replica'
-import { DEPOSIT_CELL, Deposit, Position, createSim, depositsIn, type Sim } from '@kharos/sim-ts'
-import { addDeposit, fillDeposits } from '@kharos/sim-ts/deposits'
-import { paint, putDeposit } from '@kharos/sim-ts/editor'
+import { knownReserve } from '@kharos/client/game/knownReserve'
+import { DEPOSIT_CELL, Deposit, Position, createSim, depositAt, depositsIn, type Sim } from '@kharos/sim-ts'
+import { addDeposit, fillDeposits, takeReserve } from '@kharos/sim-ts/deposits'
+import { moveDeposit, paint, putDeposit, removeDeposit, setDeposit } from '@kharos/sim-ts/editor'
+import { spawnUnit } from '@kharos/sim-ts/units'
 import { editTile } from '@kharos/sim-ts/landMemory'
 import { throughJson } from './throughJson'
 
@@ -39,20 +41,85 @@ test('слой месторождений — в сохранении: и пра
   paint(sim, cellX * DEPOSIT_CELL + 20, cellY * DEPOSIT_CELL + 20, 15, { terrain: Terrain.Rock, tier: 1, cliff: false })
   expect(putDeposit(sim, cellX * DEPOSIT_CELL + 20, cellY * DEPOSIT_CELL + 20, 'kharite', 77)).toBe(true)
   const again = createSim(throughJson(sim.save()))
-  expect(depositsIn(again, cellX, cellY)).toEqual([{ x: cellX * DEPOSIT_CELL + 20, y: cellY * DEPOSIT_CELL + 20, kind: 'kharite', reserve: 77 }])
+  expect(depositsIn(again, cellX, cellY)).toEqual([{ x: cellX * DEPOSIT_CELL + 20, y: cellY * DEPOSIT_CELL + 20, kind: 'kharite', reserve: 77, found: [] }])
 })
 
 /** Хост на sim и подключённый к нему клиент; mirrored — сколько месторождений у клиента. */
 function joined(sim: Sim) {
   const host = createHost(sim, 1)
   let replica: Replica | undefined
+  const layers: number[][] = []
   const peer = host.join((data) => {
     const message = decodeServer(data)
+    if (message.type === 'deposits') layers.push(message.deposits.spots)
     if (message.type === 'welcome' && !replica) replica = createReplica(message, (reply) => peer.receive(reply), () => peer.leave())
     else replica!.receive(message)
   })
-  return { host, mirrored: () => [...replica!.deposits.cells.values()].flat().length }
+  const client = replica!
+  const mirrored = () => {
+    client.advance(0)
+    return [...client.deposits.cells.values()].flat().length
+  }
+  return { host, client, layers, mirrored }
 }
+
+test('последнее наблюдение руды переживает добычу, правки под туманом и перезапуск, даже если HUD не открывали', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, depositChance: 0 }, size: 128 })
+  const { host, client, layers } = joined(sim)
+  const scout = spawnUnit(sim, 'infantry', 1, 0, 0)
+  paint(sim, 2, 0, 15, { terrain: Terrain.Rock, tier: 1, cliff: false })
+  expect(putDeposit(sim, 0, 0, 'metal', 100)).toBe(true)
+  expect(putDeposit(sim, 4, 3, 'fuel', 50)).toBe(true)
+  const advance = (n: number) => {
+    for (let i = 0; i < n; i++) host.advance(1 / 20)
+    client.advance(0)
+  }
+  advance(4)
+  takeReserve(sim, 0, 0, 15)
+  advance(1)
+  sim.world.set(scout, Position, { x: 45, y: 0 })
+  advance(4)
+  const messages = layers.length
+  takeReserve(sim, 0, 0, 50)
+  const spot = depositAt(sim, 0, 0)!
+  setDeposit(sim, spot, 'silicon', 9)
+  const moved = moveDeposit(sim, depositAt(sim, 0, 0)!, 4, 0)
+  expect(moved).toBeTruthy()
+  advance(1)
+  expect(layers.length).toBe(messages)
+  expect(depositAt(client, 0, 0)).toMatchObject({ kind: 'metal', reserve: 100 })
+  expect(knownReserve(client, 1, spot)).toBe(85)
+  expect(depositAt(client, 4, 0)).toBeNull()
+  const restored = joined(createSim(throughJson(sim.save())))
+  restored.client.advance(0)
+  expect(depositAt(restored.client, 0, 0)?.kind).toBe('metal')
+  expect(knownReserve(restored.client, 1, spot)).toBe(85)
+  expect(depositAt(restored.client, 4, 0)).toBeNull()
+  sim.world.set(scout, Position, { x: 3, y: 2 })
+  advance(4)
+  expect(depositAt(client, 0, 0)).toBeNull()
+  expect(depositAt(client, 4, 0)?.kind).toBe('silicon')
+  expect(knownReserve(client, 1, moved!)).toBe(9)
+  removeDeposit(sim, moved!)
+  advance(1)
+  expect(depositAt(client, 4, 0)).toBeNull()
+})
+
+test('если виден только край залежи, её вид и добытый запас попадают в один кадр', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, depositChance: 0 }, size: 128 })
+  spawnUnit(sim, 'infantry', 1, 0, 0)
+  const { host, client } = joined(sim)
+  let x = 0
+  while (sim.vision.sees(1, x, 0)) x--
+  expect(sim.vision.sees(1, x + 1, 0)).toBe(true)
+  addDeposit(sim, { x, y: 0, kind: 'metal', reserve: 70 })
+  takeReserve(sim, x, 0, 23)
+  host.advance(1 / 20)
+  client.advance(0)
+  expect(client.vision.sees(1, x, 0)).toBe(false)
+  expect(depositAt(client, x, 0)?.kind).toBe('metal')
+  expect(knownReserve(client, 1, { x, y: 0 })).toBe(47)
+})
 
 test('клиент получает месторождения от хоста и правки — следом', () => {
   const sim = createSim({ generator: DEFAULT_CONFIG, size: 256, fog: false })

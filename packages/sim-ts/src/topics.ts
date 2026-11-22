@@ -1,8 +1,10 @@
 import type { Entity, World } from '@kharos/ecs'
-import research from '@kharos/base/research.json'
+import { RESEARCH, type Topic, type TopicSpec } from '@kharos/base/research'
 import { Player } from './components'
 import { entriesOf, type Amounts } from './resources'
 import type { Sim } from './sim'
+
+export { RESEARCH, type TopicSpec, type Topic, type Trigger } from '@kharos/base/research'
 
 /**
  * Темы исследований и то, что игрок уже открыл. Отдельно от research.ts: темы нужны и видам зданий и юнитов,
@@ -21,31 +23,11 @@ import type { Sim } from './sim'
  * игры зовёт тратить кредиты на то, чем ещё нельзя пользоваться.
  */
 
-/**
- * Что открывает тему-открытие: у игрока достроена лаборатория (lab), он видит месторождение (любое — deposit, или своего
- * вида) или поставил на него шахту, в его хранилище или переработке появился готовый ресурс (refined).
- */
-export type Trigger = 'lab' | 'deposit' | 'metal' | 'silicon' | 'fuel' | 'kharite' | 'lithium' | 'uranium' | 'refined'
-export interface TopicSpec {
-  /** Темы, без которых эту не начать. Строки, а не Topic: темы ссылаются друг на друга; имена сверяет тест. */
-  after?: readonly string[]
-  /** Что тема тратит за всё исследование на первом ярусе: ярусом выше — больше. Без поля — только кредиты. */
-  uses?: Amounts
-  /** Тема-открытие: открывается сама, когда это случилось с игроком, и ничего не стоит. */
-  trigger?: Trigger
-  /** Пояснение к записи для того, кто правит данные; игре не нужно. */
-  about?: string
-}
-
-/** Темы исследований — данные мода base (packages/base/data/research.json). */
-export const RESEARCH = research as Record<keyof typeof research, TopicSpec>
-
-export type Topic = keyof typeof RESEARCH
 export const TOPICS = Object.keys(RESEARCH) as Topic[]
 export const topicSpec = (topic: Topic): TopicSpec => RESEARCH[topic]
 export const isTopic = (topic: unknown): topic is Topic => typeof topic === 'string' && Object.hasOwn(RESEARCH, topic)
 /** Предшественники темы: без них её не начать. */
-export const topicsBefore = (topic: Topic) => (topicSpec(topic).after ?? []) as readonly Topic[]
+export const topicsBefore = (topic: Topic) => topicSpec(topic).after ?? []
 
 /** Какое исследование открывает покрытие: фундамент, дорогу и мост — дорогу по болоту. */
 export const PAVE_RESEARCH = { foundation: 'foundation', road: 'roads', bridge: 'bridges' } as const satisfies Record<string, Topic>

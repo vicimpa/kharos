@@ -53,7 +53,9 @@ const without = (list: readonly number[], player: number) => list.filter((other)
 /** Меняет списки игрока в его Player. */
 function update(sim: Sim, player: number, change: (info: { allies: number[]; head: number; offered: number[]; asked: number[] }) => Partial<{ allies: number[]; head: number; offered: number[]; asked: number[] }>) {
   const entity = playerEntity(sim, player)!
-  sim.world.set(entity, Player, change(sim.world.get(entity, Player)!))
+  const patch = change(sim.world.get(entity, Player)!)
+  sim.world.set(entity, Player, patch)
+  if (patch.allies) sim.vision.refresh(player)
 }
 
 /** Чем кончилось предложение союза: заключён, предложен, уже есть, уже предложен и ждёт ответа — или предлагать некому. */

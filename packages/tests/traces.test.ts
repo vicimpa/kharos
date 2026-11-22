@@ -105,6 +105,34 @@ test('следы приходят только в обзор: пришедший
   expect(enemyTracks(first.traces.all()).length).toBe(seen.length)
 })
 
+test('краткая потеря обзора между обходами возвращает след один раз и отставшей вкладке', () => {
+  const sim = createSim(options)
+  const scout = spawnUnit(sim, 'truck', 1, 0, 0)
+  sim.traces.add({ kind: 'burn', x: 1, y: 1 })
+  const host = createHost(sim, 1)
+  const live = join(host)
+  const paused = join(host)
+  const burns = (replica: Replica) => replica.traces.all().filter(trace => trace.kind === 'burn')
+  host.advance(STEP)
+  live.advance(0)
+  paused.advance(0)
+  const initial = burns(live)
+  expect(initial).toHaveLength(1)
+  const moveEyes = (x: number) => {
+    sim.world.set(scout, Position, { x })
+    sim.vision.refresh(1)
+    host.advance(STEP)
+  }
+  moveEyes(50)
+  live.advance(0)
+  expect(burns(live)).toBeEmpty()
+  moveEyes(0)
+  live.advance(0)
+  paused.advance(0)
+  expect(burns(live)).toEqual(initial)
+  expect(burns(paused)).toEqual(initial)
+})
+
 test('тайл держит не больше двух следов одного вида, а истёкшие освобождают место', () => {
   const sim = createSim(options)
   for (let i = 0; i < 10; i++) sim.traces.add({ kind: 'scar', x: 5.2, y: 5.7, size: 1 })

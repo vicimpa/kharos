@@ -1,24 +1,20 @@
 import type { Entity } from '@kharos/ecs'
 import { setWorking } from './assembly'
-import { BUILDINGS } from './buildingTypes'
 import { setCarry } from './carrying'
-import { canHitLayer, orderAttack } from './combat'
+import { orderAttack } from './combat'
 import { isOwn, ownUnits } from './common'
-import { Builds, Building, Converting, Deploys, Fetch, Hauler, Path, Producer, Repair, Unit } from './components'
-import { cancelBuild, demolish, orderBuild, orderWalls, workIn } from './construction'
+import { Builds, Building, Converting, Deploys, Fetch, Path, Producer } from './components'
+import { cancelBuild, demolish } from './construction'
 import { DEPLOY_SECONDS, PACK_SECONDS, canDeploy, canPack, cancelDeploy, orderDeploy, startConverting } from './conversion'
 import { scuttle, surrender } from './defeat'
-import { orderDigs } from './earthworks'
 import { sendFerry } from './ferry'
 import { handOver } from './gift'
 import { releaseHauler } from './haulers'
 import { assignHaulers, assignPickup, assignSupply } from './hauling'
 import { setReserve } from './cargoFlows'
 import { setWanted } from './cargoRequests'
-import { clearOrders, isBusyBuilder, queueOrder, unitsOf } from './orderQueue'
-import { orderPave, removePave } from './paving'
+import { clearOrders, queueOrder, unitsOf } from './orderQueue'
 import { ping } from './pings'
-import { orderPipes, orderWells } from './piping'
 import type { Command } from './playerCommand'
 import { cancelUnit, orderUnit } from './production'
 import { cancelResearch, dequeueResearch, planResearch } from './research'
@@ -28,52 +24,27 @@ import type { Sim } from './sim'
 import { clearTactics, orderPatrol, setStance, startMarch } from './tactics'
 import { resolveOrder } from './target'
 import { buy, closeSale, sell } from './trade'
-import { canFight, stopAttack } from './turrets'
-import { flies } from './unitTypes'
+import { stopAttack } from './turrets'
 import { inBounds, orderGroupMove } from './units'
 import { cancelUpgrade, orderUpgrade } from './upgrades'
 import { assignBuilders } from './worksites'
+import { issueBuildOrder, issueTileOrder } from './builderOrders'
+import { filterRecipients } from './orderRecipients'
 
 export type { Command } from './playerCommand'
+export { recipientFilter } from './orderRecipients'
 
 const isTileCoordinate = (value: unknown): value is number => Number.isInteger(value)
-/** Тайл внутри карты: координаты из команды — целые и в её границах. */
 const isMapTile = (sim: Sim, x: unknown, y: unknown) => isTileCoordinate(x) && isTileCoordinate(y) && inBounds(sim, x, y)
 
 type OrderSource = 'player' | 'queue'
-type TileCommand = Extract<Command, { tiles: number[] }>
 
-/**
- * Выполняет команду игрока player. Команда приходит извне, поэтому проверяется заново, даже если клиент
- * уже проверил: негодная молча отбрасывается. Возвращает, выполнена ли она.
- *
- * Мусор в полях команды может уронить и саму проверку (объект вместо числа бросает при приведении): такая
- * команда отбрасывается, как любая негодная, а не роняет тик — иначе один игрок валит сервер одним сообщением.
- */
+// Внешняя команда с некорректными полями может бросить исключение даже при приведении к числу.
 export function apply(sim: Sim, player: number, command: Command, source: OrderSource = 'player'): boolean {
   try {
     return dispatch(sim, player, command, source)
   } catch {
     return false
-  }
-}
-
-/** Один приказ смешанной группе получают только его исполнители. У остальных сохраняются путь и очередь. */
-export function recipientFilter(sim: Sim, command: Command): ((entity: Entity) => boolean) | undefined {
-  switch (command.type) {
-    case 'attack': {
-      const target = sim.world.get(command.target as Entity, Unit)
-      const air = !!target && flies(target.type)
-      return entity => canHitLayer(sim, entity, air)
-    }
-    case 'assist':
-      return entity => entity !== command.site && sim.world.has(entity, Repair) && !sim.world.has(entity, Converting)
-    case 'build': case 'pave': case 'pipes': case 'walls': case 'wells': case 'unpave': case 'dig':
-      return entity => sim.world.has(entity, Repair) && !sim.world.has(entity, Converting)
-    case 'haul': case 'pickup': case 'supply': case 'route': case 'serve': case 'carry':
-      return entity => sim.world.has(entity, Hauler)
-    case 'patrol':
-      return entity => canFight(sim, entity)
   }
 }
 
@@ -91,20 +62,6 @@ function issuePointOrder(sim: Sim, player: number, order: Extract<Command, { typ
   return anyAccepted
 }
 
-function filterRecipients(sim: Sim, command: Command): Command | undefined {
-  const accepts = recipientFilter(sim, command)
-  if ('units' in command) {
-    if (!Array.isArray(command.units)) return
-    const units = accepts ? (command.units as Entity[]).filter(accepts) : command.units
-    if (!units.length) return
-    if (units.length !== command.units.length) return { ...command, units }
-  } else if ('builders' in command && accepts) {
-    if (!Array.isArray(command.builders)) return
-    return { ...command, builders: (command.builders as Entity[]).filter(accepts) }
-  }
-  return command
-}
-
 function dispatch(sim: Sim, player: number, order: Command, source: OrderSource): boolean {
   if (order.type === 'order') return issuePointOrder(sim, player, order, source)
   if (order.type === 'move' && !isMapTile(sim, order.x, order.y)) return false
@@ -112,7 +69,7 @@ function dispatch(sim: Sim, player: number, order: Command, source: OrderSource)
   if (!command) return false
   switch (command.type) {
     case 'pave': case 'pipes': case 'walls': case 'wells': case 'unpave': case 'dig':
-      return lay(sim, player, command)
+      return issueTileOrder(sim, player, command)
   }
   if (command.queue) return queueOrder(sim, player, command)
   if (!executeCommand(sim, player, command)) return false
@@ -125,50 +82,6 @@ function dispatch(sim: Sim, player: number, order: Command, source: OrderSource)
     if (!sim.world.has(entity, Converting)) sim.world.remove(entity, Deploys)
   }
   return true
-}
-
-/**
- * Укладка протяжкой — покрытие, трубы, колодцы, стены и снятие. Как и стройка из меню, она не отнимает строителя
- * у работы, которую дал ему игрок, и не стирает его очередь: свободные едут сразу, занятым работа встаёт в конец
- * очереди. С Shift в очередь встаёт всем. Закладывается и оплачивается всё сразу.
- */
-function lay(sim: Sim, player: number, command: TileCommand): boolean {
-  const { tiles } = command
-  if (!Array.isArray(tiles) || !Array.isArray(command.builders)) return false
-  const builders = ownUnits(sim, player, command.builders)
-  const { busy, free } = splitBuilders(sim, builders, command.queue)
-  const done = placeTiles(sim, player, command, free, builders)
-  if (!done) return false
-  const work = busy.length ? workIn(sim, player, tiles) : undefined
-  if (work !== undefined) queueOrder(sim, player, { type: 'assist', units: busy, site: work, queue: true })
-  return true
-}
-
-function splitBuilders(sim: Sim, builders: Entity[], queueAll = false) {
-  const busy: Entity[] = []
-  const free: Entity[] = []
-  for (const entity of builders) {
-    if (queueAll || isBusyBuilder(sim, entity)) busy.push(entity)
-    else free.push(entity)
-  }
-  return { busy, free }
-}
-
-function placeTiles(sim: Sim, player: number, command: TileCommand, free: Entity[], builders: Entity[]) {
-  const { tiles } = command
-  switch (command.type) {
-    case 'pave': return orderPave(sim, player, command.kind, tiles, free) > 0
-    case 'pipes': return orderPipes(sim, player, tiles, free) > 0
-    case 'walls': return orderWalls(sim, player, tiles, free, command.gate === true ? 'gate' : 'wall') > 0
-    case 'wells': return orderWells(sim, player, tiles, free)
-    case 'unpave': return removePave(sim, player, tiles, builders, free)
-    case 'dig': {
-      const first = orderDigs(sim, player, command.kind, tiles)
-      if (first === undefined) return false
-      assignBuilders(sim, player, first, free)
-      return true
-    }
-  }
 }
 
 /** Движение и остановка прерывают текущую работу юнита. */
@@ -199,19 +112,11 @@ function executeCommand(sim: Sim, player: number, command: Command): boolean {
       if (!units.length) return false
       for (const entity of units) leaveAssignment(sim, entity)
       orderGroupMove(sim, units, command.x, command.y)
-      // Агрессивные идут походом: по дороге бьют увиденных врагов и продолжают путь.
       startMarch(sim, units)
       return true
     }
-    case 'build': {
-      if (!Object.hasOwn(BUILDINGS, command.building) || !Array.isArray(command.builders)) return false
-      // Стройка из меню не отнимает строителя у работы, которую дал ему игрок: занятым она встаёт в очередь.
-      const { busy, free } = splitBuilders(sim, command.builders as Entity[])
-      const site = orderBuild(sim, player, command.building, command.x, command.y, free)
-      if (site === undefined) return false
-      if (busy.length) queueOrder(sim, player, { type: 'assist', units: busy, site, queue: true })
-      return true
-    }
+    case 'build':
+      return issueBuildOrder(sim, player, command)
     case 'assist': {
       if (!Array.isArray(command.units)) return false
       return assignBuilders(sim, player, command.site as Entity, command.units as Entity[])
@@ -304,7 +209,6 @@ function executeCommand(sim: Sim, player: number, command: Command): boolean {
     }
     case 'deploy': {
       const unit = command.unit as Entity
-      // С местом — ехать туда и развернуться; без него — на месте, как раньше.
       const { x, y } = command
       if (x !== undefined || y !== undefined) {
         return isTileCoordinate(x) && isTileCoordinate(y) && orderDeploy(sim, player, unit, x, y)

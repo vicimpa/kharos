@@ -1,8 +1,8 @@
 import { MOTOR_SOUNDS } from './motorSynth'
 import { LOOPS, SOUNDS } from './synth'
-import { WORLD_LOOPS, WORLD_SOUNDS } from './worldSynth'
+import { WORLD_LOOPS } from './worldLoops'
+import { WORLD_SOUNDS } from './worldSynth'
 
-/** Все разовые звуки игры: бой и интерфейс (synth.ts), техника (motorSynth.ts), здания и прочий мир (worldSynth.ts). */
 export const ALL_SOUNDS = { ...SOUNDS, ...MOTOR_SOUNDS, ...WORLD_SOUNDS } satisfies Record<string, (rate: number, variant: number) => Float32Array>
 export type SoundName = keyof typeof ALL_SOUNDS
 export const ALL_SOUND_NAMES = Object.keys(ALL_SOUNDS) as SoundName[]

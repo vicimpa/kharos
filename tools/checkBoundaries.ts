@@ -28,43 +28,61 @@ function collectImports(node: unknown, imports: Set<string>) {
   for (const child of Object.values(node)) collectImports(child, imports)
 }
 
+interface Package {
+  name: string
+  owner: string
+  dir: string
+  dependencies: Record<string, string>
+}
+
+function checkImport(pkg: Package, file: string, spec: string) {
+  const reference = `${relative('.', file)} → ${spec}`
+  if (spec.startsWith('.') && !resolve(dirname(file), spec).startsWith(pkg.dir + sep)) {
+    errors.add(`${reference}: относительный импорт из другого пакета`)
+  }
+  if (portable.has(pkg.owner) && (isBuiltin(spec) || spec === 'bun' || spec.startsWith('bun:'))) {
+    errors.add(`${reference}: зависимость от среды выполнения`)
+  }
+  if (!spec.startsWith('@kharos/')) return
+  const target = spec.split('/')[1]
+  if (target === pkg.owner) return
+  const declared = Object.hasOwn(pkg.dependencies, '@kharos/' + target)
+  const lowerLayer = (level.get(target) ?? Infinity) < (level.get(pkg.owner) ?? -1)
+  const platformAllowed = !portable.has(pkg.owner) || portable.has(target)
+  if (!declared || !lowerLayer || !platformAllowed) errors.add(`${reference}: нарушена граница пакета ${pkg.name}`)
+}
+
+async function checkModule(pkg: Package, file: string) {
+  const source = await Bun.file(file).text()
+  const runtime = parser.scanImports(source)
+  const imports = new Set(runtime.map(spec => spec.path))
+  // Транспилятор стирает импорты типов. Для границ пакета они тоже существенны.
+  collectImports(parseAst(source, { lang: 'ts' }, file).body, imports)
+  for (const spec of imports) checkImport(pkg, file, spec)
+
+  const edges = new Set<string>()
+  for (const spec of runtime) {
+    if (spec.kind !== 'import-statement' || spec.path.includes('?')) continue
+    if (spec.path.startsWith('.') || spec.path.startsWith('@kharos/')) edges.add(Bun.resolveSync(spec.path, dirname(file)))
+  }
+  graph.set(file, edges)
+}
+
+async function checkPackage(dir: string) {
+  const { name, dependencies = {} } = await Bun.file(resolve(dir, 'package.json')).json()
+  const owner = String(name).replace('@kharos/', '')
+  if (owner === 'tests' || owner === 'tsconfig') return
+  if (!level.has(owner)) errors.add(`Укажите слой нового пакета ${name}`)
+  const pkg = { name, owner, dir, dependencies }
+  for (const entry of new Bun.Glob('**/*.ts').scanSync(dir)) {
+    if (entry.split(sep).some(part => part === 'node_modules' || part === 'dist')) continue
+    await checkModule(pkg, resolve(dir, entry))
+  }
+}
+
 for (const root of ['apps', 'packages']) {
   for (const manifest of new Bun.Glob('*/package.json').scanSync(root)) {
-    const dir = resolve(root, dirname(manifest))
-    const { name, dependencies = {} } = await Bun.file(resolve(dir, 'package.json')).json()
-    const owner = String(name).replace('@kharos/', '')
-    if (owner === 'tests' || owner === 'tsconfig') continue
-    if (!level.has(owner)) errors.add(`Укажите слой нового пакета ${name}`)
-    for (const entry of new Bun.Glob('**/*.ts').scanSync(dir)) {
-      if (entry.split(sep).some(part => part === 'node_modules' || part === 'dist')) continue
-      const file = resolve(dir, entry)
-      const source = await Bun.file(file).text()
-      const runtime = parser.scanImports(source)
-      const imports = new Set(runtime.map(spec => spec.path))
-      // Транспилятор стирает импорты типов. Для границ пакета они тоже существенны.
-      collectImports(parseAst(source, { lang: 'ts' }, file).body, imports)
-      for (const spec of imports) {
-        if (spec.startsWith('.') && !resolve(dirname(file), spec).startsWith(dir + sep)) {
-          errors.add(`${relative('.', file)} → ${spec}: относительный импорт из другого пакета`)
-        }
-        if (portable.has(owner) && (isBuiltin(spec) || spec === 'bun' || spec.startsWith('bun:'))) {
-          errors.add(`${relative('.', file)} → ${spec}: зависимость от среды выполнения`)
-        }
-        if (!spec.startsWith('@kharos/')) continue
-        const target = spec.split('/')[1]
-        if (target === owner) continue
-        if (!Object.hasOwn(dependencies, '@kharos/' + target) || (level.get(target) ?? Infinity) >= (level.get(owner) ?? -1)
-            || (portable.has(owner) && !portable.has(target))) {
-          errors.add(`${relative('.', file)} → ${spec}: нарушена граница пакета ${name}`)
-        }
-      }
-      const edges = new Set<string>()
-      for (const spec of runtime) {
-        if (spec.kind !== 'import-statement' || spec.path.includes('?')) continue
-        if (spec.path.startsWith('.') || spec.path.startsWith('@kharos/')) edges.add(Bun.resolveSync(spec.path, dirname(file)))
-      }
-      graph.set(file, edges)
-    }
+    await checkPackage(resolve(root, dirname(manifest)))
   }
 }
 

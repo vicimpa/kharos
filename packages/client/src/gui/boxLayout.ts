@@ -137,6 +137,7 @@ function pads(style: BoxStyle): [number, number, number, number] {
 }
 
 const clamp = (value: number, min = 0, max = Infinity) => Math.max(min, Math.min(max, value))
+export const fraction = (value: number) => clamp(value, 0, 1)
 
 /** Узел уступает место в тесном ряду: его ширина не задана, а текст умеет переноситься или сокращаться. */
 const yields = (node: GuiNode) => node.style.width === undefined && (!!node.style.grow || !!node.style.shrink || (node.leaf?.kind === 'text' && (!!node.leaf.wrap || !!node.leaf.ellipsis)))

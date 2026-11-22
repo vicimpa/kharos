@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { DEFAULT_CONFIG, type GeneratorConfig } from '@kharos/shared/terrain'
 import { DEFAULT_LIMITS, type ConnectLimits } from '@kharos/host/limits'
 import type { Lang } from '@kharos/i18n'
@@ -82,4 +83,17 @@ export function mergeSettings(defaults: ServerSettings, source: unknown, warning
     return result as T
   }
   return merge(defaults, source, '')
+}
+
+export function readSettings(path: string): ServerSettings {
+  const defaults = defaultSettings()
+  if (!existsSync(path)) {
+    writeFileSync(path, JSON.stringify(defaults, null, 2) + '\n')
+    console.log(`настройки по умолчанию записаны в ${path}`)
+    return defaults
+  }
+  const warnings: string[] = []
+  const settings = mergeSettings(defaults, JSON.parse(readFileSync(path, 'utf8')), warnings)
+  for (const warning of warnings) console.log(`${path}: ${warning} — пропущено`)
+  return settings
 }

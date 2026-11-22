@@ -5,7 +5,7 @@ import { decodeServer, type ServerMessage } from '@kharos/protocol'
 import { encodeDelta } from '@kharos/protocol/codec'
 import { DEFAULT_CONFIG, tileBytes, tileKey } from '@kharos/shared/terrain'
 import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
-import { Orders, Owner, Transfer, Unit, createSim, offerAlliance } from '@kharos/sim-ts'
+import { Orders, Owner, Transfer, Unit, createSim, creditsOf, offerAlliance } from '@kharos/sim-ts'
 import { placeBuilding } from '@kharos/sim-ts/buildings'
 import { addDeposit } from '@kharos/sim-ts/deposits'
 import { packTile } from '@kharos/sim-ts/landMemory'
@@ -47,13 +47,27 @@ test('замена мира сохраняет режим редактора о�
   const host = createHost(createSim(options), 1)
   const tab = connect(host)
   const say = (text: string) => tab.peer.receive(JSON.stringify({ type: 'chat', text }))
+  host.sim.traces.add({ kind: 'burn', x: -40, y: -40 })
+  host.advance(1 / 20)
+  const traces = () => tab.inbox.flatMap(message => message.type === 'delta' ? message.traces ?? [] : [])
+  expect(traces()).toBeEmpty()
   say('/admin')
   await Bun.sleep(510)
   say('/editor')
   expect(tab.inbox.filter(message => message.type === 'welcome').at(-1)?.editor).toBe(true)
+  expect(traces()).toMatchObject([{ kind: 'burn', x: -40, y: -40 }])
   tab.inbox.length = 0
   host.replace(createSim({ ...options, fog: true }))
   expect(tab.inbox.find(message => message.type === 'welcome')).toMatchObject({ editor: true, options: { fog: false } })
+})
+
+test('команда администратора после замены мира меняет баланс в новой симуляции', () => {
+  const host = createHost(createSim(options), 1)
+  const { peer } = connect(host)
+  const next = createSim(options)
+  host.replace(next)
+  host.command(`credits ${peer.player} 77`, { admin: true, reply() {} })
+  expect(creditsOf(next, peer.player)).toBe(77)
 })
 
 test('две команды подарить один грузовик за тик дают одно подтверждение после передачи', () => {

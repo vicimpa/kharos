@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createWorldWriter } from '@kharos/server/worldFile'
+import { createWorldWriter, loadWorld } from '@kharos/server/worldFile'
 import { decodeSave, jsonSection, readJson } from '@kharos/protocol/save'
 import { DEFAULT_CONFIG } from '@kharos/shared/terrain'
 import { createSim } from '@kharos/sim-ts'
@@ -44,5 +44,26 @@ test('рабочий файл сервера обновляет список и�
     const { sections } = await decodeSave(readFileSync(path))
     expect(readJson<Record<string, unknown>>(sections.get('HOST'))).toEqual({ players: state.players, names: state.names, scenario: 'flight' })
     expect(sections.get('NOTE')).toEqual(extras.get('NOTE'))
+    const loaded = await loadWorld(path)
+    expect(loaded?.state.players).toEqual(state.players)
+    expect(loaded?.state.names).toEqual(state.names)
+    expect(loaded?.extras.get('NOTE')).toEqual(extras.get('NOTE'))
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('первый запуск обходится без файла, повреждённое сохранение откладывается целиком', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kharos-corrupt-world-'))
+  const path = join(dir, 'world.kharos')
+  try {
+    expect(await loadWorld(path)).toBeUndefined()
+    const bytes = Uint8Array.of(0x4b, 0x48)
+    writeFileSync(path, bytes)
+    expect(await loadWorld(path)).toBeUndefined()
+    const archived = readdirSync(dir)
+    expect(archived).toHaveLength(1)
+    expect(archived[0]).toMatch(/^world\.kharos\.\d+\.old$/)
+    expect(new Uint8Array(readFileSync(join(dir, archived[0])))).toEqual(bytes)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

@@ -1,4 +1,6 @@
 import type { Component, ComponentInput, Entity } from './component'
+import { ComponentStore } from './componentStore'
+import { queryComponents } from './query'
 
 /** Данные компонентов запроса, в том же порядке. */
 export type DataOf<C extends Component[]> = { [K in keyof C]: C[K] extends Component<infer T> ? T : never }
@@ -43,80 +45,11 @@ interface Observer {
   active: Map<Entity, Cleanup>
 }
 
-/** Хранилище одного компонента: плотные массивы сущностей и данных плюс индекс «сущность → место». */
-class Store<T extends object> {
-  readonly entities: Entity[] = []
-  readonly data: T[] = []
-  private readonly index = new Map<Entity, number>()
-
-  constructor(readonly component: Component<T>) {}
-
-  get(entity: Entity): T | undefined {
-    const at = this.index.get(entity)
-    return at === undefined ? undefined : this.data[at]
-  }
-
-  has(entity: Entity) {
-    return this.index.has(entity)
-  }
-
-  insert(entity: Entity, value: T) {
-    this.index.set(entity, this.entities.length)
-    this.entities.push(entity)
-    this.data.push(value)
-  }
-
-  replace(entity: Entity, value: T) {
-    this.data[this.index.get(entity)!] = value
-  }
-
-  /** Восстанавливает очередность без повторной рассылки изменений наблюдателям. */
-  restoreOrder(order: number[]) {
-    let at = 0
-    for (const id of order) {
-      const entity = id as Entity
-      const from = this.index.get(entity)
-      // Старый формат мог содержать компонент, который убрала миграция.
-      if (from === undefined || from < at) continue
-      if (from !== at) {
-        const other = this.entities[at]
-        const value = this.data[at]
-        this.entities[at] = entity
-        this.data[at] = this.data[from]
-        this.entities[from] = other
-        this.data[from] = value
-        this.index.set(entity, at)
-        this.index.set(other, from)
-      }
-      at++
-    }
-  }
-
-  /** На место удалённого встаёт последний: массивы остаются плотными. */
-  remove(entity: Entity) {
-    const at = this.index.get(entity)!
-    const last = this.entities.length - 1
-    if (at !== last) {
-      const moved = this.entities[last]
-      this.entities[at] = moved
-      this.data[at] = this.data[last]
-      this.index.set(moved, at)
-    }
-    this.entities.pop()
-    this.data.pop()
-    this.index.delete(entity)
-  }
-}
-
-/**
- * Мир: сущности, их компоненты и подписки. Не знает ни про отрисовку, ни про сеть —
- * один и тот же код работает в браузере и на сервере.
- */
 export class World {
   private nextEntity = 1
   private readonly entities = new Set<Entity>()
   /** Хранилища, наблюдатели и слушатели — по номеру компонента. */
-  private readonly stores: (Store<object> | undefined)[] = []
+  private readonly stores: (ComponentStore<object> | undefined)[] = []
   private readonly observers: (Observer[] | undefined)[] = []
   private readonly listeners: (Set<ChangeListener> | undefined)[] = []
   private changed = new Map<Component, Set<Entity>>()
@@ -177,7 +110,7 @@ export class World {
     const component = typeof input === 'function' ? input : input.component
     const init = typeof input === 'function' ? undefined : input.init
 
-    const store = (this.stores[component.id] ??= new Store(component))
+    const store = (this.stores[component.id] ??= new ComponentStore(component))
     if (store.has(entity)) {
       if (init) this.set(entity, component, init)
       return
@@ -265,29 +198,9 @@ export class World {
   count(component: Component) {
     return this.stores[component.id]?.entities.length ?? 0
   }
-
-  /**
-   * Обходит сущности, у которых есть все перечисленные компоненты:
-   * for (const [entity, position, velocity] of world.query(Position, Velocity)) { ... }
-   *
-   * Массив строки один на весь обход — не сохраняй его, бери из него значения сразу.
-   * Пока обход не закончен, spawn() создаёт сущность, но её компоненты, а также add(), remove()
-   * и destroy() применяются после обхода.
-   */
+  /** Строка переиспользуется на каждом шаге. Структурные изменения применяются после последнего обхода. */
   query<C extends Component[]>(...components: C): IterableIterator<Row<C>> {
-    const stores: Store<object>[] = []
-    for (const component of components) {
-      const store = this.stores[component.id]
-      if (!store) return EMPTY
-      stores.push(store)
-    }
-    if (!stores.length) return EMPTY
-    // Идём по самому маленькому хранилищу, остальные только проверяем.
-    let driver = stores[0]
-    for (const store of stores) if (store.entities.length < driver.entities.length) driver = store
-    // Обход — обычный объект-итератор, а не генератор: генератор на каждом шаге стоит в разы дороже, а обходов
-    // в тике — по числу сущностей.
-    return new Query<Row<C>>(this, stores, driver)
+    return queryComponents(this, components, this.stores)
   }
 
   /** Обход начался: до его конца состав сущностей не меняется. Только для Query. */
@@ -470,15 +383,15 @@ export class World {
     const component = components.get(op[2])
     if (!component) return
     const entity = op[1] as Entity
-    const data = op[0] === 'add' || op[0] === 'set' ? (typeof op[3] === 'string' ? JSON.parse(op[3]) : op[3]) : undefined
+    if (op[0] !== 'add' && op[0] !== 'set') return this.remove(entity, component)
+    const data = typeof op[3] === 'string' ? JSON.parse(op[3]) : op[3]
     if (op[0] === 'add') this.add(entity, component(data))
-    else if (op[0] === 'set') this.set(entity, component, data)
-    else this.remove(entity, component)
+    else this.set(entity, component, data)
   }
 
-  /** Уникальный id выдаётся самому Component<T>; add создаёт под ним только Store<T>. */
+  /** Уникальный id выдаётся самому Component<T>; add создаёт под ним только ComponentStore<T>. */
   private storeOf<T extends object>(component: Component<T>) {
-    return this.stores[component.id] as Store<T> | undefined
+    return this.stores[component.id] as ComponentStore<T> | undefined
   }
 
   private restoreStoreOrder(component: Component, order: number[]) {
@@ -512,73 +425,5 @@ export class World {
       this.deferred = []
       for (const command of commands) command()
     }
-  }
-}
-
-const EMPTY: IterableIterator<never> = {
-  next: () => ({ done: true, value: undefined }),
-  [Symbol.iterator]() {
-    return this
-  },
-}
-
-/** Обход запроса. Массив строки и объект результата одни на весь обход. */
-class Query<R extends unknown[]> implements IterableIterator<R> {
-  private at = 0
-  private started = false
-  private done = false
-  private readonly row: R
-  private readonly result: IteratorResult<R> & { value: R }
-  private readonly data: unknown[]
-  private readonly entities: Entity[]
-
-  constructor(
-    private readonly world: World,
-    private readonly stores: Store<object>[],
-    private readonly driver: Store<object>,
-  ) {
-    this.row = new Array(stores.length + 1) as unknown as R
-    this.result = { done: false, value: this.row }
-    this.entities = driver.entities
-    this.data = driver.data
-  }
-
-  [Symbol.iterator]() {
-    return this
-  }
-
-  next(): IteratorResult<R> {
-    const { entities, data, stores, driver, row } = this
-    // Как у генератора: обход начинается с первого шага, а не когда запрос создан.
-    if (!this.started && !this.done) {
-      this.started = true
-      this.world.enter()
-    }
-    next: while (!this.done && this.at < entities.length) {
-      const i = this.at++
-      const entity = entities[i]
-      row[0] = entity
-      for (let j = 0; j < stores.length; j++) {
-        const store = stores[j]
-        const value = store === driver ? data[i] : store.get(entity)
-        if (value === undefined) continue next
-        row[j + 1] = value
-      }
-      return this.result
-    }
-    return this.finish()
-  }
-
-  /** Обход прерван (break, return, исключение): тоже конец. */
-  return(): IteratorResult<R> {
-    return this.finish()
-  }
-
-  private finish(): IteratorResult<R> {
-    if (!this.done) {
-      this.done = true
-      if (this.started) this.world.leave()
-    }
-    return { done: true, value: undefined }
   }
 }

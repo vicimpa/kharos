@@ -128,3 +128,32 @@ export async function obtainCertificate(tls: TlsSettings, domain: string, log = 
     challenge.stop(true)
   }
 }
+
+export async function startWithTls(tls: TlsSettings, listen: (certificate?: Certificate) => Bun.Server<unknown>) {
+  if (!TLS_MODES.includes(tls.mode)) throw new Error(`tls.mode: ${tls.mode}? ожидалось ${TLS_MODES.join(', ')}`)
+  const domain = tls.mode === 'auto' ? await tlsDomain(tls) : undefined
+  async function certificate() {
+    if (domain !== undefined) return obtainCertificate(tls, domain)
+    if (tls.mode === 'files') return readCertificate(tls)
+  }
+
+  let current = await certificate()
+  let server = listen(current)
+
+  // Bun применяет новый сертификат только при повторном открытии порта.
+  if (current) {
+    setInterval(async () => {
+      try {
+        const next = await certificate()
+        if (!next || next.cert === current?.cert) return
+        current = next
+        server.stop(true)
+        server = listen(current)
+        console.log('сертификат обновлён')
+      } catch (error) {
+        console.log(`сертификат не обновился: ${error instanceof Error ? error.message : error}`)
+      }
+    }, TLS_CHECK_INTERVAL)
+  }
+  return `${current ? `wss://${domain ?? 'localhost'}` : 'ws://localhost'}:${server.port}`
+}

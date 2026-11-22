@@ -16,7 +16,8 @@ const url = `http://127.0.0.1:${server.httpServer.address().port}`
 let browser
 try {
   await mkdir(output, { recursive: true })
-  browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--enable-unsafe-swiftshader'] })
+  // Сценарий с двумя вкладками проверяет настоящий перевод фокуса в полном Chromium.
+  browser = await chromium.launch({ channel: 'chromium', executablePath: process.env.CHROME, args: ['--enable-unsafe-swiftshader'] })
   if (process.argv.includes('--profile')) {
     for (let run = 0; run < 3; run++) await profile()
   }

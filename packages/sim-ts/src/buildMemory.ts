@@ -1,53 +1,45 @@
-import type { Entity } from '@kharos/ecs'
-import { BUILDINGS, type BuildingType } from './buildings'
-import { Building, Owner, Position, SAVED } from './components'
+import { BUILDINGS } from './buildingTypes'
+import { Building, Health, Owner, Position, Site } from './components'
 import type { Sim } from './sim'
 import { TRACE_CELL } from './traces'
 
-/**
- * Какими игроки помнят чужие здания. Здание, ушедшее в туман войны, остаётся для игрока на карте таким, каким он видел
- * его последний раз, — призраком, — пока его место снова не окажется в обзоре. Подключённому это показывает его
- * клиент (memory в replica.ts), но клиент помнит только то, что видел сам с момента входа. Здесь то же помнит
- * симуляция — за всех, в сети они или нет, — и хост отдаёт это при входе, см. host.ts: иначе после переподключения
- * разведанные базы пропадали бы с карты.
- */
-export interface BuildMemory {
-  /** Что помнит игрок: номер сущности → здание, каким оно было, когда ушло из его обзора. */
-  known: Map<number, Map<number, Remembered>>
-  /** Чужие здания, которые игрок видел при прошлой сверке: ушедшее из обзора запоминается. В сохранение не идёт. */
-  watched: Map<number, Set<number>>
-}
-
-/**
- * Запомненное здание: где оно, какого вида и parts — JSON его компонентов из SAVED по имени, целиком. Что из них
- * чужому знать не положено, отсекает хост, когда шлёт, см. rememberedWire в wire.ts. Запись не меняется, и у игроков,
- * потерявших здание из виду разом, она общая.
- */
+/** Последнее наблюдение здания. Снимки не ссылаются на изменяемые компоненты мира. */
 export interface Remembered {
-  x: number
-  y: number
-  type: BuildingType
-  parts: string
+  Position: Pick<ReturnType<typeof Position.create>, 'x' | 'y'>
+  Building: Pick<ReturnType<typeof Building.create>, 'type' | 'phase' | 'level'>
+  Owner?: Pick<ReturnType<typeof Owner.create>, 'player'>
+  Health?: Pick<ReturnType<typeof Health.create>, 'value' | 'max'>
+  Site?: Pick<ReturnType<typeof Site.create>, 'type' | 'progress' | 'demolish' | 'undo'>
 }
 
-/**
- * В сохранении: shapes — запомненные здания (Remembered.parts) без повторов: одно и то же здание обычно помнят
- * одинаково; known — по игроку номер сущности и место её записи в shapes подряд.
- */
+/** Наблюдения каждого игрока, включая отключённых. */
+export interface BuildMemory {
+  known: Map<number, Map<number, Remembered>>
+}
+
+/** Снимки без повторов и пары (номер сущности, индекс снимка) по игроку. */
 export interface BuildMemorySave {
   shapes: string[]
   known: Record<string, number[]>
 }
 
-/** Раз во сколько тиков игроки сверяют увиденное: обзор и так пересчитывается не каждый тик, см. vision.ts. */
-const LEARN_TICKS = 4
+/** Копирует только наблюдаемые поля. Тем же списком отсеиваются частные компоненты из старых KHRS. */
+function snapshot(position: Remembered['Position'], building: Remembered['Building'], owner?: Remembered['Owner'], health?: Remembered['Health'], site?: Remembered['Site']): Remembered {
+  return {
+    Position: { x: position.x, y: position.y },
+    Building: { type: building.type, phase: building.phase, level: building.level },
+    ...(owner && { Owner: { player: owner.player } }),
+    ...(health && { Health: { value: health.value, max: health.max } }),
+    ...(site && { Site: { type: site.type, progress: site.progress, demolish: site.demolish, undo: site.undo } }),
+  }
+}
 
 export function createBuildMemory(save?: BuildMemorySave): BuildMemory {
-  const memory: BuildMemory = { known: new Map(), watched: new Map() }
+  const memory: BuildMemory = { known: new Map() }
   if (!save) return memory
-  const shapes = save.shapes.map((parts): Remembered => {
-    const data = JSON.parse(parts) as { Position: { x: number; y: number }; Building: { type: BuildingType } }
-    return { ...data.Position, type: data.Building.type, parts }
+  const shapes = save.shapes.map(parts => {
+    const data = JSON.parse(parts) as Remembered
+    return snapshot(data.Position, data.Building, data.Owner, data.Health, data.Site)
   })
   for (const [player, flat] of Object.entries(save.known)) {
     const known = new Map<number, Remembered>()
@@ -63,7 +55,8 @@ export function saveBuildMemory(memory: BuildMemory): BuildMemorySave {
   for (const [player, known] of memory.known) {
     if (!known.size) continue
     const flat: number[] = []
-    for (const [id, { parts }] of known) {
+    for (const [id, data] of known) {
+      const parts = JSON.stringify(data)
       let place = places.get(parts)
       if (place === undefined) places.set(parts, (place = save.shapes.push(parts) - 1))
       flat.push(id, place)
@@ -73,65 +66,57 @@ export function saveBuildMemory(memory: BuildMemory): BuildMemorySave {
   return save
 }
 
-/** Видит ли игрок хоть один тайл основания здания вида type с левым верхним углом в at. */
-function inSight(sees: (x: number, y: number) => boolean, at: { x: number; y: number }, type: BuildingType) {
+function inSight(sees: (x: number, y: number) => boolean, at: Remembered['Position'], type: Remembered['Building']['type']) {
   const { width, height } = BUILDINGS[type]
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (sees(at.x + x, at.y + y)) return true
   return false
 }
 
-/** Здание как оно есть сейчас. */
-function snapshot(sim: Sim, entity: Entity): Remembered {
-  const data: Record<string, object> = {}
-  for (const component of SAVED) {
-    const value = sim.world.get(entity, component)
-    if (value !== undefined) data[component.key] = value
-  }
-  const { x, y } = sim.world.get(entity, Position)!
-  return { x, y, type: sim.world.get(entity, Building)!.type, parts: JSON.stringify(data) }
+/** Учитывает только примитивы, вошедшие в сохранённую проекцию компонента. */
+function unchanged<T extends object>(before: T | undefined, now: T | undefined) {
+  if (!before || !now) return before === now
+  for (const key in before) if (before[key] !== now[key]) return false
+  return true
 }
 
-/**
- * Система тика, после обзора: что ушло из обзора игрока, запоминается; что снова в обзоре, помнить незачем; чего
- * больше нет, а место его в обзоре — забывается: игрок видит, что здание снесли. Здания ищутся только в ячейках
- * обзора: на карте их тысячи.
- */
-export function updateBuildMemory(sim: Sim) {
-  // Без тумана всё видно всегда: помнить нечего.
-  if (sim.options.fog === false || sim.time.tick % LEARN_TICKS !== 0) return
-  const { world, vision, occupancy } = sim
-  const memory = sim.buildMemory
-  /** Снятое в этой сверке: игрокам, потерявшим здание из виду разом, — одна запись. */
-  const taken = new Map<number, Remembered>()
-  for (const player of vision.players()) {
-    const sees = vision.seer(player)
-    const seen = new Set<number>()
-    for (const cell of vision.seenCells(player, TRACE_CELL)) {
-      for (const entity of occupancy.inCell(cell) ?? []) {
-        if (seen.has(entity) || world.get(entity, Owner)?.player === player) continue
-        if (inSight(sees, world.get(entity, Position)!, world.get(entity, Building)!.type)) seen.add(entity)
+/** В симуляции и при полном сетевом снимке игрок запоминает здания, пока видит хотя бы один тайл основания. */
+export function observeBuildings(sim: Sim, player: number) {
+  if (sim.options.fog === false) return
+  const { world, vision, occupancy, buildMemory } = sim
+  const sees = vision.seer(player)
+  const seen = new Set<number>()
+  let known = buildMemory.known.get(player)
+  for (const cell of vision.seenCells(player, TRACE_CELL)) {
+    for (const id of occupancy.inCell(cell) ?? []) {
+      if (seen.has(id)) continue
+      const owner = world.get(id, Owner)
+      if (owner?.player === player) {
+        known?.delete(id)
+        continue
       }
+      const position = world.get(id, Position)!
+      const building = world.get(id, Building)!
+      if (!inSight(sees, position, building.type)) continue
+      seen.add(id)
+      const health = world.get(id, Health)
+      const site = world.get(id, Site)
+      const old = known?.get(id)
+      if (old && unchanged(old.Position, position) && unchanged(old.Building, building) &&
+          unchanged(old.Owner, owner) && unchanged(old.Health, health) && unchanged(old.Site, site)) continue
+      if (!known) buildMemory.known.set(player, (known = new Map()))
+      known.set(id, snapshot(position, building, owner, health, site))
     }
-    let known = memory.known.get(player)
-    // Снесённое на глазах не запоминается.
-    for (const id of memory.watched.get(player) ?? []) {
-      if (seen.has(id) || !world.has(id as Entity, Building)) continue
-      if (!known) memory.known.set(player, (known = new Map()))
-      let record = taken.get(id)
-      if (!record) taken.set(id, (record = snapshot(sim, id as Entity)))
-      known.set(id, record)
-    }
-    for (const [id, data] of known ?? []) {
-      // Здания не двигаются: живое в обзоре — в seen, и проверять место нужно только у тех, которых больше нет.
-      if (seen.has(id)) known!.delete(id)
-      else if (!world.has(id as Entity, Building) && inSight(sees, data, data.type)) known!.delete(id)
-    }
-    memory.watched.set(player, seen)
+  }
+  // В тумане здание могли снести или перенести редактором. Его прежнее место забывается лишь при осмотре.
+  if (known) for (const [id, old] of known) {
+    if (!seen.has(id) && inSight(sees, old.Position, old.Building.type)) known.delete(id)
   }
 }
 
-/** Игрок начинает заново: что он помнил, больше ничего не значит. */
+export function updateBuildMemory(sim: Sim) {
+  for (const player of sim.vision.players()) observeBuildings(sim, player)
+}
+
 export function forgetBuildings(memory: BuildMemory, player: number) {
   memory.known.delete(player)
-  memory.watched.delete(player)
 }

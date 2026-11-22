@@ -1,5 +1,4 @@
-import type { Entity } from '@kharos/ecs'
-import { type BuildingType, Building, Site, Producer, isCarrySource, type UnitType, Owner, Position, isOwn, Unit, canAttack, canFight, siteAt, BUILDINGS } from '@kharos/sim-ts'
+import { Building, Producer, isCarrySource, type UnitType, Position, isOwn, Unit, canAttack, canFight } from '@kharos/sim-ts'
 import type { CameraMotion } from './cameraMotion'
 import type { Point } from './camera'
 import { unitUnder } from './orders'
@@ -7,41 +6,19 @@ import { prefs } from './prefs'
 import { setTargeting, type Scene } from './scene'
 import { canContinueTargeting, chooseTarget, finishTarget, selectedTrucks, storeAt } from './targeting'
 import { TouchGesture } from './touch'
+import { createSelectionControls, type Modifiers } from './selectionControls'
 
 const KEY_SPEED = 900 // пикселей экрана в секунду
 /** Во сколько раз быстрее камера с зажатым Shift. */
 const KEY_BOOST = 3
 /** Ширина полосы прокрутки у края игрового поля в пикселях CSS. */
 const EDGE = 6
-/** Сколько миллисекунд между двумя нажатиями цифры считается повтором: камера едет к группе. */
-const DOUBLE_TAP = 400
 /** Если мышь с нажатой кнопкой сдвинулась меньше, это щелчок, а не перетаскивание. В пикселях экрана. */
 const CLICK_SLOP = 4
 const LEFT = 0
 const RIGHT = 2
 
-type Modifiers = { shiftKey: boolean; ctrlKey?: boolean; metaKey?: boolean }
-
-/**
- * Управление с холста и клавиатуры.
- * Левая кнопка — выделение: щелчок по юниту или своему зданию, рамка — по юнитам; с Shift — добавить к выбранным,
- * а Shift по уже выбранному юниту — снять его. Двойной щелчок или Ctrl+щелчок по юниту — все свои юниты этого вида на экране.
- * Правая кнопка — приказ выбранным идти в точку, строителям по своей стройке — строить её, вооружённым по врагу —
- * атаковать его; с Shift приказ встаёт в очередь (см. orders.ts); если её тянуть (или среднюю) — двигается камера.
- * Пока выбирается место под здание: левая кнопка закладывает его, и можно сразу следующее; правая и Esc — отмена.
- * Так же с покрытием: левую кнопку тянут от тайла к тайлу.
- * Колесо — масштаб, WASD, стрелки и указатель у края экрана — камера, с Shift — втрое быстрее; камера разгоняется
- * и тормозит, а брошенная мышью катится дальше (см. cameraMotion.ts). T Y U I / G H J K / B N M , — сетка команд
- * нижней панели (её ведёт интерфейс). Ctrl+цифра (и на цифровом блоке) — запомнить выделенных группой, цифра — выбрать
- * группу, с Shift — добавить её к выделенным, повторно — ещё и навести на неё камеру. Esc — бросить начатую
- * протяжку, затем отменить выбор места, затем снять выделение. Уход со страницы (потеря фокуса окном, скрытая
- * вкладка) бросает и зажатые клавиши, и начатое мышью: камера не едет за отпущенной мышью и первый щелчок не пропадает.
- * Alt+G — сетка тайлов.
- */
-/**
- * covered — лежит ли в точке холста панель интерфейса, нарисованного на холсте (packages/client/src/gui): нажатия и колесо там
- * достаются ей, а не миру, — как у панелей страницы, которые лежат поверх холста.
- */
+/** Панели над холстом перехватывают ввод в точках, для которых covered возвращает true. */
 export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: CameraMotion, covered: (x: number, y: number) => boolean = () => false) {
   const { camera } = scene
   const keys = new Set<string>()
@@ -50,8 +27,6 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   let pressed: { id: number; button: number; x: number; y: number; dragged: boolean } | null = null
   /** Угол рамки выделения на карте, в тайлах: камера может уехать, пока рамку тянут, а угол остаётся на месте. */
   let anchor: { x: number; y: number } | null = null
-  /** Прошлый выбор группы: повторный за DOUBLE_TAP наводит на неё камеру. */
-  let lastGroup: { digit: string; at: number } | null = null
   /** Где указатель в окне, даже над панелями интерфейса: для прокрутки краем экрана. null — вне окна. */
   let screenPointer: { x: number; y: number } | null = null
   const onWindowPointer = (event: PointerEvent) => {
@@ -64,52 +39,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   }
   const onWindowLeave = () => (screenPointer = null)
 
-  /** Свои юниты, центр которых попал в прямоугольник в тайлах. */
-  const unitsInBox = (left: number, top: number, right: number, bottom: number) => {
-    const { world } = scene.sim
-    const found: Entity[] = []
-    for (const [entity, position, , owner] of world.query(Position, Unit, Owner)) {
-      if (owner.player !== scene.player) continue
-      if (position.x >= left && position.x <= right && position.y >= top && position.y <= bottom) found.push(entity)
-    }
-    return found
-  }
-
-  /** Свои здания и площадки, середина которых попала в прямоугольник в тайлах; type — только этого вида. */
-  const buildingsInBox = (left: number, top: number, right: number, bottom: number, type?: BuildingType) => {
-    const { world } = scene.sim
-    const found: Entity[] = []
-    for (const [entity, position, owner] of world.query(Position, Owner)) {
-      if (owner.player !== scene.player) continue
-      const kind = world.get(entity, Building)?.type ?? world.get(entity, Site)?.type
-      if (!kind || (type && kind !== type)) continue
-      const x = position.x + BUILDINGS[kind].width / 2
-      const y = position.y + BUILDINGS[kind].height / 2
-      if (x >= left && x <= right && y >= top && y <= bottom) found.push(entity)
-    }
-    return found
-  }
-  /** Кого выбирает рамка с углами (fromX, fromY) и (toX, toY): юниты в ней главнее, здания — только если юнитов нет. */
-  const boxHits = (fromX: number, fromY: number, toX: number, toY: number) => {
-    const left = Math.min(fromX, toX)
-    const top = Math.min(fromY, toY)
-    const right = Math.max(fromX, toX)
-    const bottom = Math.max(fromY, toY)
-    const units = unitsInBox(left, top, right, bottom)
-    return units.length ? units : buildingsInBox(left, top, right, bottom)
-  }
-  const typeOf = (entity: Entity) => scene.sim.world.get(entity, Building)?.type ?? scene.sim.world.get(entity, Site)?.type
-
   const unitAt = (x: number, y: number) => unitUnder(scene, x, y)
-
-  /** Свои юниты вида type, которые видны на экране. */
-  const visibleOfType = (type: UnitType) => {
-    const { from, to } = camera.visible
-    return unitsInBox(from.x, from.y, to.x, to.y).filter((entity) => scene.sim.world.get(entity, Unit)?.type === type)
-  }
-  /** Двойной щелчок требует двух последовательных попаданий по одной сущности. */
-  let lastClick: { entity: Entity; at: number } | null = null
-
   /** Выбраны только свои производящие здания: правый щелчок задаёт им всем точку сбора. */
   const rallying = () => {
     const { world } = scene.sim
@@ -120,15 +50,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     return true
   }
 
-  /** Выбирает units — юнитов или здания; add — добавить к выбранным. Здания с юнитами вместе не выбираются. */
-  const select = (units: Entity[], add: boolean) => {
-    if (!add) scene.selection.clear()
-    if (!units.length) return
-    const { world } = scene.sim
-    const buildings = !world.has(units[0], Unit)
-    for (const entity of scene.selection) if (world.has(entity, Unit) === buildings) scene.selection.delete(entity)
-    for (const entity of units) scene.selection.add(entity)
-  }
+  const selection = createSelectionControls(scene, motion)
 
   const onPointerDown = (event: PointerEvent) => {
     if (paused || pressed) return
@@ -186,7 +108,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   const stretchBox = () => {
     if (!anchor || !camera.pointer || !canBoxSelect()) return
     const to = camera.screenToTile(camera.pointer.x, camera.pointer.y)
-    scene.selectionBox = { fromX: anchor.x, fromY: anchor.y, toX: to.x, toY: to.y, hits: boxHits(anchor.x, anchor.y, to.x, to.y) }
+    scene.selectionBox = { fromX: anchor.x, fromY: anchor.y, toX: to.x, toY: to.y, hits: selection.boxHits(anchor.x, anchor.y, to.x, to.y) }
   }
   const onPointerUp = (event: PointerEvent) => {
     if (event.pointerType === 'touch') return handleTouch(event, 'up')
@@ -200,27 +122,6 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     release(button, dragged, camera.screenToTile(event.offsetX, event.offsetY), event)
     anchor = null
   }
-  const selectAt = (point: Point, event: Modifiers, unit: Entity | undefined) => {
-    const { sim, player, selection } = scene
-    const x = Math.floor(point.x)
-    const y = Math.floor(point.y)
-    const entity = unit ?? sim.occupancy.at(x, y) ?? siteAt(sim, x, y)
-    if (entity === undefined || !isOwn(sim, player, entity)) {
-      lastClick = null
-      select([], event.shiftKey)
-      return
-    }
-    const now = performance.now()
-    const double = lastClick?.entity === entity && now - lastClick.at < DOUBLE_TAP
-    lastClick = { entity, at: now }
-    if (double || event.ctrlKey || event.metaKey) {
-      const { from, to } = camera.visible
-      const alike = unit !== undefined ? visibleOfType(sim.world.get(unit, Unit)!.type) : buildingsInBox(from.x, from.y, to.x, to.y, typeOf(entity))
-      select(alike, event.shiftKey)
-    } else if (event.shiftKey && selection.has(entity)) selection.delete(entity)
-    else select([entity], event.shiftKey)
-  }
-
   /** Обычный правый щелчок по полю. Хост заново проверит контекст отправленного приказа. */
   const orderAt = (point: Point, queue: boolean) => {
     const { sim, player, selection } = scene
@@ -259,14 +160,14 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     if (dragged && target?.type !== 'pave') {
       if (!canBoxSelect()) return
       scene.targeting = null
-      if (box) return select(box.hits, event.shiftKey)
+      if (box) return selection.select(box.hits, event.shiftKey)
     }
     // В патруле щелчок по другому своему юниту заменяет выделение.
     const selecting = !scene.targeting || scene.targeting.type === 'patrol'
     const unit = selecting ? unitAt(point.x, point.y) : undefined
     if (scene.targeting?.type === 'patrol' && unit !== undefined && !scene.selection.has(unit)) scene.targeting = null
     if (scene.targeting) chooseTarget(scene, scene.targeting, point, event.shiftKey, 'primary')
-    else selectAt(point, event, unit)
+    else selection.selectAt(point, event, unit)
   }
   const touchPlacement = () => !scene.edit && (scene.targeting?.type === 'place' || scene.targeting?.type === 'deploy')
   const touchModifiers = () => ({ shiftKey: scene.touchQueue || keys.has('ShiftLeft') || keys.has('ShiftRight') })
@@ -392,8 +293,8 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     const digit = /^(?:Digit|Numpad)(\d)$/.exec(event.code)?.[1]
     if (digit !== undefined) {
       event.preventDefault()
-      if (event.ctrlKey || event.metaKey) assignGroup(digit)
-      else selectGroup(digit, event.shiftKey)
+      if (event.ctrlKey || event.metaKey) selection.assignGroup(digit)
+      else selection.selectGroup(digit, event.shiftKey)
     }
     if ((event.code === 'Enter' || event.code === 'NumpadEnter') && (scene.targeting?.type === 'route' || scene.targeting?.type === 'serve')) finishMode()
     if (event.code === 'KeyX' && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.repeat && scene.selection.size) {
@@ -446,44 +347,6 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
       return
     }
     finishTarget(scene, draft)
-  }
-  /** Живые свои юниты и здания группы; погибших и чужих (их номер мог достаться новой сущности) группа забывает. */
-  const groupOf = (digit: string) => {
-    const group = (scene.groups.get(digit) ?? []).filter((entity) => isOwn(scene.sim, scene.player, entity) && (scene.sim.world.has(entity, Unit) || !!typeOf(entity)))
-    if (group.length) scene.groups.set(digit, group)
-    else scene.groups.delete(digit)
-    return group
-  }
-  /** Выбирает группу; add — добавить к выделенным. Повторный выбор той же группы подряд наводит на неё камеру. */
-  const selectGroup = (digit: string, add: boolean) => {
-    const group = groupOf(digit)
-    if (!group.length) return
-    select(group, add)
-    const now = performance.now()
-    if (lastGroup?.digit === digit && now - lastGroup.at < DOUBLE_TAP) lookAtSelection()
-    lastGroup = { digit, at: now }
-  }
-  /** Запоминает своих выделенных группой digit вместо прежней; никого своего не выбрано — группа распускается. */
-  const assignGroup = (digit: string) => {
-    const own = [...scene.selection].filter((entity) => isOwn(scene.sim, scene.player, entity))
-    if (own.length) scene.groups.set(digit, own)
-    else scene.groups.delete(digit)
-  }
-
-  /** Камера летит к середине выделенного. */
-  const lookAtSelection = () => {
-    let x = 0
-    let y = 0
-    let count = 0
-    for (const entity of scene.selection) {
-      const position = scene.sim.world.get(entity, Position)
-      if (!position) continue
-      x += position.x
-      y += position.y
-      count++
-    }
-    if (!count) return
-    motion.flyTo(x / count, y / count)
   }
   const onKeyUp = (event: KeyboardEvent) => {
     keys.delete(event.code)
@@ -563,11 +426,11 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
       onBlur()
       setTargeting(scene, null)
       camera.pointer = null
-      lastClick = lastGroup = null
+      selection.reset()
     },
-    lookAtSelection,
-    selectGroup,
-    assignGroup,
+    lookAtSelection: selection.lookAtSelection,
+    selectGroup: selection.selectGroup,
+    assignGroup: selection.assignGroup,
     cancelMode,
     confirmPlacement() {
       if (!touchPlacement()) return

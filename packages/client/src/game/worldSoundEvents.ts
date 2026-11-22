@@ -1,6 +1,6 @@
 import type { Entity } from '@kharos/ecs'
 import {
-  Building, Chaser, Converting, Deposit, Doomed, Drop, Glare, Hauler, Health, Mark, NO_PAVE, Off, Owner, Pave, Player, Position, Producer,
+  Building, Chaser, Converting, Deposit, Doomed, Drop, Ghost, Glare, Hauler, Health, Mark, NO_PAVE, Off, Owner, Pave, Player, Position, Producer,
   Shield, Silo, Site, Trade, Transfer, Unit, isDefeated, protectionLeft, type PowerState,
 } from '@kharos/sim-ts'
 import { Gate, Scan } from '@kharos/sim-ts/components'
@@ -128,13 +128,14 @@ export function createSoundEvents(scene: SoundScene, { play, notice }: SoundOutp
     const { world } = sim
     // Стройки: достроено — площадка ушла, здание осталось; разобрано — ушло всё, и где оно стояло, помнится заранее.
     for (const [entity, site] of world.query(Site)) {
+      if (world.has(entity, Ghost)) continue
       const before = past.sites.get(entity)
       const moved = !!before && Math.abs(before.progress - site.progress) > 1e-9
       current.sites.set(entity, { demolish: site.demolish, progress: site.progress, until: moved ? clock + WORK_HOLD : (before?.until ?? 0), at: world.has(entity, Position) ? centerOf(entity) : null })
     }
     if (!fresh) {
       for (const [entity, before] of past.sites) {
-        if (current.sites.has(entity) || !before.at) continue
+        if (current.sites.has(entity) || !before.at || world.has(entity, Ghost)) continue
         if (before.demolish && !world.has(entity, Building)) play('collapse', before.at.x, before.at.y)
         else if (!before.demolish && world.has(entity, Building)) play('built', before.at.x, before.at.y)
       }
@@ -204,7 +205,7 @@ export function createSoundEvents(scene: SoundScene, { play, notice }: SoundOutp
     }
     if (!fresh) {
       for (const [entity, before] of past.trades) {
-        if (current.trades.has(entity) || !before.flying) continue
+        if (current.trades.has(entity) || !before.flying || world.has(entity, Ghost)) continue
         if (before.buy) {
           play('shipLand', before.at.x, before.at.y)
           notice('delivered')
@@ -222,7 +223,7 @@ export function createSoundEvents(scene: SoundScene, { play, notice }: SoundOutp
     }
     if (!fresh) {
       for (const [entity, before] of past.transfers) {
-        if (current.transfers.has(entity)) continue
+        if (current.transfers.has(entity) || world.has(entity, Ghost)) continue
         play('shipLand', before.x, before.y)
         if (before.to === player) notice('gift')
       }
@@ -265,6 +266,7 @@ export function createSoundEvents(scene: SoundScene, { play, notice }: SoundOutp
 
     // Рубильник: здание выключили или включили.
     for (const [entity] of world.query(Building, Position)) {
+      if (world.has(entity, Ghost)) continue
       const off = world.has(entity, Off)
       current.switched.set(entity, off)
       const before = past.switched.get(entity)
@@ -283,7 +285,7 @@ export function createSoundEvents(scene: SoundScene, { play, notice }: SoundOutp
     // Станция сгорела от перегруза: пропала без взрыва, с прочностью на нуле.
     for (const [entity, state] of states) {
       const health = world.get(entity, Health)
-      if (state === 'overload' && health && world.has(entity, Position)) current.burning.set(entity, { ...centerOf(entity), health: health.value / health.max })
+      if (state === 'overload' && health && world.has(entity, Position) && !world.has(entity, Ghost)) current.burning.set(entity, { ...centerOf(entity), health: health.value / health.max })
     }
     if (!fresh) for (const [entity, before] of past.burning) if (!world.has(entity, Position) && before.health < 0.05) play('collapse', before.x, before.y)
   }

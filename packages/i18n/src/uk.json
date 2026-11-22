@@ -534,6 +534,7 @@
     "depositTip": "Родовище: {name:lower}",
     "orBuy": "або купити: {building}",
     "leftUnknown": "залишок невідомий",
+    "lastKnownReserve": "під час останньої розвідки: {amount}",
     "left": "залишилося {amount}",
     "depleted": "вироблено",
     "depositDepleted": "родовище вироблено",

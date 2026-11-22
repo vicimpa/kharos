@@ -1,7 +1,7 @@
 import { hash } from '@kharos/shared/terrain'
 import { buildingSpec, siteAt } from './buildings'
 import { Building, Deposit, Position, Site } from './components'
-import { DEPOSIT_CELL, DEPOSIT_SIZE, addDeposit, cellOf, depositAt, depositsIn, dropDeposit, knowsDeposit, placeIn, reserveLeft, seesDeposit, type DepositSpot } from './deposits'
+import { DEPOSIT_CELL, DEPOSIT_SIZE, addDeposit, cellOf, depositAt, depositsIn, dropDeposit, observeDeposits, placeIn, reserveLeft, seesDeposit, type DepositSpot } from './deposits'
 import type { Sim } from './sim'
 
 /**
@@ -39,37 +39,11 @@ const TRIES = 24
 const SALT = 40507
 
 export function renewDeposits(sim: Sim) {
+  observeDeposits(sim)
   if (sim.time.tick % CHECK_TICKS) return
-  learn(sim)
   if (sim.rules.depositRenewal <= 0) return
   retire(sim)
   spawn(sim)
-}
-
-/** Игроки находят новые месторождения и забывают ушедшие, место которых видят. */
-function learn(sim: Sim) {
-  const layer = sim.deposits
-  const players = sim.vision.players()
-  let changed = false
-  for (const spots of layer.cells.values()) {
-    for (const spot of spots) {
-      if (!spot.found) continue
-      for (const player of players) {
-        if (spot.found.includes(player) || !seesDeposit(sim, player, spot)) continue
-        spot.found.push(player)
-        changed = true
-      }
-    }
-  }
-  for (const ghost of layer.ghosts) {
-    const left = ghost.players.filter((player) => !seesDeposit(sim, player, ghost))
-    if (left.length === ghost.players.length) continue
-    ghost.players = left
-    changed = true
-  }
-  if (!changed) return
-  layer.ghosts = layer.ghosts.filter((ghost) => ghost.players.length)
-  layer.revision++
 }
 
 /** Выработанным месторождениям заказывает смену, а те, на которых нет шахты, убирает с карты. */
@@ -86,11 +60,7 @@ function retire(sim: Sim) {
     }
     if (!hasMine(sim, spot)) gone.push(spot)
   }
-  for (const spot of gone) {
-    const players = sim.vision.players().filter((player) => knowsDeposit(sim, player, spot) && !seesDeposit(sim, player, spot))
-    if (players.length) layer.ghosts.push({ x: spot.x, y: spot.y, kind: spot.kind, reserve: spot.reserve, players })
-    dropDeposit(sim, spot.x, spot.y)
-  }
+  for (const spot of gone) dropDeposit(sim, spot.x, spot.y)
 }
 
 /** Кладёт новые месторождения, чей срок подошёл. */

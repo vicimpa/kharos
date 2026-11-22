@@ -1,8 +1,11 @@
 export const GUTTER = 8
 export const CELL_GAP = 4
 export const DOCK_PADDING = 10
+export const NARROW_WIDTH = 600
 const SELECTION_WIDTH = 360
 const DESKTOP_CELL = 172
+
+export const topHeight = (width: number) => width < NARROW_WIDTH ? 60 : 46
 
 /** Окна партии на широком экране, узком экране стоя и низком экране лёжа. */
 export function hudLayout(width: number, height: number, minimap: number) {

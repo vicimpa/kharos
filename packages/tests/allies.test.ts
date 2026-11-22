@@ -10,8 +10,35 @@ import { Repair } from '@kharos/sim-ts/components'
 import { addCredits } from '@kharos/sim-ts/economy'
 import { spawnUnit } from '@kharos/sim-ts/units'
 import { pathOf, wireOf } from '@kharos/protocol/wire'
+import { NO_PAVE, paveCode } from '@kharos/sim-ts/paved'
 
 const STEP = 1 / 20
+
+test('дорога союзника доступна вне обзора, а замена своей дороги чужой видна только при разведке', () => {
+  const sim = createSim({ generator: DEFAULT_CONFIG, size: 256 })
+  addCredits(sim, 1, 100)
+  addCredits(sim, 2, 100)
+  spawnUnit(sim, 'infantry', 1, -30, -30)
+  spawnUnit(sim, 'infantry', 2, 30, 30)
+  const host = createHost(sim, 1)
+  const client = join(host, 'Дозорный')
+  const step = () => run(host, [client], STEP)
+  const road = paveCode('road', 2)
+  sim.paving.lay(0, 0, road)
+  step()
+  expect(client.sim.paving.laid(0, 0)).toBe(NO_PAVE)
+  offerAlliance(sim, 1, 2)
+  offerAlliance(sim, 2, 1)
+  step()
+  expect(sim.vision.sees(1, 0, 0)).toBe(false)
+  expect(client.sim.paving.laid(0, 0)).toBe(road)
+  sim.paving.lay(0, 0, paveCode('foundation', 3))
+  step()
+  expect(client.sim.paving.laid(0, 0)).toBe(NO_PAVE)
+  spawnUnit(sim, 'infantry', 1, 0, 0)
+  run(host, [client], STEP * 5)
+  expect(client.sim.paving.laid(0, 0)).toBe(paveCode('foundation', 3))
+})
 const random = Math.random
 beforeEach(() => {
   let seed = 7

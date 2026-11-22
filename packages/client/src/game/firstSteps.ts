@@ -1,7 +1,8 @@
 import type { Entity } from '@kharos/ecs'
-import { BUILDINGS, Building, CORE, DEPOSIT_CELL, DEPOSIT_SIZE, Owner, Position, Site, Unit, depositAt, depositsIn, hasResearch, missingBuildings, reserveLeft, rewardsOf, type BuildingType, type DepositKind, type Sim, type Topic, type UnitType } from '@kharos/sim-ts'
+import { BUILDINGS, Building, CORE, DEPOSIT_CELL, DEPOSIT_SIZE, Owner, Position, Site, Unit, depositAt, depositsIn, hasResearch, missingBuildings, rewardsOf, type BuildingType, type DepositKind, type Sim, type Topic, type UnitType } from '@kharos/sim-ts'
 import { isReady } from '@kharos/sim-ts/buildings'
 import { knowsDeposit } from '@kharos/sim-ts/deposits'
+import { knownReserve } from './knownReserve'
 
 /**
  * Первые шаги новичка вместо туториала: список с галочками по настоящей цепочке экономики. Шаг отмечается сам, по миру,
@@ -137,7 +138,7 @@ function nearestDeposit(sim: Sim, player: number, kind: DepositKind, from: { x: 
   for (let y = cellY - reach; y <= cellY + reach; y++) {
     for (let x = cellX - reach; x <= cellX + reach; x++) {
       for (const spot of depositsIn(sim, x, y)) {
-        if (spot.kind !== kind || !knowsDeposit(sim, player, spot) || sim.occupancy.at(spot.x, spot.y) !== undefined || reserveLeft(sim, spot.x, spot.y) <= 0) continue
+        if (spot.kind !== kind || !knowsDeposit(sim, player, spot) || sim.occupancy.at(spot.x, spot.y) !== undefined || knownReserve(sim, player, spot) === 0) continue
         const distance = Math.hypot(spot.x + DEPOSIT_SIZE / 2 - from.x, spot.y + DEPOSIT_SIZE / 2 - from.y)
         if (distance > DEPOSIT_SEARCH || distance >= bestDistance) continue
         best = { x: spot.x, y: spot.y, width: DEPOSIT_SIZE, height: DEPOSIT_SIZE }

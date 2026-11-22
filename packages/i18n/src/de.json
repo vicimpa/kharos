@@ -534,6 +534,7 @@
     "depositTip": "Vorkommen: {name}",
     "orBuy": "oder kaufen: {building}",
     "leftUnknown": "Vorrat unbekannt",
+    "lastKnownReserve": "zuletzt gesichtet: {amount}",
     "left": "noch {amount}",
     "depleted": "erschöpft",
     "depositDepleted": "das Vorkommen ist erschöpft",

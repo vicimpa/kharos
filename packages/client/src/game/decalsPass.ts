@@ -262,7 +262,7 @@ export function createDecalsPass(gl: WebGL2RenderingContext, scene: Scene, art: 
   const quads = createQuads(gl, program, { aLine: 4, aWidth: 1, aFrame: 4, aTint: 4, aFade: 3 })
   const cameraPixels = new Float32Array(2)
 
-  let watched = scene.sim
+  let watched = scene.sim.traces
   const traces: Decal[] = []
   const marks: Decal[] = []
   const remains: Decal[] = []
@@ -381,9 +381,9 @@ export function createDecalsPass(gl: WebGL2RenderingContext, scene: Scene, art: 
     draw({ camera, width, height, delta, view }) {
       const halfWidth = width / 2 / camera.zoom + 2
       const halfHeight = height / 2 / camera.zoom + 2
-      if (scene.sim !== watched) {
+      if (scene.sim.traces !== watched) {
         // Мир начали заново: прежние следы — из другого мира.
-        watched = scene.sim
+        watched = scene.sim.traces
         cursor = 0
         paths.clear()
         traces.length = marks.length = remains.length = 0

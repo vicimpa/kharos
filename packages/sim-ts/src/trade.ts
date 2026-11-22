@@ -4,7 +4,7 @@ import { Building, Inventory, Off, Owner, Trade, Transfer } from './components'
 import { addCredits, pay, reward } from './economy'
 import { amountOf, deliveredTo, roomFor, take } from './inventory'
 import { unloadCargo } from './drops'
-import { RESOURCE_SPECS, WARES, type Amounts, type Resource, type ResourceSpec, type Ware } from './resources'
+import { RESOURCE_SPECS, WARES, type Amounts, type Resource, type Ware } from './resources'
 import type { Sim } from './sim'
 import { hasResearch, type Topic } from './topics'
 import { zonesOf, type Zone } from './zones'
@@ -25,11 +25,11 @@ export const BUY_SECONDS = SELL_SECONDS
 export const flightTicks = (sim: Sim, port: Entity, seconds: number) => Math.round(seconds / levelFactor(levelOf(sim.world, port)) / sim.time.step)
 
 /** Продаётся ли ресурс с орбиты: уран — нет, его только добывают (ResourceSpec.mined). */
-export const isOrbital = (resource: Resource) => !(RESOURCE_SPECS[resource] as ResourceSpec).mined
+export const isOrbital = (resource: Resource) => !RESOURCE_SPECS[resource].mined
 
 /** Какую тему игроку надо изучить, чтобы купить ресурс с орбиты; undefined — ничего не надо. */
 export function buyResearch(sim: Sim, player: number, resource: Resource): Topic | undefined {
-  const topic = (RESOURCE_SPECS[resource] as ResourceSpec).research as Topic | undefined
+  const topic = RESOURCE_SPECS[resource].research
   return hasResearch(sim, player, topic) ? undefined : topic
 }
 

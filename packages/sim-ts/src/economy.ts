@@ -1,4 +1,4 @@
-import rewards from '@kharos/base/rewards.json'
+import { rewards } from '@kharos/base/rewards'
 import type { Entity } from '@kharos/ecs'
 import { Player } from './components'
 import type { Sim } from './sim'
@@ -28,7 +28,7 @@ export function addCredits(sim: Sim, player: number, amount: number) {
 }
 
 /**
- * Награды — данные мода base (packages/base/data/rewards.json): кредиты за то, что игрок сделал впервые. Каждая
+ * Награды — данные base (packages/base/data/rewards.ts): кредиты за то, что игрок сделал впервые. Каждая
  * выдаётся игроку один раз за всю игру, поэтому повторять действие ради денег бессмысленно. Ключи зданий совпадают с
  * их видами.
  */

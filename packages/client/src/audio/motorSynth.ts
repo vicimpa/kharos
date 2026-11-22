@@ -3,7 +3,7 @@
  * вслед за оборотами. У каждого мотора две петли с одинаковым тактом — холостой ход и под нагрузкой: голос плавно
  * переходит от одной к другой, пока водитель жмёт на газ. Работает без браузера, как и synth.ts.
  */
-import { attack, bandpass, decay, highpass, loop, lowpass, random, render } from './synth'
+import { attack, bandpass, decay, highpass, loop, lowpass, random, render } from './dsp'
 
 /** Сколько секунд длится петля мотора: короче — слышно, что такт повторяется. */
 const LOOP_SECONDS = 2

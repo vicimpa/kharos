@@ -1,7 +1,8 @@
 import type { Entity } from '@kharos/ecs'
 import type { ServerMessage, ViewBox } from '@kharos/protocol'
 import { POSITION, encodeDelta, type Motion, type ShotRecord } from '@kharos/protocol/codec'
-import { pathOf, seenBy, sharedWireOf, type Wired } from '@kharos/protocol/wire'
+import { pathOf, rememberedWire, seenBy, sharedWireOf, type Wired } from '@kharos/protocol/wire'
+import { observeBuildings, type Remembered } from '@kharos/sim-ts/buildMemory'
 import { alliesOf, shownBy, sightingOf, type Sighting, type Sim } from '@kharos/sim-ts'
 import { Armed, Blast, Burst, Doomed, Gate, Glare, Health, Interceptor, Mark, Owner, Path, Player, Scan, Shield, Shot, Silo } from '@kharos/sim-ts/components'
 import { TRACE_CELL, type Trace } from '@kharos/sim-ts/traces'
@@ -71,6 +72,7 @@ const bucketOf = (priority: number) => {
 
 /** Что подключение знает о сущности: какой она ему ушла и когда хост последний раз сверял её с миром. */
 interface Known {
+  owner: number
   /** JSON компонентов по имени — как в Wired; путь — отдельно, он свой у каждого игрока. */
   parts: ReadonlyMap<string, string>
   path?: string
@@ -109,6 +111,8 @@ interface Brief {
 
 /** Кадр изменений мира для одного подключения, пока он собирается. */
 interface Frame {
+  sight?: string
+  traces?: Trace[]
   send: Send
   player: number
   god: boolean
@@ -140,8 +144,11 @@ export interface SendBudget {
 
 /** Всё, что получатель уже знает о сущностях и следах. Полный снимок начинает учёт заново. */
 interface SentWorld {
+  ghosts: Map<number, Remembered>
+  friends: readonly number[]
+  sightRevision?: number
   entities: View
-  traces: Set<number>
+  traces: WeakSet<Trace>
   traceCells?: ReadonlySet<number>
 }
 
@@ -169,8 +176,8 @@ export function createWorldReplication(
   }
 
   /**
-   * Следы, которые подключение видит — они в обзоре его юнитов и зданий прямо сейчас, — а ещё не получало. Новые проверяются каждый тик, все — раз в SWEEP_TICKS:
-   * так находятся старые следы там, куда игрок только что пришёл. Полный обход смотрит не все следы мира, а только
+   * Следы, которые подключение видит и ещё не получало. Новые проверяются каждый тик. При смене обзора и при
+   * повторном обходе отложенного проверяются также старые следы. Полный обход смотрит только
    * ячейки, где игрок видит хоть что-то сейчас или видел при прошлом обходе: в остальных ничего не поменялось.
    * most — сколько следов влезает в бюджет тика: за экраном игрока берётся не больше половины, а что не влезло,
    * найдётся при следующем обходе.
@@ -180,22 +187,28 @@ export function createWorldReplication(
     const known = history.traces
     const found: Trace[] = []
     const near = nearOf(views.get(peer))
-    const sees = sim.vision.seer(peer.player)
+    const editor = peer.mode === 'editor'
+    const sees = editor ? () => true : sim.vision.seer(peer.player)
     const check = (trace: Trace) => {
       const seen = sees(trace.x, trace.y)
-      if (seen && !known.has(trace.id)) {
+      if (seen && !known.has(trace)) {
         if (found.length >= (near(trace.x, trace.y) ? most : most / 2)) return
         found.push(trace)
-        known.add(trace.id)
-      } else if (!seen && known.has(trace.id)) {
+        known.add(trace)
+      } else if (!seen) {
         // Ушёл из обзора — клиент его выбросил, а вернётся в обзор — получит снова.
-        known.delete(trace.id)
+        known.delete(trace)
       }
     }
     // Колею, оставленную на глазах у игрока, клиент кладёт сам: он видит того же юнита, см. traces.ts.
-    for (const trace of sim.traces.fresh()) if (trace.kind === 'track' && sees(trace.x, trace.y)) known.add(trace.id)
-    if (!sweep) {
+    for (const trace of sim.traces.fresh()) if (trace.kind === 'track' && sees(trace.x, trace.y)) known.add(trace)
+    const changed = !editor && sim.options.fog !== false && history.sightRevision !== sim.vision.field(peer.player).changed
+    if (!sweep && !changed) {
       for (const trace of sim.traces.fresh()) check(trace)
+      return found
+    }
+    if (editor) {
+      for (const trace of sim.traces.all()) check(trace)
       return found
     }
     const cells = sim.vision.seenCells(peer.player, TRACE_CELL)
@@ -312,7 +325,7 @@ export function createWorldReplication(
     }
     if (!old) {
       // Сущность, которой в сети нечего показать, клиенту не называется — но помнится, чтобы не собирать её каждый тик.
-      known.set(id, { parts, path, motion, checked: tick, seen: frame.pass, told: !!set || moved || shot, quiet: 0, still: tick })
+      known.set(id, { owner: scanned.sightings[at].owner, parts, path, motion, checked: tick, seen: frame.pass, told: !!set || moved || shot, quiet: 0, still: tick })
       return
     }
     let dropped: string[] | undefined
@@ -323,6 +336,7 @@ export function createWorldReplication(
     if (old.quiet < QUIET_CHECKS && tick - old.checked > sending.waited) sending.waited = tick - old.checked
     old.quiet = set || moved || shot || dropped || LIVELY.some((key) => parts.has(key)) ? 0 : old.quiet + 1
     old.parts = parts
+    old.owner = scanned.sightings[at].owner
     old.path = path
     old.motion = motion
     old.checked = tick
@@ -348,9 +362,18 @@ export function createWorldReplication(
     const { tick, ids, sightings } = scanned
     const { send, player } = peer
     const god = peer.mode === 'editor'
-    const known = sent.get(peer)!.entities
+    const history = sent.get(peer)!
+    const known = history.entities
     const frame: Frame = { send, player, god, known, pass: ++passes, friends: alliesOf(sim, player), set: [], unset: [], remove: [], motions: [], shots: [], queue: [], bucket: BUCKETS - 1, at: 0, queued: 0, bytes: 0, most: Infinity }
     const box = views.get(peer)
+    if (!god && sim.options.fog !== false) {
+      const patch = sim.vision.sightSince(player, history.sightRevision)
+      if (patch) {
+        frame.sight = JSON.stringify(patch)
+        frame.bytes += frame.sight.length
+        history.sightRevision = sim.vision.field(player).changed
+      }
+    }
     const near = nearOf(box)
     const enqueue = (at: number, priority: number) => {
       ;(frame.queue[bucketOf(priority)] ??= []).push(at)
@@ -373,6 +396,12 @@ export function createWorldReplication(
         continue
       }
       old.seen = frame.pass
+      // Новые права действуют в этом кадре, даже если у тихой сущности ещё не подошла очередь.
+      const owner = sightings[at].owner
+      if (old.owner !== owner || history.friends.includes(owner) !== frame.friends.includes(owner)) {
+        check(frame, at)
+        continue
+      }
       const age = tick - old.checked
       // Сверена в этом же тике: мир подключению ушёл сразу при входе.
       if (age <= 0) continue
@@ -405,6 +434,27 @@ export function createWorldReplication(
       frame.remove.push(id)
       frame.bytes += REMOVE_BYTES
     }
+    history.friends = frame.friends
+    const observed = god ? undefined : sim.buildMemory.known.get(player)
+    for (const id of history.ghosts.keys()) {
+      if (known.has(id) || !observed?.has(id)) {
+        frame.remove.push(id)
+        frame.bytes += REMOVE_BYTES
+        history.ghosts.delete(id)
+      }
+    }
+    if (observed) for (const [id, data] of observed) {
+      if (known.has(id) || history.ghosts.get(id) === data) continue
+      // Между двумя пакетами могли пройти несколько тиков с новым наблюдением и повторной потерей обзора.
+      if (history.ghosts.has(id)) {
+        frame.remove.push(id)
+        frame.bytes += REMOVE_BYTES
+      }
+      const record = `[${id},${rememberedWire(data)}]`
+      frame.set.push(record)
+      frame.bytes += record.length + SET_BYTES
+      history.ghosts.set(id, data)
+    }
     return frame
   }
 
@@ -424,8 +474,12 @@ export function createWorldReplication(
   }
 
   /** Кадр, каким он уходит подключению. */
-  const finish = ({ motions, shots, set, unset, remove }: Frame) =>
-    encodeDelta(sim.time.tick, motions, shots, `{"set":[${set.join(',')}],"unset":${JSON.stringify(unset)},"remove":${JSON.stringify(remove)}}`)
+  const finish = ({ motions, shots, set, unset, remove, sight, traces }: Frame) => {
+    const changes = [`"set":[${set.join(',')}]`, `"unset":${JSON.stringify(unset)}`, `"remove":${JSON.stringify(remove)}`]
+    if (sight) changes.push(`"sight":${sight}`)
+    if (traces?.length) changes.push(`"traces":${JSON.stringify(traces)}`)
+    return encodeDelta(sim.time.tick, motions, shots, `{${changes.join(',')}}`)
+  }
 
   /** Первый пакет задаёт параметры мира, затем приходят карта и полный набор видимых сущностей. */
   const snapshot = (peer: Recipient, id?: string, keep = false, cache?: Map<number, number[]>) => {
@@ -436,9 +490,13 @@ export function createWorldReplication(
       step: sim.time.step, id, ...(editor && { editor: true }), ...(keep && { keep: true }),
     } satisfies ServerMessage))
     mapLayers.snapshot(peer)
-    sent.set(peer, { entities: new Map(), traces: new Set() })
+    if (!editor) observeBuildings(sim, player)
+    sent.set(peer, { entities: new Map(), ghosts: new Map(), friends: [], traces: new WeakSet() })
     if (!cache) scan()
-    send(finish(begin(peer, cache)))
+    const frame = begin(peer, cache)
+    const most = (budget?.bytes ?? Infinity) * sim.time.step
+    frame.traces = traces(peer, true, Math.ceil((most * TRACE_SHARE) / TRACE_BYTES))
+    send(finish(frame))
   }
 
   return {
@@ -467,18 +525,13 @@ export function createWorldReplication(
       const cache = new Map<number, number[]>()
       const frames: Frame[] = []
       stateSize = 0
-      const expired = sim.traces.expired()
-      const survey = sweep ? mapLayers.surveyDeposits() : undefined
       /** Сколько байт на подключение в этом тике, см. HostOptions.budget. */
       const most = (budget?.bytes ?? Infinity) * sim.time.step * ticks
       scan()
       for (const peer of peers) {
-        const known = sent.get(peer)!.traces
-        for (const id of expired) known.delete(id)
-        survey?.(peer)
         const found = traces(peer, sweep, Math.ceil((most * TRACE_SHARE) / TRACE_BYTES))
-        if (found.length) peer.send(JSON.stringify({ type: 'traces', traces: found } satisfies ServerMessage))
         const frame = begin(peer, cache, most * FLEETING_SHARE)
+        frame.traces = found
         frame.most = Math.max(most * (1 - TRACE_SHARE), frame.bytes + most * QUEUE_SHARE)
         frames.push(frame)
       }

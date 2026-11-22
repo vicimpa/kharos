@@ -10,6 +10,17 @@
 
 import { WEAPONS, type WeaponType } from '@kharos/sim-ts/weapons'
 import type { Shot } from '@kharos/sim-ts/components'
+import type { Trace } from '@kharos/sim-ts/traces'
+import type { SightPatch } from '@kharos/sim-ts/vision'
+
+/** JSON-часть кадра. Обзор и увиденные следы относятся к тому же тику, что и компоненты. */
+export interface DeltaChanges {
+  set: [number, Record<string, object>][]
+  unset: [number, string[]][]
+  remove: number[]
+  sight?: SightPatch
+  traces?: Trace[]
+}
 
 /** Сколько долей тайла в единице координаты: 1/256 тайла глазу не видна. */
 export const POSITION = 256
@@ -161,7 +172,7 @@ export function decodeDelta(bytes: Uint8Array) {
     shot.life = varint()
     shots.push([id, { Shot: shot }])
   }
-  const rest = JSON.parse(decoder.decode(bytes.subarray(at))) as { set: [number, Record<string, object>][]; unset: [number, string[]][]; remove: number[] }
+  const rest = JSON.parse(decoder.decode(bytes.subarray(at))) as DeltaChanges
   // Выстрел клиенту — тот же set: новая сущность или поменявшийся компонент.
   return { tick, motion, ...rest, set: shots.length ? [...shots, ...rest.set] : rest.set }
 }

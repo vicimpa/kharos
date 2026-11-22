@@ -1,3 +1,6 @@
+export type Color = readonly [number, number, number]
+export const rgb = (color: number): Color => [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255]
+
 /** Сколько тонов в цвете стороны: тёмный, основной и светлый. */
 export const TONES = 3
 

@@ -1,5 +1,6 @@
 import type { Entity } from '@kharos/ecs'
-import { apply, recipientFilter } from './commands'
+import { apply } from './commands'
+import { recipientFilter } from './orderRecipients'
 import type { QueuedOrder } from './playerCommand'
 import { NONE } from './common'
 import { Armed, Builds, Converting, Hauler, Orders, Owner, Path, Tactics } from './components'

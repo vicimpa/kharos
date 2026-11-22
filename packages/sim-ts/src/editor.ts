@@ -5,6 +5,7 @@ import { Attached, Builds, Building, Carrier, Ghost, Turret, Health, Inventory, 
 import { DEPOSIT_CELL, DEPOSIT_SIZE, addDeposit, depositAt, depositsIn, depositNear, dropDeposit, prepareDeposits, reserveLeft, type DepositKind, type DepositSpot } from './deposits'
 import { creditsOf, addCredits } from './economy'
 import { releaseHauler } from './haulers'
+import { recordLandEdit } from './landMemory'
 import { apply, type Command } from './commands'
 import { wrap } from './common'
 import { stopAttack } from './combat'
@@ -51,6 +52,8 @@ export interface Brush {
   shape?: BrushShape
 }
 
+export type EditMode = 'map' | 'game'
+
 /** Тайлы кисти размера size с серединой в тайле (x, y), x и y подряд. */
 export function brushTiles(x: number, y: number, size: number, shape: BrushShape = 'square') {
   const tiles: number[] = []
@@ -66,21 +69,22 @@ export function brushTiles(x: number, y: number, size: number, shape: BrushShape
 }
 
 /**
- * Красит кистью тайлы вокруг (x, y). Правка — сразу правда для всех: игроки не узнают её из тумана, а видят новую
- * карту, как будто мир таким и сгенерирован. Что с новым не стыкуется, стирается: гору, которую кисть задела хоть
+ * Красит кистью тайлы вокруг (x, y). В редакторе сохранений меняется исходная карта, в идущей партии игроки
+ * узнают правку по обзору. Что с новым не стыкуется, стирается: гору, которую кисть задела хоть
  * краем, — целиком, а не обрубком. Месторождения правка не трогает: их клетки взяты до неё.
  */
-export function paint(sim: Sim, x: number, y: number, size: number, brush: Brush) {
-  batchLand(sim.land, () => paintBatch(sim, x, y, size, brush))
+export function paint(sim: Sim, x: number, y: number, size: number, brush: Brush, mode: EditMode = 'map') {
+  batchLand(sim.land, () => paintBatch(sim, x, y, size, brush, mode))
 }
 
-function paintBatch(sim: Sim, x: number, y: number, size: number, brush: Brush) {
+function paintBatch(sim: Sim, x: number, y: number, size: number, brush: Brush, mode: EditMode) {
   const { bounds, land, landMemory } = sim
   const inside = (tileX: number, tileY: number) => tileX >= bounds.left && tileY >= bounds.top && tileX < bounds.right && tileY < bounds.bottom
   const reach = Math.ceil(Math.max(size, MAX_PEAK_RADIUS * 2) / 2) + 5
   prepareDeposits(sim, x - reach, y - reach, x + reach, y + reach)
-  /** Знание игроков о тайле больше не нужно: новое видят все. */
-  const forget = (tileX: number, tileY: number) => {
+  const beforeWrite = (tileX: number, tileY: number) => {
+    if (mode === 'game') return recordLandEdit(sim, tileX, tileY)
+    // В редакторе сохранений тайл становится исходной картой для всех игроков.
     const key = tileKey(tileX, tileY)
     landMemory.original.delete(key)
     for (const known of landMemory.known.values()) known.delete(key)
@@ -93,8 +97,8 @@ function paintBatch(sim: Sim, x: number, y: number, size: number, brush: Brush) 
         if (!inside(tileX, tileY)) continue
         const other = peakOf(land, tileX, tileY)
         if (!other || other.x !== peak.x || other.y !== peak.y) continue
+        beforeWrite(tileX, tileY)
         setTile(land, tileX, tileY, { terrain: Terrain.Rock, biome: tileBytes(land, tileX, tileY)[1], tier: 1, cliff: false })
-        forget(tileX, tileY)
       }
     }
   }
@@ -115,8 +119,8 @@ function paintBatch(sim: Sim, x: number, y: number, size: number, brush: Brush) 
       const other = peakOf(land, footprint[i], footprint[i + 1])
       if (other && Math.hypot(other.x - center.x, other.y - center.y) < Math.hypot(peak.x - center.x, peak.y - center.y)) continue
       const packed = tileBytes(land, footprint[i], footprint[i + 1])[1]
+      beforeWrite(footprint[i], footprint[i + 1])
       setPeakTile(land, footprint[i], footprint[i + 1], brush.biome === undefined ? packed : (brush.biome << 6) | (brush.biome << 4), peak.x, peak.y, peak.radius)
-      forget(footprint[i], footprint[i + 1])
     }
     return
   }
@@ -137,8 +141,8 @@ function paintBatch(sim: Sim, x: number, y: number, size: number, brush: Brush) 
     const tier = brush.tier ?? relief & 3
     const cliff = brush.cliff ?? (relief & CLIFF_BIT) !== 0
     const dunes = brush.dunes ?? (((relief >> DUNE_SHIFT) & 3) as Dunes)
+    beforeWrite(tileX, tileY)
     setTile(land, tileX, tileY, { terrain, biome, tier, cliff, dunes })
-    forget(tileX, tileY)
   }
 }
 

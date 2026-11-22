@@ -12,6 +12,8 @@ import { Beam, Burst, Converting, Deploys, Drop, Orders, SAVED, Scan } from '@kh
 import { turretsOf } from '@kharos/sim-ts/turrets'
 import { connectAll } from '@kharos/sim-ts/piping'
 import { rememberedWire, wireOf } from '@kharos/protocol/wire'
+import { createBuildMemory } from '@kharos/sim-ts/buildMemory'
+import { offerAlliance, exitAlliance } from '@kharos/sim-ts/allies'
 import { World, type Entity } from '@kharos/ecs'
 import { placeBuilding } from '@kharos/sim-ts/buildings'
 import { spawnUnit } from '@kharos/sim-ts/units'
@@ -358,7 +360,7 @@ test('чужое здание, ушедшее в туман, остаётся п
   expect(first.sim.world.has(yard, Building)).toBe(true)
   expect(first.sim.world.has(yard, Ghost)).toBe(false)
 
-  // Юниты ушли — хост здание больше не шлёт, а клиент его помнит.
+  // Юниты ушли — хост заменяет живое здание последним наблюдением.
   shift(-60)
   settle()
   expect(first.sim.world.has(yard, Ghost)).toBe(true)
@@ -372,9 +374,9 @@ test('чужое здание, ушедшее в туман, остаётся п
   expect(first.sim.world.alive(yard)).toBe(false)
 })
 
-test('хост забывает призрак, когда место снова на виду, а здание стоит', () => {
+test('новая разведка заменяет призрак актуальным состоянием стоящего здания', () => {
   const host = createHost(createSim({ generator: DEFAULT_CONFIG, size: 256 }))
-  join(host)
+  const first = join(host)
   join(host)
   host.advance(STEP)
   const eyes = unitsOf(host.sim, 1).map((entity) => host.sim.world.get(entity, Position)!)
@@ -383,16 +385,57 @@ test('хост забывает призрак, когда место снова
   const yard = placeBuilding(host.sim.world, 'khariteVault', Math.floor(x) + 2, Math.floor(y), 2)
   const settle = () => {
     for (let i = 0; i < 8; i++) host.advance(STEP)
+    first.sim.advance(0)
   }
-  const remembers = () => host.sim.buildMemory.known.get(1)?.has(yard) ?? false
   settle()
-  expect(remembers()).toBe(false)
+  expect(first.sim.world.has(yard, Ghost)).toBe(false)
   shift(-60)
   settle()
-  expect(remembers()).toBe(true)
+  expect(first.sim.world.has(yard, Ghost)).toBe(true)
+  host.sim.world.set(yard, Building, { level: 2 })
+  settle()
+  expect(first.sim.world.get(yard, Building)?.level).toBe(1)
   shift(60)
   settle()
-  expect(remembers()).toBe(false)
+  expect(first.sim.world.has(yard, Ghost)).toBe(false)
+  expect(first.sim.world.get(yard, Building)?.level).toBe(2)
+})
+
+test('после выхода из союза скрытое изменение и уничтожение сохраняют прежнее наблюдение для обеих вкладок', () => {
+  const host = createHost(createSim({ generator: DEFAULT_CONFIG, size: 256 }))
+  const first = join(host)
+  const second = join(host)
+  const positionOf = (player: number) => host.sim.world.get(unitsOf(host.sim, player)[0], Position)!
+  const { x, y } = positionOf(2)
+  const near = positionOf(1)
+  const live = placeBuilding(host.sim.world, 'khariteVault', Math.floor(near.x), Math.floor(near.y), 2)
+  const far = placeBuilding(host.sim.world, 'khariteVault', Math.floor(x), Math.floor(y), 2)
+  const lost = placeBuilding(host.sim.world, 'khariteVault', Math.floor(x) + 2, Math.floor(y), 2)
+  offerAlliance(host.sim, 1, 2)
+  offerAlliance(host.sim, 2, 1)
+  for (let i = 0; i < 16; i++) host.advance(STEP)
+  first.sim.advance(0)
+  expect(first.sim.world.has(far, Inventory)).toBe(true)
+  expect(first.sim.world.has(live, Inventory)).toBe(true)
+  exitAlliance(host.sim, 1)
+  host.sim.world.set(far, Building, { level: 3 })
+  host.sim.world.destroy(lost)
+  host.advance(STEP)
+  const rejoined = join(host, first.id)
+  for (const { sim } of [first, rejoined]) {
+    sim.advance(0)
+    expect(sim.world.get(far, Building)?.level).toBe(1)
+    expect(sim.world.has(far, Ghost)).toBe(true)
+    expect(sim.world.has(lost, Ghost)).toBe(true)
+    expect(sim.world.has(far, Inventory)).toBe(false)
+    expect(sim.world.has(live, Inventory)).toBe(false)
+    expect(sim.world.has(live, Ghost)).toBe(false)
+    expect(sim.world.has(live, Building)).toBe(true)
+  }
+  // Владелец получает изменение уровня с обычной частотой сверки спокойного здания.
+  for (let i = 0; i < 20; i++) host.advance(STEP)
+  second.sim.advance(0)
+  expect(second.sim.world.get(far, Building)?.level).toBe(3)
 })
 
 test('вернувшийся игрок видит призраками чужие здания, разведанные раньше, — и после перезапуска сервера', () => {
@@ -579,13 +622,14 @@ test('реплика и память о здании показывают тол
   const futureLink = { ...link, nextTarget: 42 }
   const entity = world.spawn(Owner({ player: 1 }), Building(), Health(), Beam({ links: [futureLink] }))
   Object.assign(world.get(entity, Health)!, { nextRepair: 42 })
-  const memory = JSON.stringify({ Owner: world.get(entity, Owner), Building: world.get(entity, Building), Health: world.get(entity, Health), Beam: world.get(entity, Beam) })
+  const legacy = JSON.stringify({ Position: { x: 8, y: 1 }, Owner: world.get(entity, Owner), Building: world.get(entity, Building), Health: world.get(entity, Health), Beam: world.get(entity, Beam) })
   const live = Object.fromEntries([...wireOf(world, entity, 2, 0).parts].map(([key, json]) => [key, JSON.parse(json)]))
-  for (const seen of [live, rememberedWire(memory, 2, [], 0)]) {
-    expect(seen.Health).toEqual({ value: 1, max: 1, repairable: true, regen: 0 })
-    expect(seen.Beam).toMatchObject({ links: [link] })
-    expect(seen.Beam).not.toHaveProperty('links.0.nextTarget')
-  }
+  expect(live.Health).toEqual({ value: 1, max: 1, repairable: true, regen: 0 })
+  expect(live.Beam).toMatchObject({ links: [link] })
+  expect(live.Beam).not.toHaveProperty('links.0.nextTarget')
+  const memory = createBuildMemory({ shapes: [legacy], known: { 2: [entity, 0] } })
+  const ghost = JSON.parse(rememberedWire(memory.known.get(2)!.get(entity)!))
+  expect(ghost).toEqual({ Ghost: {}, Position: { x: 8, y: 1 }, Owner: { player: 1 }, Building: world.get(entity, Building), Health: { value: 1, max: 1 } })
 })
 
 test('противник видит место начавшегося развёртывания и содержимое ящика', () => {

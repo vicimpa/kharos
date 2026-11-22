@@ -1,0 +1,27 @@
+import type { Resource } from './resources'
+
+/**
+ * Рецепт изделия: что уходит на одну сборку и сколько штук она даёт. Нормы нет: цех собирает, пока готовому есть
+ * куда лечь, — хранилища не бесконечны, а лишний цех игрок выключает сам.
+ */
+export interface ProductSpec {
+  recipe: Partial<Record<Resource, number>>
+  yield: number
+  /** Пояснение к записи для того, кто правит данные; игре не нужно. */
+  about?: string
+}
+
+const definitions = {
+  blocks: { recipe: { metal: 2, silicon: 1 }, yield: 1 },
+  ammo: { recipe: { metal: 1 }, yield: 10 },
+  parts: { recipe: { silicon: 2, kharite: 1 }, yield: 1 },
+  rods: {
+    about: 'Топливные стержни — реактору и боеголовке (§9 п. 4 design.md): второй слой, как и сам уран.',
+    recipe: { uranium: 2, metal: 1 },
+    yield: 1,
+  },
+} satisfies Record<string, ProductSpec>
+
+export type Product = keyof typeof definitions
+
+export const PRODUCT_SPECS: typeof definitions & Record<Product, ProductSpec> = definitions

@@ -1,11 +1,3 @@
-/**
- * Языки интерфейса. Словарь языка — JSON рядом (ru.json, en.json, …): вложенные разделы со строками, в строке
- * подстановки в фигурных скобках — «{name}», а «{name:lower}» — строчными; нужны ли строчные, язык решает сам
- * (в немецком существительные остаются с заглавной). Словарь не лежит в сборке, а догружается:
- * нужен только выбранный язык. Пока он не загружен, t отдаёт сам ключ, поэтому страница, сервер и тесты первым делом
- * ждут loadLang. Русский словарь — исходный: по нему выводится тип ключей, а остальные обязаны повторить каждую его
- * строку и её подстановки — это проверяет tests/i18n.test.ts.
- */
 const languages = [
   { lang: 'ru', name: 'Русский', load: () => import('./ru.json') },
   { lang: 'en', name: 'English', load: () => import('./en.json') },
@@ -22,10 +14,12 @@ export type Lang = typeof languages[number]['lang']
 export const LANGS: readonly { lang: Lang; name: string }[] = languages
 
 type Dict = typeof import('./ru.json')
-type Paths<T, P extends string = ''> = { [K in keyof T & string]: T[K] extends string ? `${P}${K}` : Paths<T[K], `${P}${K}.`> }[keyof T & string]
+type Paths<T, Prefix extends string = ''> = {
+  [K in keyof T & string]: T[K] extends string ? `${Prefix}${K}` : Paths<T[K], `${Prefix}${K}.`>
+}[keyof T & string]
+
 /** Ключ строки: путь в словаре через точку, «menu.title». */
 export type Key = Paths<Dict>
-/** Что подставить в строку вместо «{name}». */
 export type Params = Record<string, string | number>
 
 const LANG_KEY = 'kharos.lang'
@@ -39,7 +33,6 @@ const page = globalThis as {
 export const isLang = (value: unknown): value is Lang => languages.some(entry => entry.lang === value)
 
 let current: Lang = 'ru'
-/** Строки текущего языка по ключу. */
 let strings = new Map<string, string>()
 
 const flatten = (dict: object, prefix = '', out = new Map<string, string>()) => {
@@ -67,7 +60,6 @@ export function preferredLang(): Lang {
 
 export const currentLang = () => current
 
-/** Загружает словарь языка и делает его текущим. */
 export async function loadLang(lang: Lang): Promise<void> {
   const entry = languages.find(entry => entry.lang === lang)
   if (!entry) throw new RangeError(`Неизвестный язык: ${lang}`)
@@ -102,10 +94,7 @@ export function t(key: Key, params?: Params): string {
   return text.replace(PLACEHOLDER, (whole, name: string, modifier?: string) => (name in params ? String(substitute(params[name], modifier)) : whole))
 }
 
-/**
- * Строка словаря, в которую подставляется не только текст: куски строки вперемешку с тем, что передано, — значками
- * грузов. Интерфейс кладёт результат в разметку как есть.
- */
+/** Подстановки могут содержать виджеты, например значки грузов. */
 export function rich<N>(key: Key, params: Record<string, string | number | N>): (string | N)[] {
   const text = strings.get(key) ?? key
   const parts: (string | N)[] = []
@@ -122,12 +111,9 @@ export function rich<N>(key: Key, params: Record<string, string | number | N>): 
   return parts
 }
 
-type HostKey = Key extends infer K ? (K extends `host.${infer Id}` ? Id : never) : never
+type HostKey = keyof Dict['host']
 
-/**
- * Сообщение хоста, которое каждый игрок читает на своём языке: по сети идёт ключ раздела host словаря и подстановки,
- * а не готовый текст.
- */
+/** Сообщение передаётся по ключу, чтобы каждый клиент показал его на своём языке. */
 export type HostText = readonly [id: string, params?: Params]
 /** Текст по сети: готовый — то, что написал человек, — или сообщение хоста. */
 export type Text = string | HostText
@@ -147,7 +133,6 @@ export const commandHelp = (name: string, fallback: string) => {
   return hasText(key) ? t(key) : fallback
 }
 
-/** Текст сообщения, пришедшего по сети, на текущем языке. */
 export function textOf(text: Text): string {
   if (typeof text === 'string') return text
   const [id, params = {}] = text

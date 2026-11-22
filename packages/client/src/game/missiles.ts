@@ -64,3 +64,13 @@ export function chaserAt(chaser: Chase, clock: number) {
     lift: chaser.lift * (1 - (1 - share) ** 2),
   }
 }
+
+// Высота зависит от оставшегося пути, поскольку самонаводящаяся ракета может сменить курс.
+const ROCKET_ARC = 0.3
+
+export function rocketLift(shot: Pick<Flight, 'fromX' | 'fromY' | 'toX' | 'toY'>, x: number, y: number) {
+  const flown = Math.hypot(x - shot.fromX, y - shot.fromY)
+  const left = Math.hypot(shot.toX - x, shot.toY - y)
+  const reach = flown + left
+  return reach ? Math.sin(Math.PI * (flown / reach)) * reach * ROCKET_ARC : 0
+}

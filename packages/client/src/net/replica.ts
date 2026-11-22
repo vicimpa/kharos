@@ -6,7 +6,7 @@ import { inflate } from '@kharos/protocol/save'
 import { createDeposits, loadDeposits } from '@kharos/sim-ts/deposits'
 import { createLandMemory } from '@kharos/sim-ts/landMemory'
 import { DEFAULT_RULES, boundsOf, type Command, type Sim } from '@kharos/sim-ts'
-import { BUILDINGS, createOccupancy, type BuildingType } from '@kharos/sim-ts/buildings'
+import { createOccupancy } from '@kharos/sim-ts/buildings'
 import { createPaving, loadPaving, savePaving } from '@kharos/sim-ts/paved'
 import { createPaveMemory } from '@kharos/sim-ts/paveMemory'
 import { createBuildMemory } from '@kharos/sim-ts/buildMemory'
@@ -20,18 +20,17 @@ import { SAVE_VERSION, type SimSave } from '@kharos/sim-ts/sim'
 import type { ChatLine, ClientMessage, PlayerInfo, PlayerView, ServerMessage, ViewBox } from '@kharos/protocol'
 import { t, textOf } from '@kharos/i18n'
 
-/** Из чего собираются призраки: сохраняемое и метка призрака. */
-const REMEMBERED = [...SAVED, Ghost]
 /**
  * Поля компонентов, которые приходят не в нём самом: поворот юнита — движением, см. codec.ts; прошлое место копия
  * помнит сама; возраст выстрела и взрыва считает по тику рождения, см. wire.ts.
  */
 const KEPT: Record<string, string[]> = { Unit: ['facing', 'prevX', 'prevY', 'prevFacing'], Shot: ['prevX', 'prevY', 'age'], Blast: ['age'] }
 /** Компоненты, которые присылает хост, по имени. */
-const BY_KEY = new Map<string, Component>(SAVED.map((component) => [component.key, component]))
+const BY_KEY = new Map<string, Component>([...SAVED, Ghost].map((component) => [component.key, component]))
 
 type Welcome = Extract<ServerMessage, { type: 'welcome' }>
 type Delta = Extract<ServerMessage, { type: 'delta' }>
+type MapLayer = Extract<ServerMessage, { type: 'tiles' | 'paving' | 'deposits' }>
 const initialTime = (step: number): Time => ({ tick: 0, step, elapsed: 0, delta: 0, alpha: 0 })
 
 /** Дольше скольких тиков копия юнита к присланному месту не ведёт: секунда отставания — уже заметно. */
@@ -83,8 +82,7 @@ export function createReplica(welcome: Welcome, send: (text: string) => void, cl
   const deferred: [Entity, { x: number; y: number }][] = []
   /** Пришедшие изменения мира, ещё не применённые: применяются все и по порядку. */
   let pending: Delta[] = []
-  /** Что хост прислал и что игрок сейчас видит: сущность целиком, как её собрали из изменений. */
-  const mirror = new Map<number, Record<string, object>>()
+  const pendingLayers = new Map<number, MapLayer[]>()
   /**
    * Юниты, которых хост шлёт не каждый тик (см. очередь рассылки в host.ts): куда каждый едет и сколько тиков ему
    * осталось. Место приходит раз в несколько тиков вместе со сроком — сколько тиков оно набегало; копия ведёт юнита
@@ -95,23 +93,20 @@ export function createReplica(welcome: Welcome, send: (text: string) => void, cl
   let failure: string | null = null
   let destroyed = false
   let player = welcome.player
-  /** Чужие здания и месторождения, увиденные раньше: какими их видели последний раз. */
-  const memory = new Map<number, Record<string, object>>()
-  /** Снесено ли запомненное: его место сейчас в обзоре, а хост его не прислал. */
-  const gone = (data: Record<string, object>) => {
-    const at = data.Position as { x: number; y: number } | undefined
-    if (!at) return true
-    const type = (data.Building as { type: BuildingType } | undefined)?.type
-    const { width, height } = type ? BUILDINGS[type] : { width: 1, height: 1 }
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (replica.vision.sees(player, at.x + x, at.y + y)) return true
-    return false
-  }
 
   const occupancy = createOccupancy(world)
   const paving = createPaving(world)
   const deposits = createDeposits(undefined, true)
   /** Правки, полученные до карты. Каждый мир ждёт свою распаковку. */
   let pendingLand: { edits: number[][]; error?: string } | null = { edits: [] }
+  const applyLayer = (message: MapLayer) => {
+    if (message.type === 'deposits') loadDeposits(deposits, message.deposits)
+    else if (message.type === 'paving') {
+      if (message.reset) paving.clear()
+      loadPaving(paving, message.tiles)
+    } else if (pendingLand) pendingLand.edits.push(message.edits)
+    else applyEdits(replica.land, message.edits)
+  }
   const receiveLand = async (data: Uint8Array) => {
     const request = pendingLand
     if (!request) return
@@ -130,7 +125,7 @@ export function createReplica(welcome: Welcome, send: (text: string) => void, cl
   const worldFrom = ({ options, step, player, editor, keep }: Welcome) => {
     const bounds = boundsOf(options.size, options.height)
     const tick = () => time.tick
-    const vision = createVision(world, bounds, tick, options.fog !== false)
+    const vision = createVision(world, bounds, tick, options.fog !== false, 'replica')
     const traces = createReceivedTraces(world, tick, step, (x, y) => vision.sees(player, x, y))
     loadDeposits(deposits, { cells: [], spots: [] })
     deposits.pending = true
@@ -143,35 +138,32 @@ export function createReplica(welcome: Welcome, send: (text: string) => void, cl
     player = next.player
     Object.assign(replica, worldFrom(next))
     replica.views = []
-    memory.clear()
     paving.clear()
     pendingLand = { edits: [] }
     world.clear()
     world.flush()
-    mirror.clear()
     glides.clear()
     Object.assign(time, initialTime(next.step))
     pending = []
+    pendingLayers.clear()
   }
 
   /** Накладывает изменения на мир на месте: незатронутые сущности и их наблюдатели не трогаются. */
-  const apply = ({ set, unset, remove, motion }: Delta) => {
+  const apply = ({ set, unset, remove, motion, sight, traces }: Delta, before: Map<Entity, [number, number, number]>) => {
+    if (sight) replica.vision.receiveSight(player, sight)
+    if (traces) replica.traces.receive(traces)
     for (const id of remove) {
-      mirror.delete(id)
-      // Запомненное здание остаётся и станет призраком, остальное исчезает.
-      if (!memory.has(id)) world.destroy(id as Entity)
+      const entity = id as Entity
+      world.destroy(entity)
+      glides.delete(entity)
+      before.delete(entity)
     }
     for (const [id, data] of set) {
       const entity = id as Entity
-      let entry = mirror.get(id)
-      if (!entry) {
-        // Новая для игрока сущность приходит целиком — в том числе вместо своего призрака.
-        world.destroy(entity)
-        entry = { ...data }
-        mirror.set(id, entry)
+      if (!world.alive(entity)) {
+        // При потере и восстановлении обзора хост заменяет снимок здания целиком.
         world.insert(id, data, BY_KEY)
       } else {
-        Object.assign(entry, data)
         for (const key in data) {
           const component = BY_KEY.get(key)
           if (!component) continue
@@ -187,8 +179,6 @@ export function createReplica(welcome: Welcome, send: (text: string) => void, cl
           world.set(entity, component, patch)
         }
       }
-      const owner = (entry.Owner as { player: number } | undefined)?.player
-      if (('Building' in entry || 'Deposit' in entry) && owner !== player) memory.set(id, entry)
     }
     // Движение — после set: новая сущность к этому времени уже есть.
     for (let i = 0; i < motion.length; i += MOTION_FIELDS) {
@@ -199,10 +189,6 @@ export function createReplica(welcome: Welcome, send: (text: string) => void, cl
       const facing = motion[i + 3]
       const span = motion[i + 4]
       if (!world.alive(entity)) world.insert(id, {}, BY_KEY)
-      let entry = mirror.get(id)
-      if (!entry) mirror.set(id, (entry = {}))
-      entry.Position = { x, y }
-      if (!Number.isNaN(facing) && entry.Unit) entry.Unit = { ...entry.Unit, facing }
       // Юнит, которого хост придержал на несколько тиков, едет к новому месту столько же, а не прыгает, см. glides.
       if (span > 1 && world.has(entity, Position) && world.has(entity, Unit)) {
         glides.set(entity, { x, y, facing, left: Math.min(span, GLIDE_MOST) })
@@ -214,9 +200,7 @@ export function createReplica(welcome: Welcome, send: (text: string) => void, cl
       if (!Number.isNaN(facing) && world.has(entity, Unit)) world.set(entity, Unit, { facing })
     }
     for (const [id, keys] of unset) {
-      const entry = mirror.get(id)
       for (const key of keys) {
-        if (entry) delete entry[key]
         const component = BY_KEY.get(key)
         if (component) world.remove(id as Entity, component)
       }
@@ -241,7 +225,7 @@ export function createReplica(welcome: Welcome, send: (text: string) => void, cl
     occupancy,
     paving,
     paveMemory: createPaveMemory(),
-    // Чужие здания клиент помнит сам, см. memory; что он видел до входа, присылает хост.
+    // Здания вне обзора приходят с меткой Ghost через ту же дельту, что и видимые.
     buildMemory: createBuildMemory(),
     time,
     respawn() {
@@ -278,7 +262,14 @@ export function createReplica(welcome: Welcome, send: (text: string) => void, cl
       for (const [entity, position, unit] of world.query(Position, Unit)) before.set(entity, [position.x, position.y, unit.facing])
       for (const [entity, position, turret] of world.query(Position, Turret)) before.set(entity, [position.x, position.y, turret.angle])
       for (const [entity, position] of world.query(Position, Shot)) before.set(entity, [position.x, position.y, 0])
-      for (const delta of pending) apply(delta)
+      for (const delta of pending) {
+        const layers = pendingLayers.get(delta.tick)
+        if (layers) {
+          for (const layer of layers) applyLayer(layer)
+          pendingLayers.delete(delta.tick)
+        }
+        apply(delta, before)
+      }
       for (const [entity, glide] of glides) {
         const position = world.get(entity, Position)
         const unit = world.get(entity, Unit)
@@ -337,19 +328,6 @@ export function createReplica(welcome: Welcome, send: (text: string) => void, cl
       }
       world.flush()
       time.tick = last.tick
-      // Чужое здание, ушедшее в туман, остаётся на карте призраком, пока его место не окажется в обзоре.
-      for (const [id, data] of memory) {
-        if (mirror.has(id)) continue
-        const entity = id as Entity
-        if (gone(data)) {
-          memory.delete(id)
-          world.destroy(entity)
-        } else if (!world.has(entity, Ghost)) {
-          if (world.alive(entity)) world.add(entity, Ghost)
-          else world.insert(id, { ...data, Ghost: {} }, REMEMBERED)
-        }
-      }
-      world.flush()
       replica.traces.update()
       time.elapsed = time.tick * time.step
       time.alpha = 0
@@ -370,9 +348,6 @@ export function createReplica(welcome: Welcome, send: (text: string) => void, cl
       if (destroyed) return
       if (message.type === 'delta') pending.push(message)
       else if (message.type === 'explored') replica.vision.explore(player, message.map)
-      // Виденное до входа: призраками станет в advance, как ушедшее в туман при нас.
-      else if (message.type === 'remembered') for (const [id, data] of message.buildings) memory.set(id, data)
-      else if (message.type === 'traces') replica.traces.receive(message.traces)
       else if (message.type === 'players') replica.players = message.players
       else if (message.type === 'views') replica.views = message.views
       else if (message.type === 'commands') {
@@ -383,14 +358,13 @@ export function createReplica(welcome: Welcome, send: (text: string) => void, cl
         replica.chat = [...replica.chat, ...message.lines.map((line) => ({ ...line, at }))].slice(-CHAT_KEPT)
       }
       else if (message.type === 'land') void receiveLand(message.data)
-      else if (message.type === 'deposits') loadDeposits(replica.deposits, message.deposits)
-      else if (message.type === 'paving') {
-        if (message.reset) paving.clear()
-        loadPaving(paving, message.tiles)
-      }
-      else if (message.type === 'tiles') {
-        if (pendingLand) pendingLand.edits.push(message.edits)
-        else applyEdits(replica.land, message.edits)
+      else if (message.type === 'deposits' || message.type === 'paving' || message.type === 'tiles') {
+        if (message.tick === undefined || message.tick <= time.tick) applyLayer(message)
+        else {
+          const layers = pendingLayers.get(message.tick)
+          if (layers) layers.push(message)
+          else pendingLayers.set(message.tick, [message])
+        }
       }
       else if (message.type === 'refused') replica.fail(textOf(message.reason))
       else {

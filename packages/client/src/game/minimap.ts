@@ -1,5 +1,5 @@
 import { biomeAt, sampleLand, terrainAt, type Land } from '@kharos/shared/terrain'
-import { BUILDINGS, Building, DEPOSIT_CELL, Mark, Missile, Owner, Position, Site, Unit, alliesOf, buildingSpec, depositsIn, type Sim } from '@kharos/sim-ts'
+import { BUILDINGS, Building, DEPOSIT_CELL, DEPOSIT_SIZE, Ghost, Mark, Missile, Owner, Position, Site, Unit, alliesOf, buildingSpec, depositsIn, type Sim } from '@kharos/sim-ts'
 import { missileAt } from './missiles'
 import { ALERT_SECONDS } from './alerts'
 import { cssColor } from './resourceColors'
@@ -83,7 +83,7 @@ export function createMinimap(scene: Scene) {
       }
     }
     for (const spots of sim.deposits.cells.values()) {
-      for (const spot of spots) deposits.push({ x: spot.x + 1, y: spot.y + 1, color: cssColor(spot.kind) })
+      for (const spot of spots) deposits.push({ x: spot.x, y: spot.y, color: cssColor(spot.kind) })
     }
   }
 
@@ -149,9 +149,9 @@ export function createMinimap(scene: Scene) {
       context.drawImage(canvas!, 0, 0)
 
       for (const { x, y, color } of deposits) {
-        if (!scene.sim.vision.explored(scene.player, x, y)) continue
+        if (!scene.sim.vision.exploredIn(scene.player, x, y, DEPOSIT_SIZE, DEPOSIT_SIZE)) continue
         context.fillStyle = color
-        context.fillRect(toX(x) - dot / 2, toY(y) - dot / 2, dot, dot)
+        context.fillRect(toX(x + DEPOSIT_SIZE / 2) - dot / 2, toY(y + DEPOSIT_SIZE / 2) - dot / 2, dot, dot)
       }
       // Туман: как на карте, только пиксель — несколько тайлов.
       const field = scene.sim.vision.field(scene.player)
@@ -185,7 +185,9 @@ export function createMinimap(scene: Scene) {
         if (type !== undefined) {
           const spec = buildingSpec(type)
           context.fillStyle = colorOf(owner.player)
+          context.globalAlpha = world.has(entity, Ghost) ? 1 - FOG_ALPHA[1] / 255 : 1
           context.fillRect(toX(position.x), toY(position.y), Math.max(dot, spec.width * scale), Math.max(dot, spec.height * scale))
+          context.globalAlpha = 1
         } else if (world.has(entity, Unit)) {
           context.fillStyle = colorOf(owner.player)
           context.fillRect(toX(position.x) - dot / 2, toY(position.y) - dot / 2, dot, dot)

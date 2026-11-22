@@ -4,7 +4,7 @@ import { Camera } from '@kharos/client/game/camera'
 import type { ChatLine } from '@kharos/protocol'
 import { createWorldSounds } from '@kharos/client/game/worldSounds'
 import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
-import { Building, Glare, Off, Owner, Position, Shield, Site, Trade, createSim } from '@kharos/sim-ts'
+import { Building, Ghost, Glare, Off, Owner, Position, Shield, Site, Trade, createSim } from '@kharos/sim-ts'
 import { Gate } from '@kharos/sim-ts/components'
 import { placeBuilding } from '@kharos/sim-ts/buildings'
 
@@ -40,6 +40,24 @@ test('стройка: стучит, пока движется, и звенит, 
   expect(played).toContain('built')
   for (let i = 0; i < 10; i++) update()
   expect(loops.get('construct')).toBe(0)
+})
+
+test('замена видимого здания разведанным снимком останавливает стройку без звука окончания работы', () => {
+  const { sim, played, loops, update } = setup()
+  const entity = placeBuilding(sim.world, 'generator', 2, 2, 2)
+  sim.world.add(entity, Site({ type: 'generator', progress: 10 }))
+  sim.world.add(entity, Off())
+  update()
+  sim.world.set(entity, Site, { progress: 12 })
+  update()
+  expect(loops.get('construct')).toBeGreaterThan(0)
+  sim.world.add(entity, Ghost())
+  sim.world.remove(entity, Off)
+  update()
+  expect(loops.get('construct')).toBe(0)
+  sim.world.destroy(entity)
+  update()
+  expect(played).toEqual([])
 })
 
 test('ворота лязгают, щит звенит от удара, гаснет и поднимается', () => {

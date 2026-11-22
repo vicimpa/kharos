@@ -1,4 +1,5 @@
 import type { Entity, World } from '@kharos/ecs'
+import { layers } from '@kharos/base/layers'
 import { tileKey } from '@kharos/shared/terrain'
 import { Owner, Position, Unit } from './components'
 import { flies, type UnitType } from './unitTypes'
@@ -36,7 +37,7 @@ const EXPIRE_EVERY = 1
  */
 const DENSITY: Partial<Record<TraceKind, number>> = { track: 2, scar: 2, burn: 2 }
 /** Сторона ячейки, по которым разложены следы, в тайлах: хост проверяет только ячейки, которые игрок видит. */
-export const TRACE_CELL = 16
+export const TRACE_CELL = layers.traces.cell
 /** Ячейка следов, в которой лежит точка. */
 const traceCell = (x: number, y: number) => tileKey(Math.floor(x / TRACE_CELL), Math.floor(y / TRACE_CELL))
 
@@ -77,8 +78,6 @@ export interface Traces {
   fresh(): readonly Trace[]
   /** Живые следы в ячейке cell, см. traceCell. */
   inCell(cell: number): readonly Trace[]
-  /** Номера следов, убранных в последнем тике: срок вышел. */
-  expired(): readonly number[]
   /** Конец тика: точки пути юнитов, истёкшие следы. */
   update(): void
   /**
@@ -94,7 +93,6 @@ export function createTraces(world: World, tick: () => number, step: number): Tr
   let fresh: Trace[] = []
   /** Оставленные с конца прошлого тика: в конце этого они станут fresh. */
   let pending: Trace[] = []
-  let expired: number[] = []
   let sinceExpire = 0
   let next = 1
   const walk = createWalkers(world)
@@ -122,7 +120,6 @@ export function createTraces(world: World, tick: () => number, step: number): Tr
       return { traces: list.slice(from), cursor: next - 1 }
     },
     fresh: () => fresh,
-    expired: () => expired,
     update() {
       walk((track) => traces.add(track))
 
@@ -130,7 +127,6 @@ export function createTraces(world: World, tick: () => number, step: number): Tr
       pending = []
 
       // Истёкшие убираются раз в EXPIRE_EVERY: сроки у видов разные, и список приходится просматривать целиком.
-      expired = []
       sinceExpire += step
       if (sinceExpire < EXPIRE_EVERY) return
       sinceExpire = 0
@@ -138,7 +134,6 @@ export function createTraces(world: World, tick: () => number, step: number): Tr
       const alive = (trace: Trace) => (now - trace.tick) * step < TRACE_LIFE[trace.kind]
       list = list.filter((trace) => {
         if (alive(trace)) return true
-        expired.push(trace.id)
         density.release(trace)
         return false
       })
@@ -193,6 +188,7 @@ export function createReceivedTraces(world: World, tick: () => number, step: num
   let fresh: Trace[] = []
   /** Пришедшие от хоста после прошлого update: в update они станут fresh вместе со своими. */
   let incoming: Trace[] = []
+  const received = new Set<number>()
   let own = 0
   const walk = createWalkers(world)
   // Предел плотности — и для колеи, которую клиент кладёт сам: в толпе её столько же, сколько у хоста.
@@ -204,26 +200,32 @@ export function createReceivedTraces(world: World, tick: () => number, step: num
     all: () => list.map(({ trace }) => trace),
     fresh: () => fresh,
     inCell: (cell) => list.filter(({ trace }) => traceCell(trace.x, trace.y) === cell).map(({ trace }) => trace),
-    expired: () => [],
     receive(traces) {
-      incoming.push(...traces)
-      for (const trace of traces) list.push({ trace, seq: ++seq })
+      for (const trace of traces) incoming.push(trace)
     },
     update() {
       const now = tick()
-      fresh = incoming
+      const visible = (trace: Trace) => sees(trace.x, trace.y) && (now - trace.tick) * step < TRACE_LIFE[trace.kind]
+      fresh = []
+      for (const trace of incoming) {
+        if (received.has(trace.id) || !visible(trace)) continue
+        fresh.push(trace)
+        list.push({ trace, seq: ++seq })
+        received.add(trace.id)
+      }
       incoming = []
       walk((track) => {
-        if (!density.take(track)) return
+        if (!sees(track.x, track.y) || !density.take(track)) return
         const trace = { ...track, id: -++own, tick: now } as Trace
         fresh.push(trace)
         list.push({ trace, seq: ++seq })
       })
       // Ушедшее из обзора клиент не хранит: о следах он знает только там, где видит сейчас.
       list = list.filter(({ trace }) => {
-        if (sees(trace.x, trace.y) && (now - trace.tick) * step < TRACE_LIFE[trace.kind]) return true
+        if (visible(trace)) return true
         // Место держат только свои: пришедшие от хоста он уже отмерил.
         if (trace.id < 0) density.release(trace)
+        else received.delete(trace.id)
         return false
       })
     },

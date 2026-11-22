@@ -1,4 +1,5 @@
 import type { Component, Entity, World } from '@kharos/ecs'
+import type { Remembered } from '@kharos/sim-ts/buildMemory'
 import {
   Accumulator, Armed, Assembly, Attached, Batch, Beam, Blast, Building, Builds, Busy, Carrier, Chaser, Converting,
   Deploys, Deposit, Dig, Doomed, Drop, Fetch, Gate, Glare, Hauler, Health, Interceptor, Inventory, Magazine,
@@ -154,24 +155,9 @@ export function sharedWireOf(world: World, entity: Entity, tick: number): Wired 
   return { parts, owner, drop: world.has(entity, Drop), motion: motionOf(world, entity) }
 }
 
-/**
- * Запомненное здание (JSON его компонентов, см. Remembered.parts в buildMemory.ts), каким его собрал бы из сети клиент игрока viewer:
- * чужое — без того, что знает только хозяин, см. seenBy; союзное — целиком. Место идёт тут же, а не движением.
- */
-export function rememberedWire(remembered: string, viewer: number, friends: readonly number[], tick: number): Record<string, object> {
-  const data = JSON.parse(remembered) as Record<string, object>
-  const parts = new Map<string, string>()
-  for (const { component, select } of transmitted) {
-    const value = data[component.key]
-    if (value === undefined) continue
-    parts.set(component.key, JSON.stringify(select ? select(value, tick) : value, round))
-  }
-  const owner = (data[Owner.key] as { player: number } | undefined)?.player
-  const wired: Wired = { parts, owner }
-  const seen = seenBy(wired, viewer, friends)
-  const record: Record<string, object> = {}
-  for (const [key, json] of seen.parts) record[key] = JSON.parse(json)
-  return record
+/** Застывшие публичные поля последнего наблюдения. Активные системы и частные поля остаются в живой проекции. */
+export function rememberedWire({ Position, Building, Owner, Health, Site }: Remembered): string {
+  return JSON.stringify({ Ghost: {}, Position, Building, Owner, Health, Site }, round)
 }
 
 /** Движение сущности, каким оно уходит в сеть; undefined — места у неё нет или клиент находит его сам (турель на носителе). */

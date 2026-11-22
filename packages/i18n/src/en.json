@@ -534,6 +534,7 @@
     "depositTip": "Deposit: {name:lower}",
     "orBuy": "or buy: {building}",
     "leftUnknown": "reserve unknown",
+    "lastKnownReserve": "last seen: {amount}",
     "left": "{amount} left",
     "depleted": "depleted",
     "depositDepleted": "the deposit is depleted",

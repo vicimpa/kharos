@@ -1,14 +1,9 @@
+import type { BeamSpec } from '@kharos/base/cargo'
 import type { Entity, World } from '@kharos/ecs'
 import { Beam, Inventory } from './components'
 import { GOODS, type Amounts, type Good } from './resources'
 
-/** Транспортный луч вида здания или юнита: см. компонент Beam. */
-export interface BeamSpec {
-  radius: number
-  rate: number
-  give?: boolean
-  take?: boolean
-}
+export type { BeamSpec } from '@kharos/base/cargo'
 
 type Stock = { items: Amounts; capacity: number; accepts: readonly Good[]; limits: Amounts }
 

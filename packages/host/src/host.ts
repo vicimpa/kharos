@@ -1,17 +1,19 @@
 import { applyEdit, type EditOp } from '@kharos/sim-ts/editOps'
 import type { Entity } from '@kharos/ecs'
-import { UNIT_TYPES, creditsOf, flies, fromClient, isDefeated, type UnitType, prepareStartingLand, protectedPlayers, allied, alliesOf, breakAlliance, exitAlliance, offerAlliance, type Command, type Sim, type SimSave } from '@kharos/sim-ts'
-import { Attached, Building, Owner, Position, Silo, Transfer, Unit } from '@kharos/sim-ts/components'
+import { fromClient, isDefeated, prepareStartingLand, protectedPlayers, type Command, type Sim, type SimSave } from '@kharos/sim-ts'
+import { Owner, Silo, Transfer } from '@kharos/sim-ts/components'
 import { restartPlayer, startNewPlayer } from './playerStart'
 import type { Recipient, Send } from './mapReplication'
 import { createWorldReplication, type SendBudget } from './worldReplication'
 import { createBucket } from './limits'
 import { cleanChat, cleanName, type ChatLine, type PlayerInfo, type PlayerView, type ServerMessage, type ViewBox } from '@kharos/protocol'
-import { PLAYER_ARG, parseCommand, type CommandInfo } from '@kharos/protocol/chatCommands'
+import { PLAYER_ARG } from '@kharos/protocol/chatCommands'
 import { hostText, type Text } from '@kharos/i18n'
-import { erase, putUnit, setCredits, setHealth } from '@kharos/sim-ts/editor'
-import { addCredits, pay } from '@kharos/sim-ts/economy'
-import { freeTilesNear } from '@kharos/sim-ts/units'
+import { createCommandRegistry, usage, type Caller, type HostCommand } from './commandRegistry'
+import { registerAllianceCommands } from './allianceCommands'
+import { registerWorldCommands } from './worldCommands'
+
+export type { Caller, HostCommand } from './commandRegistry'
 
 export { NoStartingSite } from './playerStart'
 
@@ -27,8 +29,6 @@ const MESSAGE_BURST = 120
 /** Сколько отброшенных сообщений подключению прощается разом и сколько в секунду: дальше его отключают. */
 const FLOOD_BURST = 300
 const FLOOD_RATE = 1
-/** Больше скольких юнитов /spawn за раз не ставит. */
-const SPAWN_MOST = 50
 /** Сколько мс после неверного пароля администратора подключение не может попробовать снова. */
 const ADMIN_LOCK = 3000
 /**
@@ -60,28 +60,6 @@ interface Session extends Recipient {
   viewsShown?: string
   close?: () => void
 }
-
-/** Кто зовёт команду: игрок из чата или консоль сервера (player нет). reply — ответ только ему. */
-export interface Caller {
-  player?: number
-  admin: boolean
-  /** Ответ: сообщение хоста ключом словаря (его читают на своём языке, см. textOf) или готовый текст. */
-  reply(text: Text): void
-}
-
-/**
- * Команда хоста. admin — только администратору (консоль им считается всегда); game — только из игры, не из
- * консоли; console — только из консоли, клиенту её не видно. args — слова после команды, rest(n) — текст после n слов.
- */
-export interface HostCommand extends Omit<CommandInfo, 'help'> {
-  /** Что делает команда — для команд не из словаря; у своих команд хоста описание клиент берёт по имени. */
-  help?: string
-  admin?: boolean
-  game?: boolean
-  console?: boolean
-  run(args: string[], rest: (skip: number) => string, caller: Caller): void
-}
-
 export interface HostOptions {
   /** Пароль режима администратора, /admin; пустой или нет — режима нет. В локальной игре он не нужен. */
   admin?: string
@@ -144,18 +122,13 @@ export interface HostSave {
   names: Record<string, string>
 }
 
-/**
- * Хост — симуляция плюс подключённые игроки. Про сокеты он не знает: ему дают функцию отправки и приносят
- * пришедший текст. Поэтому один и тот же хост работает на сервере за WebSocket и в воркере локальной игры
- * за postMessage. player — все подключения играют за этого игрока, и новых стартовых наборов нет: так вкладки
- * одной локальной игры показывают один мир. Без него каждый новый token — новый игрок.
- */
+/** Локальные вкладки делят одного игрока. Сетевой хост назначает игрока по токену. */
 export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, 'sim'>, options: HostOptions = {}): Host {
   let sim = first
   if (player === undefined && !saved) prepareStartingLand(sim)
   // На сервере до первого подключения не в сети никто.
   if (player === undefined) sim.online = new Set()
-  /** Подключённые: как отправить и за кого играет. */
+
   const peers = new Set<Session>()
   const onlinePlayers = () => new Set(Array.from(peers, peer => peer.player))
   let sinceSweep = 0
@@ -163,7 +136,7 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
   /** Номер игрока по id, который ему выдал хост. */
   const players = new Map<string, number>(Object.entries(saved?.players ?? {}))
   let nextPlayer = Math.max(0, ...players.values()) + 1
-  /** Ники игроков по номеру. */
+
   const names = new Map<number, string>(Object.entries(saved?.names ?? {}).map(([player, name]) => [Number(player), name]))
   /** Скрытые администраторы, /hide: для остальных их нет — ни в списке, ни в сообщениях о входе. До перезапуска. */
   const hidden = new Set<number>()
@@ -173,10 +146,16 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
   let launches = new Set<string>()
   /** Кто играет — глазами viewer: скрытых он не видит, кроме самого себя. */
   const roster = (online: ReadonlySet<number>, viewer: number) => {
-    const list: PlayerInfo[] = [...names].filter(([who]) => !hidden.has(who) || who === viewer).map(([player, name]) => ({ player, name, online: online.has(player), ...(sheltered.has(player) && { safe: true as const }) }))
+    const list: PlayerInfo[] = []
+    for (const [player, name] of names) {
+      if (hidden.has(player) && player !== viewer) continue
+      const info: PlayerInfo = { player, name, online: online.has(player) }
+      if (sheltered.has(player)) info.safe = true
+      list.push(info)
+    }
     return JSON.stringify({ type: 'players', players: list } satisfies ServerMessage)
   }
-  /** Сообщает всем подключённым, кто сейчас в игре. */
+
   const announce = () => {
     // Кто в сети, знает только сервер: доход игрока не в сети урезан, см. Rules.offlineIncome. Локальная игра
     // (player задан) идёт, только пока открыта, и там все в сети.
@@ -185,11 +164,14 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
     const texts = new Map<number, string>()
     for (const { send, player: viewer } of peers) {
       let text = texts.get(viewer)
-      if (text === undefined) texts.set(viewer, (text = roster(online, viewer)))
+      if (text === undefined) {
+        text = roster(online, viewer)
+        texts.set(viewer, text)
+      }
       send(text)
     }
   }
-  /** Рассылает сообщения чата всем подключённым. */
+
   const broadcast = (lines: ChatLine[]) => {
     const out = JSON.stringify({ type: 'chat', lines } satisfies ServerMessage)
     for (const { send } of peers) send(out)
@@ -217,7 +199,7 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
       editor.send(text)
     }
   }
-  /** Ответ на команду только этому подключению. */
+
   const reply = (send: Send) => (text: Text) => send(JSON.stringify({ type: 'chat', lines: [{ player: 0, name: '', text, system: true }] } satisfies ServerMessage))
   const defaultName = (who: number) => (options.names ?? DEFAULT_NAMES).player.replace('{number}', String(who))
   const nameOf = (who: number): string => names.get(who) ?? defaultName(who)
@@ -234,13 +216,7 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
     for (const [who, name] of names) if (name.toLowerCase() === lower) return who
     return undefined
   }
-  const commands = new Map<string, HostCommand>()
-  /** Команды, которые видит подключение: для дополнения у клиента. */
-  const commandsFor = (admin: boolean): CommandInfo[] =>
-    [...commands.values()]
-      .filter((command) => !command.console && (admin || !command.admin))
-      // Локальной игре пароль не нужен, и клиент не спросит его.
-      .map(({ name, args, help = '', secret, choices }) => ({ name, args, help, ...(choices && { choices }), ...(secret && player === undefined && { secret }) }))
+  const { add, commandsFor, runCommand } = createCommandRegistry(player !== undefined)
   const sendCommands = ({ send, mode }: Session) => {
     const admin = mode !== 'player'
     send(JSON.stringify({ type: 'commands', commands: commandsFor(admin), admin } satisfies ServerMessage))
@@ -249,20 +225,7 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
   const serverSay = (text: string) => broadcast([{ player: 0, name: serverName, text, system: true }])
   /** Подключение по его reply: команде из игры нужно знать, кто её прислал. */
   const callers = new WeakMap<Caller, Session>()
-  const usage = (command: HostCommand) => hostText('usage', { command: `/${[command.name, ...command.args].join(' ')}` })
-  const add = (command: HostCommand) => commands.set(command.name, command)
 
-  add({
-    name: 'help',
-    args: [],
-    run(_args, _rest, caller) {
-      for (const command of commands.values()) {
-        if (command.admin && !caller.admin) continue
-        if (caller.player === undefined ? command.game : command.console) continue
-        caller.reply(hostText('help', { command: `/${[command.name, ...command.args].join(' ')}`, name: command.name, help: command.help ?? '' }))
-      }
-    },
-  })
   add({
     name: 'list',
     args: [],
@@ -298,84 +261,19 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
       if (!online(to) || (hidden.has(to) && !caller.admin)) caller.reply(hostText('notOnline', { name: nameOf(to) }))
     },
   })
-  /** Тем вкладкам игрока, что сейчас в игре: ответ хоста только ему. */
+
   const tell = (who: number, text: Text) => {
     for (const peer of peers) if (peer.player === who) reply(peer.send)(text)
   }
-  add({
-    name: 'ally',
-    args: [PLAYER_ARG],
-    game: true,
-    run(args, _rest, caller) {
-      const to = findPlayer(args.join(' '), caller.admin)
-      if (to === undefined) return caller.reply(args.length ? hostText('noPlayer', { name: args.join(' ') }) : usage(this))
-      const from = caller.player!
-      const result = offerAlliance(sim, from, to)
-      if (result === 'refused') return caller.reply(hostText(from === to ? 'allySelf' : 'noPlayer', { name: nameOf(to) }))
-      if (result === 'fromMember') return caller.reply(hostText('allyNotHead'))
-      if (result === 'toMember') return caller.reply(hostText('allyToMember', { name: nameOf(to) }))
-      if (result === 'already') return caller.reply(hostText('allyAlready', { name: nameOf(to) }))
-      if (result === 'pending') return caller.reply(hostText('allyPending', { name: nameOf(to) }))
-      tell(from, hostText(result === 'allied' ? 'allyFormed' : 'allyOffered', { name: nameOf(to) }))
-      tell(to, hostText(result === 'allied' ? 'allyFormed' : 'allyAsked', { name: nameOf(from) }))
+  const commandContext = {
+    get sim() { return sim },
+    findPlayer, nameOf, names, onlinePlayers, restart,
+    logger: options,
+    sendExplored(who: number) {
+      for (const peer of peers) if (peer.player === who) replication.sendExplored(peer)
     },
-  })
-  /** Союзом распоряжается глава: он исключает рядовых. Выйти можно и самому — /unally без имени. */
-  add({
-    name: 'unally',
-    args: [PLAYER_ARG],
-    game: true,
-    run(args, _rest, caller) {
-      const from = caller.player!
-      const to = findPlayer(args.join(' '), caller.admin)
-      if (args.length && to === undefined) return caller.reply(hostText('noPlayer', { name: args.join(' ') }))
-      // Без имени (и по своему имени) — выйти из союза самому: рядовой выходит, глава распускает союз.
-      if (to === undefined || to === from) {
-        const group = alliesOf(sim, from)
-        const result = exitAlliance(sim, from)
-        if (result === 'nothing') return caller.reply(hostText('allyNoAlliance'))
-        if (result === 'left') {
-          tell(from, hostText('allyExited'))
-          for (const member of group) tell(member, hostText('allyLeftBy', { name: nameOf(from) }))
-        } else {
-          tell(from, hostText('allyDissolved'))
-          for (const member of group) tell(member, hostText('allyDissolvedBy', { name: nameOf(from) }))
-        }
-        return
-      }
-      // Кого исключение касается: глава и его рядовые — им весть об исключённом, самому исключённому — своя.
-      const group = [from, ...alliesOf(sim, from)].filter((who) => who !== to)
-      const result = breakAlliance(sim, from, to)
-      if (result === 'nothing') return caller.reply(hostText('allyNothing', { name: nameOf(to) }))
-      if (result === 'notHead') return caller.reply(hostText('allyKickNotHead'))
-      if (result === 'kicked') {
-        for (const member of group) tell(member, hostText('allyKicked', { name: nameOf(to) }))
-        tell(to, hostText('allyKickedBy', { name: nameOf(from) }))
-        return
-      }
-      tell(from, hostText(result === 'withdrawn' ? 'allyWithdrawn' : 'allyDeclined', { name: nameOf(to) }))
-      if (result !== 'withdrawn') tell(to, hostText('allyDeclinedBy', { name: nameOf(from) }))
-    },
-  })
-  /** Союзникам — делиться: деньги приходят сразу, груз везёт корабль, см. ferry.ts. Юнитов отдают из меню юнитов. */
-  add({
-    name: 'give',
-    args: [PLAYER_ARG, '<amount>'],
-    game: true,
-    run(args, _rest, caller) {
-      const to = findPlayer(args[0], caller.admin)
-      const from = caller.player!
-      const amount = Number(args[1])
-      if (to === undefined) return caller.reply(hostText('noPlayer', { name: args[0] ?? '' }))
-      if (to === from) return caller.reply(hostText('giveSelf'))
-      if (!allied(sim, from, to)) return caller.reply(hostText('giveNoAlly', { name: nameOf(to) }))
-      if (!Number.isSafeInteger(amount) || amount <= 0) return caller.reply(usage(this))
-      if (!pay(sim, from, amount)) return caller.reply(hostText('giveShort', { amount }))
-      addCredits(sim, to, amount)
-      tell(from, hostText('giveSent', { name: nameOf(to), amount: Math.floor(amount) }))
-      tell(to, hostText('giveGot', { name: nameOf(from), amount: Math.floor(amount) }))
-    },
-  })
+  }
+  registerAllianceCommands(add, commandContext, tell)
   add({
     name: 'admin',
     args: [],
@@ -479,149 +377,10 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
       options.log?.(`! ${nameOf(who)} отключён`)
     },
   })
-  add({
-    name: 'credits',
-    args: [PLAYER_ARG, '<amount>'],
-    admin: true,
-    run(args, _rest, caller) {
-      const who = findPlayer(args[0])
-      const amount = Number(args[1])
-      if (who === undefined) return caller.reply(hostText('noPlayer', { name: args[0] ?? '' }))
-      if (!Number.isFinite(amount)) return caller.reply(usage(this))
-      const relative = /^[+-]/.test(args[1])
-      setCredits(sim, who, relative ? creditsOf(sim, who) + amount : amount)
-      caller.reply(hostText('creditsNow', { name: nameOf(who), credits: creditsOf(sim, who) }))
-      options.log?.(`! кредиты ${nameOf(who)}: ${creditsOf(sim, who)}`)
-    },
-  })
-
-  /**
-   * Игрок, о котором команда: по нику или номеру, а без аргумента — тот, кто её позвал. Не нашёлся — ответ caller и
-   * undefined.
-   */
-  const target = (arg: string | undefined, caller: Caller) => {
-    const who = arg === undefined ? caller.player : findPlayer(arg)
-    if (who === undefined) caller.reply(arg === undefined ? hostText('needPlayer') : hostText('noPlayer', { name: arg }))
-    return who
-  }
-  /** Своё у игрока: юниты и здания, без турелей — они уходят вместе с носителем. */
-  const ownedBy = (who: number) => {
-    const units: Entity[] = []
-    const buildings: Entity[] = []
-    for (const [entity, owner] of sim.world.query(Owner)) {
-      if (owner.player !== who || sim.world.has(entity, Attached)) continue
-      if (sim.world.has(entity, Unit)) units.push(entity)
-      else if (sim.world.has(entity, Building)) buildings.push(entity)
-    }
-    return { units, buildings }
-  }
-  /** Середина базы игрока: среднее его зданий, а без них — юнитов. */
-  const baseOf = (who: number) => {
-    const { units, buildings } = ownedBy(who)
-    const points = (buildings.length ? buildings : units).map((entity) => sim.world.get(entity, Position)!)
-    if (!points.length) return undefined
-    return { x: Math.floor(points.reduce((sum, p) => sum + p.x, 0) / points.length), y: Math.floor(points.reduce((sum, p) => sum + p.y, 0) / points.length) }
-  }
-
-  add({
-    name: 'players',
-    args: [],
-    admin: true,
-    run(_args, _rest, caller) {
-      const here = onlinePlayers()
-      for (const [who, name] of names) {
-        const { units, buildings } = ownedBy(who)
-        const state = isDefeated(sim, who) ? 'playerDefeated' : here.has(who) ? 'playerOnline' : 'playerOffline'
-        caller.reply(hostText(state, { number: who, name, credits: creditsOf(sim, who), units: units.length, buildings: buildings.length }))
-      }
-    },
-  })
-  add({
-    name: 'spawn',
-    args: ['<unit>', '[count]', `[${PLAYER_ARG.slice(1, -1)}]`],
-    choices: [UNIT_TYPES, null, null],
-    admin: true,
-    run(args, _rest, caller) {
-      const type = args[0] as UnitType
-      if (!UNIT_TYPES.includes(type)) return caller.reply(hostText('unitTypes', { list: UNIT_TYPES.join(', ') }))
-      const count = Math.min(SPAWN_MOST, Math.max(1, Math.floor(Number(args[1] ?? 1)) || 1))
-      const who = target(args[2], caller)
-      if (who === undefined) return
-      const base = baseOf(who)
-      if (!base) return caller.reply(hostText('noBase', { name: nameOf(who), number: who }))
-      const tiles = freeTilesNear(sim, base.x, base.y, count, 2, undefined, flies(type))
-      let made = 0
-      for (let i = 0; i + 1 < tiles.length; i += 2) if (putUnit(sim, type, tiles[i], tiles[i + 1], who)) made++
-      caller.reply(`${nameOf(who)}: ${type} × ${made}`)
-      options.log?.(`! spawn ${type} × ${made} → ${nameOf(who)}`)
-    },
-  })
-  add({
-    name: 'killunits',
-    args: [`${PLAYER_ARG.slice(0, -1)}|all>`],
-    admin: true,
-    run(args, _rest, caller) {
-      const all = args[0]?.toLowerCase() === 'all'
-      const who = all ? undefined : target(args[0], caller)
-      if (!all && who === undefined) return
-      const units = all ? [...names.keys()].flatMap((each) => ownedBy(each).units) : ownedBy(who!).units
-      for (const entity of units) erase(sim, entity)
-      const count = units.length
-      caller.reply(hostText('unitsRemoved', { count }))
-      options.log?.(`! killunits ${all ? 'all' : nameOf(who!)}: ${count}`)
-    },
-  })
-  add({
-    name: 'heal',
-    args: [PLAYER_ARG],
-    admin: true,
-    run(args, _rest, caller) {
-      const who = target(args[0], caller)
-      if (who === undefined) return
-      const { units, buildings } = ownedBy(who)
-      for (const entity of [...units, ...buildings]) setHealth(sim, entity, 1)
-      caller.reply(hostText('healed', { name: nameOf(who), count: units.length + buildings.length }))
-    },
-  })
-  add({
-    name: 'reset',
-    args: [PLAYER_ARG],
-    admin: true,
-    run(args, _rest, caller) {
-      const who = target(args[0], caller)
-      if (who === undefined) return
-      if (!restart(who)) return caller.reply(hostText('noStartingSite'))
-      caller.reply(hostText('restarted', { name: nameOf(who) }))
-      options.log?.(`! reset ${nameOf(who)}`)
-    },
-  })
-  add({
-    name: 'reveal',
-    args: [PLAYER_ARG],
-    admin: true,
-    run(args, _rest, caller) {
-      const who = target(args[0], caller)
-      if (who === undefined) return
-      // Один отрезок «разведано» длиннее любой карты: explore обрежет его по её краю.
-      sim.vision.explore(who, [0, 2 ** 31])
-      for (const peer of peers) if (peer.player === who) replication.sendExplored(peer)
-      caller.reply(hostText('revealed', { name: nameOf(who) }))
-    },
-  })
-
-  const runCommand = (text: string, caller: Caller) => {
-    const parsed = parseCommand(text.startsWith('/') ? text : `/${text}`)
-    if (!parsed || !parsed.name) return
-    const command = commands.get(parsed.name)
-    const fromGame = caller.player !== undefined
-    if (!command || (command.admin && !caller.admin) || (fromGame ? command.console : command.game)) {
-      return caller.reply(hostText('noCommand', { name: parsed.name }))
-    }
-    command.run(parsed.args, parsed.rest, caller)
-  }
+  registerWorldCommands(add, commandContext)
 
   /** Игрок начинает заново: остатки базы исчезают, туман закрыт, новый стартовый набор в новом месте. */
-  const restart = (who: number) => {
+  function restart(who: number) {
     if (!restartPlayer(sim, who)) return false
     defeated.delete(who)
     if (player === undefined && !hidden.has(who)) notice(who, hostText('restarts'))
@@ -748,7 +507,7 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
             const { edit } = message as { edit?: EditOp }
             if (typeof edit !== 'object' || edit === null) return
             try {
-              const failed = applyEdit(sim, edit)
+              const failed = applyEdit(sim, edit, 'game')
               if (failed) reply(send)(hostText(failed))
             } catch {
               reply(send)(hostText('editFailed'))

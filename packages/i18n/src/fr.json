@@ -534,6 +534,7 @@
     "depositTip": "Gisement : {name:lower}",
     "orBuy": "ou acheter : {building}",
     "leftUnknown": "réserve inconnue",
+    "lastKnownReserve": "dernière réserve observée : {amount}",
     "left": "reste {amount}",
     "depleted": "épuisé",
     "depositDepleted": "le gisement est épuisé",

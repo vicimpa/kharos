@@ -4,7 +4,7 @@ import { ready, uploadAtlas, type PackedAtlas, type Sprite } from '../render/atl
 import { Pixmap } from '../render/pixmap'
 import type { Pass } from '../render/renderer'
 import { createSpriteProgram, createSprites } from '../render/sprites'
-import { BUILDINGS, Building, GOODS, Hauler, Magazine, Owner, Position, Site, UNITS, Unit, ammoOf, isEmpty, magazineOf, powerStates, shutDown, unreachable, type Good, type PowerState } from '@kharos/sim-ts'
+import { BUILDINGS, Building, GOODS, Ghost, Hauler, Magazine, Owner, Position, Site, UNITS, Unit, ammoOf, isEmpty, magazineOf, powerStates, shutDown, unreachable, type Good, type PowerState } from '@kharos/sim-ts'
 import { GOOD_ICON, paintGood } from './goodIcons'
 import { lacksOf, runningLow, type Lack } from './lacks'
 import { AMMO_REORDER } from '@kharos/sim-ts/logistics'
@@ -209,6 +209,7 @@ export function createPowerPass(gl: WebGL2RenderingContext, scene: Scene, art: P
 
       sprites.clear()
       for (const [entity, position, building] of world.query(Position, Building)) {
+        if (world.has(entity, Ghost)) continue
         const spec = BUILDINGS[building.type]
         const x = position.x - camera.x
         const y = position.y - camera.y

@@ -22,6 +22,7 @@ import {
   setStock,
   setTurretFacing,
   type Brush,
+  type EditMode,
 } from './editor'
 import type { Good } from './resources'
 import type { Sim } from './sim'
@@ -59,13 +60,13 @@ export type EditResult = 'building' | 'unit' | 'deposit' | 'move' | 'order' | un
  * Применяет правку к миру. Ничего не проверяет о том, кто её прислал: это дело хоста. Негодные номера сущностей и
  * месторождений пропускаются.
  */
-export function applyEdit(sim: Sim, edit: EditOp): EditResult {
+export function applyEdit(sim: Sim, edit: EditOp, mode: EditMode = 'map'): EditResult {
   const { world } = sim
   const alive = (ids: number[]) => ids.map((id) => id as Entity).filter((entity) => world.alive(entity))
   const spots = (list: { x: number; y: number }[]) => list.map((at) => depositAt(sim, at.x, at.y)).filter((spot) => spot !== null)
   switch (edit.op) {
     case 'paint':
-      paint(sim, edit.x, edit.y, edit.size, edit.brush)
+      paint(sim, edit.x, edit.y, edit.size, edit.brush, mode)
       return
     case 'building':
       return putBuilding(sim, edit.type, edit.x, edit.y, edit.player) === undefined ? 'building' : undefined

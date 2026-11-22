@@ -534,6 +534,7 @@
     "depositTip": "Kon: {name:lower}",
     "orBuy": "yoki sotib olish: {building}",
     "leftUnknown": "qoldiq noma’lum",
+    "lastKnownReserve": "oxirgi kuzatuvda: {amount}",
     "left": "{amount} qoldi",
     "depleted": "tugagan",
     "depositDepleted": "kon tugagan",

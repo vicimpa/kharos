@@ -25,17 +25,24 @@ export const addCargo = (map: Map<Entity, Amounts>, entity: Entity, resource: Go
   amounts[resource] = (amounts[resource] ?? 0) + amount
 }
 
-/**
- * Что сейчас везут грузовики, трубы и строители. Набравший груз везёт то, что в кузове; ещё не набравший обещал привезти
- * и забрать столько, сколько в его работе.
- */
 export function flowsOf(sim: Sim, except = NONE as Entity): Flows {
   const flows = emptyFlows()
+  countPipeDeliveries(sim, flows)
+  // Дробные партии суммируются в одном порядке на каждом тике.
+  const hasManualOrders = countAutomaticTrips(sim, flows, except)
+  if (hasManualOrders) countManualTrips(sim, flows, except)
+  countBuilderTrips(sim, flows, except)
+  return flows
+}
+
+function countPipeDeliveries(sim: Sim, flows: Flows) {
   // Пачки в трубах, ещё не пришедшие: их груз уже ушёл со склада отправителя.
   for (const [, batch] of sim.world.query(Batch)) {
     if (batch.arrive > sim.time.tick) addCargo(flows.incoming, batch.to as Entity, batch.resource, batch.amount)
   }
-  countTruckTrips(sim, flows, except)
+}
+
+function countBuilderTrips(sim: Sim, flows: Flows, except: Entity) {
   for (const [builder, fetch, cargo] of sim.world.query(Fetch, Inventory)) {
     if (builder === except) continue
     const carried = amountOf(cargo, fetch.resource)
@@ -46,10 +53,9 @@ export function flowsOf(sim: Sim, except = NONE as Entity): Flows {
       addCargo(flows.outgoing, fetch.from as Entity, fetch.resource, fetch.amount - carried)
     }
   }
-  return flows
 }
 
-function countTruckTrips(sim: Sim, flows: Flows, except: Entity) {
+function countAutomaticTrips(sim: Sim, flows: Flows, except: Entity) {
   let hasManualOrders = false
   for (const [truck, hauler, cargo] of sim.world.query(Hauler, Inventory)) {
     if (truck === except) continue
@@ -64,9 +70,10 @@ function countTruckTrips(sim: Sim, flows: Flows, except: Entity) {
       addCargo(flows.outgoing, hauler.from as Entity, hauler.resource, hauler.amount - carried)
     }
   }
-  if (!hasManualOrders) return
+  return hasManualOrders
+}
 
-  // Порядок сложения дробных партий влияет на остаток. Ручные рейсы учитываются после автоматических.
+function countManualTrips(sim: Sim, flows: Flows, except: Entity) {
   for (const [truck, hauler, cargo] of sim.world.query(Hauler, Inventory)) {
     const order = hauler.order
     if (truck === except || !order) continue
@@ -80,24 +87,19 @@ function countTruckTrips(sim: Sim, flows: Flows, except: Entity) {
   }
 }
 
-/** Сколько ресурса едет на склад всеми видами транспорта. */
 export const incomingTo = (sim: Sim, entity: Entity, resource: Good) => flowsOf(sim).incoming.get(entity)?.[resource] ?? 0
 
-/** Сколько груза склада занято заявкой на продажу: его не тратят на производство. */
-function reservedIn(sim: Sim, entity: Entity, resource: Good) {
+function reservedForSale(sim: Sim, entity: Entity, resource: Good) {
   const order = sim.world.get(entity, Trade)
   return order && order.resource === resource ? deliveredTo(sim, entity) : 0
 }
 
-/**
- * Доступный груз на складе. Товар открытой продажи остаётся в космопорте. При отгрузке на обычные заявки
- * хранилище дополнительно сохраняет резерв игрока, продажа может забрать и его.
- */
+// Открытая продажа удерживает товар в космопорте. Остальные рейсы оставляют также резерв игрока.
 function withdrawable(sim: Sim, entity: Entity, resource: Good, keepReserve: boolean) {
   const inventory = sim.world.get(entity, Inventory)
   if (!inventory) return 0
   const reserve = keepReserve ? inventory.reserve ?? 0 : 0
-  return Math.max(0, amountOf(inventory, resource) - reservedIn(sim, entity, resource) - reserve)
+  return Math.max(0, amountOf(inventory, resource) - reservedForSale(sim, entity, resource) - reserve)
 }
 
 /** Сколько груза можно потратить на нужды самого здания. */
@@ -106,30 +108,22 @@ export const spareOf = (sim: Sim, entity: Entity, resource: Good) => withdrawabl
 /** Сколько груза склад отдаст по заявке или маршруту. */
 export const givenBy = (sim: Sim, entity: Entity, resource: Good, sale = false) => withdrawable(sim, entity, resource, !sale)
 
-/**
- * Ставит своим готовым хранилищам резерв: сколько груза не выдавать. Не больше, чем хранилище вмещает; ноль — снять.
- * Не хранилища, стройки и чужое из списка выбрасываются.
- */
 export function setReserve(sim: Sim, player: number, buildings: Entity[], amount: number) {
   if (!Number.isFinite(amount)) return false
-  let count = 0
+  let accepted = false
   for (const building of new Set(buildings)) {
     const inventory = sim.world.get(building, Inventory)
     if (!inventory || !isStore(sim, building) || sim.world.has(building, Site) || !isOwn(sim, player, building)) continue
     inventory.reserve = Math.max(0, Math.min(inventory.capacity, Math.round(amount)))
-    count++
+    accepted = true
   }
-  return count > 0
+  return accepted
 }
 
 /** Сколько груза можно забрать со склада, кроме того, что уже обещано другим грузовикам; sale — берёт продажа, см. givenBy. */
 export const availableIn = (sim: Sim, flows: Flows, entity: Entity, resource: Good, sale = false) =>
   Math.max(0, givenBy(sim, entity, resource, sale) - (flows.outgoing.get(entity)?.[resource] ?? 0))
 
-/**
- * Сколько груза ещё поместится на склад для этого грузовика: место за вычетом того, что туда уже везут другие.
- * Иначе грузовики, глядя на одно свободное место, набрали бы каждый по кузову и остались с грузом, который некуда деть.
- */
 export function spaceFor(sim: Sim, truck: Entity, to: Entity, resource: Good, flows = flowsOf(sim, truck)) {
   const inventory = sim.world.get(to, Inventory)
   return inventory ? roomFor(inventory, resource, flows.incoming.get(to)) : 0

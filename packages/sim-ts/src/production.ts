@@ -21,7 +21,7 @@ const NOTHING: UnitType[] = []
  * машинный завод, летающих — космопорт). Здание под разбором не производит. MCV — свёрнутая база — не производит
  * никого: очередь главного здания едет в нём и стоит до разворота (isPacked).
  */
-export function producibleBy(sim: Sim, entity: Entity): UnitType[] {
+export function producibleBy(sim: Sim, entity: Entity): readonly UnitType[] {
   const { world } = sim
   if (!world.has(entity, Producer) || world.has(entity, Site)) return NOTHING
   const type = world.get(entity, Building)?.type
@@ -32,11 +32,11 @@ export function producibleBy(sim: Sim, entity: Entity): UnitType[] {
 export const isPacked = (sim: Sim, entity: Entity) => sim.world.has(entity, Unit) && sim.world.has(entity, Producer)
 /** Каких зданий из требований юнита у игрока нет готовыми: пусто — заказывать можно. */
 export const missingRequirements = (sim: Sim, player: number, unit: UnitType): BuildingType[] =>
-  missingBuildings(sim, player, unitSpec(unit).requires as readonly BuildingType[] | undefined)
+  missingBuildings(sim, player, unitSpec(unit).requires)
 
 /** Тема, которую игроку надо исследовать, чтобы заказать юнит; undefined — исследовать нечего или уже открыто. */
 export function missingResearch(sim: Sim, player: number, unit: UnitType): Topic | undefined {
-  const topic = unitSpec(unit).research as Topic | undefined
+  const topic = unitSpec(unit).research
   return hasResearch(sim, player, topic) ? undefined : topic
 }
 

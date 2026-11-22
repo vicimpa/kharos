@@ -68,15 +68,19 @@ const landLayer = (sim: Sim): RecallLayer => ({
   tiles: () => sim.landMemory.original.keys(),
 })
 
+/** Перед записью в живом мире запоминает исходные байты тайла и ставит его на сверку обзора. */
+export function recordLandEdit(sim: Sim, x: number, y: number) {
+  const key = tileKey(x, y)
+  if (!sim.landMemory.original.has(key)) sim.landMemory.original.set(key, { x, y, tile: tileBytes(sim.land, x, y) })
+  sim.landMemory.edited.add(key)
+}
+
 /** Меняет тайл мира. Кто из игроков видит его сейчас, узнает об этом при сверке, см. updateLandMemory. */
 export function editTile(sim: Sim, x: number, y: number, edit: TileEdit) {
-  const key = tileKey(x, y)
-  const before = tileBytes(sim.land, x, y)
-  if (!sim.landMemory.original.has(key)) sim.landMemory.original.set(key, { x, y, tile: before })
   // Месторождения вокруг считаются по карте до правки: правка их не создаёт и не двигает.
   prepareDeposits(sim, x, y, x, y)
+  recordLandEdit(sim, x, y)
   setTile(sim.land, x, y, edit)
-  sim.landMemory.edited.add(key)
 }
 
 /** Система тика, после обзора: игроки узнают изменённые тайлы, которые видят, см. recall.ts. */

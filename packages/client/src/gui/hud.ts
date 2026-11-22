@@ -1,5 +1,3 @@
-// Плавающие окна партии, уведомления и действия HUD.
-
 import { STEPS } from '../game/firstSteps'
 import { GROUP_DIGITS, type HudState, type ModeState, type TopicView } from '../game/hud'
 import { GRID_PRESS, type GridPress } from '../game/interfaceSounds'
@@ -8,23 +6,20 @@ import { prefs, setPrefs } from '../game/prefs'
 import type { CarryPick, PaveTool, Scene } from '../game/scene'
 import { t, type Key } from '@kharos/i18n'
 import { quoteName } from '@kharos/protocol/chatCommands'
-import { REWARDS, ROUTE_LIMIT, SERVE_LIMIT, type BuildingType, type Command, type Good, type Reward } from '@kharos/sim-ts'
+import { REWARDS, ROUTE_LIMIT, SERVE_LIMIT, type BuildingType, type Command, type Reward } from '@kharos/sim-ts'
 import { commandsOf, dealOf, marketAvailable, type Deal, type FerryDraft, type Page, type Slot } from '../ui/commands'
 import { chainOf } from '../ui/sources'
 import { commandDetails, floatingBar, minimapView, type BarActions } from './bar'
-import { GUTTER, hudLayout } from './layout'
 import { createChat } from './chat'
-import { links } from './links'
 import { techWindow } from './tech'
 import type { Gui, Ui } from './ui'
 import { COLORS, SHADOW, coin, gridText, key, res } from './widgets'
+import { GUTTER, NARROW_WIDTH, hudLayout, topHeight } from './layout'
+import { topBar } from './topBar'
+import { createTruckWindow } from './truckWindow'
 
-const NARROW = 600
-const TOP_GUTTER = 6
-export const topHeight = (width: number) => width < NARROW ? 60 : 46
+export { topHeight } from './layout'
 
-/** С какой доли выработки энергия на полосе желтеет — по полной нагрузке, когда все потребители в работе. */
-const GRID_TIGHT = 0.8
 /** Сколько секунд сообщение о награде или новой теме висит на экране. */
 const TOAST_SECONDS = 5
 /** Сколько секунд живёт уведомление: три четверти — ярко, потом гаснет до четверти яркости. */
@@ -33,10 +28,7 @@ const ALERT_SECONDS = 8
 const GROUP_SLOT = 44
 /** Портрет в ячейке группы. */
 const TILE = 32
-/** Шаг, на который меняется количество в окне приказа грузовикам. */
-const CARRY_STEP = 10
 
-/** Что HUD делает с игрой: всё это — методы Game (см. game.ts). */
 export interface HudActions extends BarActions {
   readonly scene: Pick<Scene, 'selection' | 'touch' | 'touchQueue' | 'touchZones' | 'touchPing'>
   send(command: Command): void
@@ -61,21 +53,8 @@ export interface HudActions extends BarActions {
   say(text: string): void
 }
 
-/** Пульс подсказки «Первых шагов»: обводка огней команды разгорается и гаснет раз в секунду (cell-hint у страницы). */
-function pulse(ui: Ui) {
-  const phase = (ui.now % 1000) / 1000
-  // Восемь ступеней: плавнее не разглядеть, а каждая новая — перерисовка холста.
-  const level = Math.round((0.65 - 0.35 * Math.cos(phase * Math.PI * 2)) * 8) / 8
-  return `rgb(90 169 255 / ${level})`
-}
-
-/** Строка списка игроков, см. HudState. */
 type PlayerRow = HudState['players'][number]
 
-/**
- * Кнопки союза в списке игроков: что можно сделать с этим игроком прямо сейчас, см. allies.ts. Союзом распоряжается
- * глава: он исключает рядовых, а рядовой может только выйти сам. Команды те же, что набираются в чате.
- */
 function allyActions(row: PlayerRow, self: PlayerRow | undefined): { label: Key; command: string }[] {
   const quoted = quoteName(row.name)
   const leads = !!self && (self.head < 0 || self.head === self.player)
@@ -96,10 +75,12 @@ function allyActions(row: PlayerRow, self: PlayerRow | undefined): { label: Key;
 const opensOf = (view: TopicView) =>
   [...view.buildings.map((type) => t(`buildings.${type}`)), ...view.units.map((type) => t(`units.${type}`)), ...view.paves.map((kind) => t(`grid.tools.${kind}`))].join(', ')
 
-/** Как называется инструмент протяжки: у стены и ворот — как здание, у разбора — как его кнопка. */
-const toolName = (tool: PaveTool) => (tool === 'remove' ? t('grid.remove') : tool === 'wall' || tool === 'gate' ? t(`buildings.${tool}`) : t(`grid.tools.${tool}`))
+function toolName(tool: PaveTool) {
+  if (tool === 'remove') return t('grid.remove')
+  if (tool === 'wall' || tool === 'gate') return t(`buildings.${tool}`)
+  return t(`grid.tools.${tool}`)
+}
 
-/** Что делать в режиме дальше. */
 function modeTip(mode: NonNullable<ModeState>) {
   switch (mode.kind) {
     case 'carryTarget': return t('mode.tips.carryTarget', { amount: mode.amount, name: t(`goods.${mode.resource}`) })
@@ -114,80 +95,7 @@ function modeTip(mode: NonNullable<ModeState>) {
   }
 }
 
-/** Цвет уведомления по его виду. */
 const ALERT_COLORS: Record<string, string> = { attacked: COLORS.bad, spotted: COLORS.warn, found: COLORS.good, ping: COLORS.ally }
-
-/** Кредиты, аварийная сеть, часы и исследование в отдельных верхних блоках. */
-function topBar(ui: Ui, state: HudState, techOpen: boolean, toggleTech: () => void, touch: boolean) {
-  const narrow = ui.width < NARROW
-  const height = topHeight(ui.width) - TOP_GUTTER
-  const researchWidth = narrow ? 96 : 112
-  const menuWidth = 32
-  const rightWidth = ui.rect('top:right')?.width ?? (narrow ? researchWidth + menuWidth + 16 : 320)
-  const income = state.income > 0 ? t('hud.perSecond', { amount: state.income }) : ''
-  ui.box({
-    id: 'top:left', anchor: { left: TOP_GUTTER, top: TOP_GUTTER }, height, maxWidth: Math.max(32, ui.width - rightWidth - 3 * TOP_GUTTER),
-    skin: 'panel', padding: [4, 8], direction: narrow ? 'column' : 'row', align: narrow ? 'start' : 'center', justify: 'center', gap: narrow ? 1 : 12, clip: true,
-  }, () => {
-    ui.box({ id: 'credits', direction: 'row', align: 'center', gap: 6 }, () => {
-      coin(ui)
-      ui.text(String(state.credits), { font: 'title', color: COLORS.gold, shadow: COLORS.ink, lift: 2 })
-      if (income) ui.text(income, { color: COLORS.good, ellipsis: narrow })
-    })
-    ui.tip('credits', income ? `${t('common.credits')}: ${state.credits} (${income})` : t('common.credits'))
-    ui.box({ direction: 'row', gap: 8, align: 'center' }, () => {
-      if (state.protection) {
-        const protection = t('hud.protection', { left: state.protection })
-        ui.box({ id: 'protection', shrink: narrow }, () => ui.text(protection, { color: COLORS.good, ellipsis: true }))
-        ui.tip('protection', `${protection}\n${t('hud.protectionTip')}`)
-      }
-      const grid = state.powerAlert
-      if (grid) {
-        const color = grid.demand > grid.produced || grid.overload ? COLORS.bad : grid.peak > grid.produced * GRID_TIGHT ? COLORS.warn : COLORS.power
-        ui.box({ id: 'grid', direction: 'row', align: 'center', gap: 6 }, () => {
-          ui.text('⚡ ' + grid.demand + '/' + grid.produced, { color })
-          if (!narrow) ui.box({ width: 48, height: 8, skin: 'well', padding: 1 }, () => {
-            const fill = grid.produced ? Math.min(1, grid.demand / grid.produced) : 1
-            ui.box({ width: Math.round(46 * fill), height: 6, background: color })
-          })
-        })
-        ui.tip('grid', gridText(grid))
-      }
-    })
-  })
-  ui.box({ id: 'top:right', anchor: { right: TOP_GUTTER, top: TOP_GUTTER }, height, skin: 'panel', padding: [3, 6], direction: narrow ? 'column' : 'row', align: 'center', justify: 'center', gap: narrow ? 1 : 8 }, () => {
-    const clock = () => {
-      ui.box({ id: 'clock', direction: 'row', gap: 4 }, () => {
-        ui.text(state.clock, { color: COLORS.dim })
-        if (state.storm && !narrow) ui.text(t('hud.storm'), { color: COLORS.dim })
-      })
-      ui.tip('clock', state.storm ? t('hud.clockStorm') : t('hud.clock'))
-    }
-    if (!narrow) clock()
-    ui.box({ direction: 'row', align: 'center', gap: 4 }, () => {
-      if (!state.editor) {
-        const current = state.tech.current && state.tech.topics.find(({ topic }) => topic === state.tech.current)
-        const caption = current ? t(`research.${current.topic}`) : t('tech.button')
-        const progress = current ? Math.max(0, Math.min(1, current.progress || 0)) : undefined
-        const percent = progress === undefined ? '' : `${Math.round(progress * 100)}%`
-        const label = current ? `${caption} · ${percent}` : caption
-        const hint = state.steps && STEPS[state.steps.indexOf(false)]?.research
-        if (ui.button('tech', { active: techOpen, progress, padding: [1, 8], width: researchWidth, height: 32, label, outline: hint ? pulse(ui) : undefined, gap: 5 }, () => {
-          ui.box({ grow: 1, direction: 'row' }, () => ui.text(caption, { ...SHADOW, ellipsis: true }))
-          if (current) ui.box({ width: 32, direction: 'row', justify: 'end' }, () => ui.text(percent, { ...SHADOW, color: COLORS.team }))
-          if (!touch && !narrow) key(ui, 'R', COLORS.gold)
-        })) toggleTech()
-        const tip = t('tech.openTip')
-        ui.tip('tech', current ? `${label}\n${tip}` : tip)
-      }
-      if (ui.button('menu', { width: menuWidth, height: 32, padding: 0, label: t('game.menu'), direction: 'column', justify: 'center', gap: 3 }, () => {
-        for (let line = 0; line < 3; line++) ui.box({ width: 14, height: 2, background: COLORS.text })
-      })) links.openMenu()
-      ui.tip('menu', t('game.menuTip'))
-    })
-    if (narrow) clock()
-  })
-}
 
 export interface Hud {
   readonly insets: { top: number; bottom: number; right: number } | null
@@ -230,8 +138,7 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
   /** Пройдены ли «Первые шаги» уже при входе: тогда список не нужен. */
   let stepsKnown: boolean | null = null
   let stepsFinishedAt: number | null = null
-  /** Выбранный груз в окне грузовика и сколько его. */
-  let picked: { building: number; resource: Good; amount: number } | null = null
+  const truckWindow = createTruckWindow()
   const toggleTech = () => (techOpen = !techOpen)
 
   const typing = () => gui.typing
@@ -405,9 +312,9 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
     else stepsFinishedAt = null
     const saved = prefs().steps
     if (saved === 'off' || (finished && (stepsKnown || ui.now - stepsFinishedAt! > 8000))) return false
-    const small = ui.width < NARROW || ui.height < 700
+    const small = ui.width < NARROW_WIDTH || ui.height < 700
     const open = saved === 'open' && (!small || compactSteps)
-    const width = Math.min(300, ui.width - (ui.width < NARROW ? mapWidth : 0) - 3 * GUTTER)
+    const width = Math.min(300, ui.width - (ui.width < NARROW_WIDTH ? mapWidth : 0) - 3 * GUTTER)
     const step = STEPS[current]
     const name = step ? t(('steps.items.' + step.key + '.title') as Key) : t('steps.title')
     const count = done.filter(Boolean).length
@@ -528,7 +435,12 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
         ui.box({ direction: 'row', align: 'center', gap: 6 }, () => {
           res(ui, hover.kind)
           ui.text(t('hud.depositTip', { name: t(`goods.${hover.kind}`) }))
-          ui.text(hover.left === null ? t('hud.leftUnknown') : hover.left > 0 ? t('hud.left', { amount: hover.left }) : t('hud.depleted'), { color: COLORS.dim })
+          let reserve = t('hud.leftUnknown')
+          if (hover.left !== null) {
+            if (!hover.visible) reserve = t('hud.lastKnownReserve', { amount: hover.left })
+            else reserve = hover.left > 0 ? t('hud.left', { amount: hover.left }) : t('hud.depleted')
+          }
+          ui.text(reserve, { color: COLORS.dim })
         })
         // Что из него выйдет и через что: руду ещё надо переработать.
         ui.text(chainOf(hover.kind), { color: COLORS.dim, wrap: 300 })
@@ -583,75 +495,6 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
           ui.text(row.own ? t('hud.you') : row.online ? t('hud.online') : t('hud.offline'), { color: COLORS.muted })
         })
       }
-    })
-  }
-
-  /**
-   * Окно приказа выбранным грузовикам по зданию — открывается правым щелчком по нему. Взять отсюда: груз и сколько,
-   * потом щелчок по получателю на карте. Выгрузить сюда — то, что уже в кузовах. Для шахты — возить её руду, для
-   * здания, которому нужен груз, — обеспечивать его. Щелчок мимо окна закрывает его.
-   */
-  const truckWindow = (ui: Ui, state: HudState, game: HudActions) => {
-    const menu = state.truckMenu!
-    const units = state.haul!.units
-    if (picked && picked.building !== menu.building) picked = null
-    const chosen = picked
-    const available = chosen ? (menu.take.find(({ resource }) => resource === chosen.resource)?.amount ?? 0) : 0
-    const amount = chosen ? Math.max(1, Math.min(available, chosen.amount)) : 0
-    const name = menu.type ? t(`buildings.${menu.type}`) : ''
-    const close = () => game.truckMenu(null)
-    const order = (command: Command) => {
-      game.send(command)
-      close()
-    }
-    const width = Math.min(440, ui.width - 24)
-    ui.box({ id: 'truck:backdrop', anchor: { left: 0, right: 0, top: 0, bottom: 0 }, background: 'rgb(0 0 0 / 0.35)' })
-    if (ui.clicked('truck:backdrop')) return close()
-    const goods = (list: { resource: Good; amount: number }[], prefix: string, pick: (resource: Good, have: number) => void, active?: Good) => {
-      ui.box({ direction: 'column', gap: 4, align: 'stretch' }, () => {
-        for (const { resource, amount: have } of list) {
-          if (ui.button(`${prefix}:${resource}`, { height: 36, padding: [0, 10], justify: 'start', active: active === resource }, () => {
-            res(ui, resource, { amount: have })
-            ui.text(t(`goods.${resource}`), SHADOW)
-          })) pick(resource, have)
-        }
-      })
-    }
-    ui.box({ id: 'truck', anchor: { centerX: 0, centerY: 0 }, width, maxHeight: ui.height - 24, skin: 'panel', padding: [16, 18], direction: 'column', gap: 10, align: 'stretch' }, () => {
-      ui.box({ direction: 'row', align: 'center', gap: 8 }, () => {
-        ui.box({ grow: 1 }, () => ui.text(t('truck.title', { name }), { color: COLORS.bright, wrap: width - 90 }))
-        if (ui.button('truck:close', { height: 36, padding: [0, 10] }, () => ui.text('✕', SHADOW))) close()
-        ui.tip('truck:close', t('truck.closeTip'))
-      })
-      if (menu.take.length) {
-        ui.box({ direction: 'column', gap: 6, align: 'stretch' }, () => {
-          ui.text(t('truck.take'), { color: COLORS.soft })
-          goods(menu.take, 'truck:take', (resource, have) => (picked = { building: menu.building, resource, amount: have }), chosen?.resource)
-          if (chosen && available >= 1) {
-            ui.box({ direction: 'row', align: 'center', gap: 4 }, () => {
-              if (ui.button('truck:less', { height: 36, padding: [0, 10], disabled: amount <= 1 }, () => ui.text(`−${CARRY_STEP}`, SHADOW))) picked = { ...chosen, amount: Math.max(1, amount - CARRY_STEP) }
-              ui.box({ minWidth: 56, direction: 'row', justify: 'center' }, () => res(ui, chosen.resource, { amount }))
-              if (ui.button('truck:more', { height: 36, padding: [0, 10], disabled: amount >= available }, () => ui.text(`+${CARRY_STEP}`, SHADOW))) picked = { ...chosen, amount: Math.min(available, amount + CARRY_STEP) }
-              if (ui.button('truck:all', { height: 36, padding: [0, 10], active: amount >= available }, () => ui.text(t('grid.all'), SHADOW))) picked = { ...chosen, amount: available }
-              if (ui.button('truck:where', { height: 36, padding: [0, 10], skin: 'button-primary' }, () => ui.text(t('truck.where'), SHADOW))) game.carry({ from: menu.building, resource: chosen.resource, amount })
-              ui.tip('truck:where', t('truck.whereTip', { capacity: menu.capacity }))
-            })
-          }
-        })
-      }
-      if (menu.unload.length) {
-        ui.box({ direction: 'column', gap: 6, align: 'stretch' }, () => {
-          ui.text(t('truck.unload'), { color: COLORS.soft })
-          goods(menu.unload, 'truck:unload', (resource, have) => order({ type: 'carry', units, from: -1, to: menu.building, resource, amount: have }))
-        })
-      }
-      if (menu.mine || menu.supply) {
-        ui.box({ direction: 'column', gap: 6, align: 'stretch' }, () => {
-          if (menu.mine && ui.button('truck:mine', { height: 36, padding: [0, 10], justify: 'start' }, () => ui.text(t('truck.mine'), SHADOW))) order({ type: 'haul', units, mine: menu.building })
-          if (menu.supply && ui.button('truck:supply', { height: 36, padding: [0, 10], justify: 'start' }, () => ui.text(t('truck.supply'), SHADOW))) order({ type: 'supply', units, target: menu.building })
-        })
-      }
-      if (!menu.take.length && !menu.unload.length && !menu.mine && !menu.supply) ui.text(t('truck.nothing'), { color: COLORS.soft, wrap: width - 36 })
     })
   }
 
@@ -753,12 +596,12 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
       })
       if (touch && groupsOpen && !state.editor) groups(ui, state, mapTop + (collapsed ? 44 : side + GUTTER), game, true)
       const showSteps = !!state.steps && !state.editor && !groupsOpen && !(layout.column && selected)
-      const stepsVisible = showSteps && steps(ui, state, top, game, ui.width < NARROW ? Math.max(collapsed ? 96 : 0, side) : 0)
+      const stepsVisible = showSteps && steps(ui, state, top, game, ui.width < NARROW_WIDTH ? Math.max(collapsed ? 96 : 0, side) : 0)
       const belowSteps = top + (stepsVisible ? (ui.rect('steps')?.height ?? 44) + GUTTER : 0)
       const belowMap = mapTop + (ui.rect('map-panel')?.height ?? (collapsed ? 40 : side)) + GUTTER
-      const belowTop = ui.width < NARROW ? Math.max(belowSteps, belowMap) : belowSteps
+      const belowTop = ui.width < NARROW_WIDTH ? Math.max(belowSteps, belowMap) : belowSteps
       if (state.alerts.length && !state.editor) alerts(ui, state, belowTop, game, touch)
-      toastColumn(ui, ui.width < NARROW ? belowTop + (state.alerts.length ? 36 : 0) : top, touch)
+      toastColumn(ui, ui.width < NARROW_WIDTH ? belowTop + (state.alerts.length ? 36 : 0) : top, touch)
       if (!state.editor) allies(ui, state, frame.bottom + 58, game)
       const chatWidth = !layout.portrait && selected ? Math.max(150, ui.width - layout.dockWidth - (layout.beside && !layout.column ? layout.selectionWidth : 0) - 3 * GUTTER) : undefined
       chat.draw(ui, state, GUTTER, layout.portrait ? frame.bottom + GUTTER : GUTTER, touch, chatWidth)

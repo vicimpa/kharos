@@ -534,6 +534,7 @@
     "depositTip": "Jazida: {name:lower}",
     "orBuy": "ou comprar: {building}",
     "leftUnknown": "reserva desconhecida",
+    "lastKnownReserve": "última reserva observada: {amount}",
     "left": "restam {amount}",
     "depleted": "esgotada",
     "depositDepleted": "a jazida está esgotada",

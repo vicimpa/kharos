@@ -1,5 +1,5 @@
 import type { Entity } from '@kharos/ecs'
-import { Accumulator, Batch, Beam, Building, Chaser, Converting, Missile, Owner, Position, Reactor, Shield, Silo, Turret, activeRepairs, isBurning, wrap, type PowerState } from '@kharos/sim-ts'
+import { Accumulator, Batch, Beam, Building, Chaser, Converting, Ghost, Missile, Owner, Position, Reactor, Shield, Silo, Turret, activeRepairs, isBurning, wrap, type PowerState } from '@kharos/sim-ts'
 import type { Audio } from '../audio/audio'
 import type { LoopName } from '../audio/sounds'
 import { HEARING, nearness, sideOf, soundCenter, type SoundOutput, type SoundScene } from './hearing'
@@ -37,7 +37,7 @@ export function createSoundLoops(scene: SoundScene, audio: Pick<Audio, 'loop'>, 
     // Перегруз: трещат перегруженные станции; своя сеть только что перегрузилась — сигнал.
     let overload = false
     for (const [entity, state] of states) {
-      if (state !== 'overload' || !world.has(entity, Position)) continue
+      if (state !== 'overload' || !world.has(entity, Position) || world.has(entity, Ghost)) continue
       const { x, y } = centerOf(entity)
       add('overload', x, y)
       if (world.get(entity, Owner)?.player === player) overload = true

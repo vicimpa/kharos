@@ -1,7 +1,7 @@
 import type { Entity } from '@kharos/ecs'
 import {
   Assembly, Building, Converting, GOODS, Interceptor, Inventory, Producer, Research, Site, amountOf, awaitsMaterials, buildingSpec, hasRoom, sitesShortOfCredits, interceptorLack, isOwn, missingFor,
-  recipeOf, shutDown, type Amounts, type BuildingType, type Good, type Sim,
+  recipeOf, shutDown, type Amounts, type BuildingType, type Good, type Ware, type Sim,
 } from '@kharos/sim-ts'
 import { networkHas } from '@kharos/sim-ts/upgrades'
 import { feedOf } from '@kharos/sim-ts/buildings'
@@ -52,7 +52,7 @@ export function lacksOf(sim: Sim, player: number): Map<Entity, Lack> {
   for (const [entity, , building] of world.query(Interceptor, Building)) {
     if (world.has(entity, Site) || !stands(entity) || interceptorLack(sim, entity) !== 'materials') continue
     const materials = buildingSpec(building.type).intercept?.materials ?? {}
-    note(entity, (Object.keys(materials) as Good[]).find((good) => !networkHas(sim, entity, { [good]: materials[good] })))
+    note(entity, (Object.keys(materials) as Ware[]).find((good) => !networkHas(sim, entity, { [good]: materials[good] })))
   }
   for (const [entity, building] of world.query(Building, Inventory)) {
     const feed = feedOf(buildingSpec(building.type))

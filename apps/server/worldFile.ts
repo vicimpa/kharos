@@ -1,6 +1,6 @@
-import { renameSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type { HostSave } from '@kharos/host'
-import { encodeSave, jsonSection, readJson, type Sections } from '@kharos/protocol/save'
+import { decodeSave, encodeSave, extraSections, jsonSection, readJson, type Sections } from '@kharos/protocol/save'
 
 /** Записи одного мира выполняются по порядку. Ошибку получает вызывающий, следующая запись может повториться. */
 export function createWorldWriter(path: string, extras?: Sections) {
@@ -16,5 +16,26 @@ export function createWorldWriter(path: string, extras?: Sections) {
     })
     pending = written.catch(() => {})
     return written
+  }
+}
+
+export async function loadWorld(path: string): Promise<{ state: HostSave; extras: Sections } | undefined> {
+  // Отказ файловой системы не делает файл повреждённым. При нём запуск прерывается до подмены мира.
+  let bytes: Uint8Array
+  try {
+    bytes = readFileSync(path)
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
+    throw error
+  }
+  try {
+    const { save, sections } = await decodeSave(bytes)
+    const host = readJson<Omit<HostSave, 'sim'>>(sections.get('HOST')) ?? { players: {}, names: {} }
+    return { state: { ...host, sim: save }, extras: extraSections(sections) }
+  } catch (error) {
+    const aside = `${path}.${Date.now()}.old`
+    renameSync(path, aside)
+    console.log(`сохранение не читается (${error instanceof Error ? error.message : error}), отложено в ${aside}, мир начинается заново`)
+    return undefined
   }
 }

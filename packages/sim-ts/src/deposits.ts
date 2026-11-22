@@ -1,32 +1,18 @@
 import type { Entity, World } from '@kharos/ecs'
-import deposits from '@kharos/base/deposits.json'
+import { layers } from '@kharos/base/layers'
+import { DEPOSIT_KINDS, type DepositKind, type BiomeName } from '@kharos/base/deposits'
 import { Biome, DEFAULT_CONFIG, biomeAt, hash, isBuildable, isCliffFoot, terrainAt, keyTile, tileKey } from '@kharos/shared/terrain'
 import { Deposit, Position } from './components'
 import type { Sim } from './sim'
 
+export { DEPOSIT_KINDS, type DepositSpec, type DepositKind } from '@kharos/base/deposits'
+
 /** Сторона клетки в тайлах: в каждой клетке мира не больше одного месторождения. */
-export const DEPOSIT_CELL = 40
+export const DEPOSIT_CELL = layers.deposits.cell
 /** Сторона месторождения в тайлах. Шахта встаёт ровно на него. */
 export const DEPOSIT_SIZE = 2
-/**
- * Виды месторождений — данные мода base (packages/base/data/deposits.json): запас (от min до max), сколько в секунду
- * из него добывает шахта и доли вида в каждом биоме (biomes).
- */
-export const DEPOSIT_KINDS = deposits as Record<keyof typeof deposits, DepositSpec>
-
-export interface DepositSpec {
-  min: number
-  max: number
-  rate: number
-  /** Доля этого вида среди месторождений биома, по имени биома из Biome (с маленькой буквы). */
-  biomes: Record<BiomeName, number>
-  about?: string
-}
-
-export type DepositKind = keyof typeof DEPOSIT_KINDS
 export const DEPOSIT_TYPES = Object.keys(DEPOSIT_KINDS) as DepositKind[]
 
-type BiomeName = 'erg' | 'saltFlats' | 'redWastes' | 'marsh'
 const BIOME_NAMES: Record<Biome, BiomeName> = { [Biome.Erg]: 'erg', [Biome.SaltFlats]: 'saltFlats', [Biome.RedWastes]: 'redWastes', [Biome.Marsh]: 'marsh' }
 
 /** Что чаще лежит в каком биоме: доли видов месторождений, см. DepositSpec.biomes. */
@@ -55,7 +41,7 @@ export interface DepositSpot {
   kind: DepositKind
   reserve: number
   /**
-   * Кто его нашёл — только у появившихся на смену выработанным, см. renewal.ts. Такое месторождение могло встать там,
+   * Кто его нашёл после появления или правки редактора. Такое месторождение могло встать там,
    * где игрок уже бывал, и знает о нём только тот, кто с тех пор видел его место. Нет поля — знает всякий, кто разведал.
    */
   found?: number[]
@@ -88,6 +74,8 @@ export interface DepositLayer {
   revision: number
   /** Ушедшие месторождения, которые кто-то ещё помнит. */
   ghosts: DepositGhost[]
+  /** Последний увиденный остаток по игроку и тайлу месторождения. Переживает удаление месторождения в тумане. */
+  reserves: Map<number, Map<number, number>>
   /** Тики, к которым должны появиться новые месторождения на смену выработанным, по возрастанию. */
   due: number[]
   /** Сколько мест перепробовано под новые месторождения: от этого числа идёт их случайный выбор. */
@@ -104,12 +92,14 @@ export interface DepositsSave {
   spots: number[]
   found?: number[]
   ghosts?: number[]
+  /** Игрок, ключ тайла и последний увиденный остаток подряд. В старых сохранениях этих наблюдений нет. */
+  reserves?: number[]
   due?: number[]
   spawned?: number
 }
 
 export function createDeposits(save?: DepositsSave, complete = false): DepositLayer {
-  const layer: DepositLayer = { cells: new Map(), complete, pending: false, revision: 0, ghosts: [], due: [], spawned: 0 }
+  const layer: DepositLayer = { cells: new Map(), complete, pending: false, revision: 0, ghosts: [], reserves: new Map(), due: [], spawned: 0 }
   if (save) loadDeposits(layer, save)
   return layer
 }
@@ -131,6 +121,9 @@ export function loadDeposits(layer: DepositLayer, save: DepositsSave) {
     if (spot) spot.found = found.slice(i + 3, i + 3 + count)
   }
   layer.ghosts = []
+  layer.reserves.clear()
+  const reserves = save.reserves ?? []
+  for (let i = 0; i + 2 < reserves.length; i += 3) rememberReserve(layer, reserves[i], reserves[i + 1], reserves[i + 2])
   const ghosts = save.ghosts ?? []
   for (let i = 0; i + 4 < ghosts.length; i += 5 + ghosts[i + 4]) {
     const [x, y, kind, reserve, count] = ghosts.slice(i, i + 5)
@@ -155,7 +148,15 @@ export function saveDeposits(layer: DepositLayer): DepositsSave {
     }
   }
   const ghosts = layer.ghosts.flatMap((ghost) => [ghost.x, ghost.y, DEPOSIT_TYPES.indexOf(ghost.kind), ghost.reserve, ghost.players.length, ...ghost.players])
-  return { cells, spots, ...(found.length && { found }), ...(ghosts.length && { ghosts }), ...(layer.due.length && { due: [...layer.due] }), ...(layer.spawned && { spawned: layer.spawned }) }
+  const reserves: number[] = []
+  for (const [player, known] of layer.reserves) for (const [tile, left] of known) reserves.push(player, tile, left)
+  return { cells, spots, ...(found.length && { found }), ...(ghosts.length && { ghosts }), ...(reserves.length && { reserves }), ...(layer.due.length && { due: [...layer.due] }), ...(layer.spawned && { spawned: layer.spawned }) }
+}
+
+function rememberReserve(layer: DepositLayer, player: number, tile: number, left: number) {
+  let observed = layer.reserves.get(player)
+  if (!observed) layer.reserves.set(player, (observed = new Map()))
+  observed.set(tile, left)
 }
 
 /**
@@ -169,6 +170,7 @@ export function knowsDeposit(sim: Sim, player: number, spot: DepositSpot) {
 
 /** Возрождённый игрок снова ищет новые месторождения и забывает давно выработанные. */
 export function forgetDeposits(layer: DepositLayer, player: number) {
+  layer.reserves.delete(player)
   for (const spots of layer.cells.values()) {
     for (const spot of spots) if (spot.found?.includes(player)) spot.found = spot.found.filter(id => id !== player)
   }
@@ -181,6 +183,58 @@ export function forgetDeposits(layer: DepositLayer, player: number) {
 export function seesDeposit(sim: Sim, player: number, spot: { x: number; y: number }) {
   for (let y = spot.y; y < spot.y + DEPOSIT_SIZE; y++) for (let x = spot.x; x < spot.x + DEPOSIT_SIZE; x++) if (sim.vision.sees(player, x, y)) return true
   return false
+}
+
+const surveyed = new WeakMap<DepositLayer, Map<number, { sight: number; layer: number }>>()
+
+/** Смена обзора или слоя: сверяет известные места и запоминает остаток у найденных. */
+export function surveyDeposits(sim: Sim, player: number) {
+  if (sim.options.fog === false) return
+  const layer = sim.deposits
+  let revisions = surveyed.get(layer)
+  if (!revisions) surveyed.set(layer, (revisions = new Map()))
+  const sight = sim.vision.field(player).changed
+  const previous = revisions.get(player)
+  if (previous?.sight === sight && previous.layer === layer.revision) return
+  revisions.set(player, { sight, layer: layer.revision })
+  for (let i = layer.ghosts.length - 1; i >= 0; i--) {
+    const ghost = layer.ghosts[i]
+    if (!ghost.players.includes(player) || !seesDeposit(sim, player, ghost)) continue
+    ghost.players = ghost.players.filter(id => id !== player)
+    if (!ghost.players.length) layer.ghosts.splice(i, 1)
+    layer.reserves.get(player)?.delete(tileKey(ghost.x, ghost.y))
+  }
+  for (const spot of visibleDeposits(sim, player)) {
+    if (spot.found && !spot.found.includes(player)) spot.found.push(player)
+    rememberReserve(layer, player, tileKey(spot.x, spot.y), reserveLeft(sim, spot.x, spot.y))
+  }
+}
+
+/** Видимые залежи, включая те, у которых виден только край в соседней клетке. */
+export function* visibleDeposits(sim: Sim, player: number) {
+  const cells = new Set<number>()
+  for (const key of sim.vision.seenCells(player, DEPOSIT_CELL)) {
+    const { x, y } = keyTile(key)
+    for (let dy = -1; dy <= 0; dy++) for (let dx = -1; dx <= 0; dx++) cells.add(tileKey(x + dx, y + dy))
+  }
+  for (const key of cells) {
+    const { x, y } = keyTile(key)
+    for (const spot of depositsIn(sim, x, y)) if (seesDeposit(sim, player, spot)) yield spot
+  }
+}
+
+export function observeDeposits(sim: Sim) {
+  if (sim.options.fog === false) return
+  const players = sim.vision.players()
+  for (const player of players) surveyDeposits(sim, player)
+  // При неизменном обзоре запас меняется только у месторождений, из которых уже добывали.
+  for (const [, at, deposit] of sim.world.query(Position, Deposit)) {
+    const spot = depositAt(sim, at.x, at.y)
+    if (!spot) continue
+    for (const player of players) if (seesDeposit(sim, player, spot)) {
+      rememberReserve(sim.deposits, player, tileKey(at.x, at.y), Math.max(0, spot.reserve - deposit.mined))
+    }
+  }
 }
 
 /** Ключ клетки, в которой лежит тайл (x, y). */
@@ -228,7 +282,10 @@ export function fillDeposits(sim: Sim) {
 
 /** Кладёт месторождение в слой. */
 export function addDeposit(sim: Sim, spot: DepositSpot) {
-  depositsIn(sim, Math.floor(spot.x / DEPOSIT_CELL), Math.floor(spot.y / DEPOSIT_CELL)).push({ ...spot })
+  const found = sim.vision.players().filter(player => seesDeposit(sim, player, spot))
+  const placed = { ...spot, found }
+  for (const player of found) rememberReserve(sim.deposits, player, tileKey(spot.x, spot.y), spot.reserve)
+  depositsIn(sim, Math.floor(spot.x / DEPOSIT_CELL), Math.floor(spot.y / DEPOSIT_CELL)).push(placed)
   sim.deposits.revision++
 }
 
@@ -237,6 +294,10 @@ export function dropDeposit(sim: Sim, x: number, y: number) {
   const spots = depositsIn(sim, Math.floor(x / DEPOSIT_CELL), Math.floor(y / DEPOSIT_CELL))
   const at = spots.findIndex((spot) => spot.x === x && spot.y === y)
   if (at < 0) return
+  const spot = spots[at]
+  const players = sim.vision.players().filter(player => knowsDeposit(sim, player, spot) && !seesDeposit(sim, player, spot))
+  if (players.length) sim.deposits.ghosts.push({ x, y, kind: spot.kind, reserve: spot.reserve, players })
+  for (const player of sim.vision.players()) if (seesDeposit(sim, player, spot)) sim.deposits.reserves.get(player)?.delete(tileKey(x, y))
   spots.splice(at, 1)
   const mined = depositEntity(sim, x, y)
   if (mined !== undefined) sim.world.destroy(mined)

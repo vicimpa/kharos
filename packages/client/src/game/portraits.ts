@@ -10,7 +10,7 @@ const ANGLE = -Math.PI / 4
 const PAD = 2
 
 /** Башни на корпусе: у юнита — под его углом, у турели — на месте. */
-function drawMounts(image: Pixmap, mounts: MountSpec[] | undefined, angle: number, team: Team = 'own') {
+function drawMounts(image: Pixmap, mounts: readonly MountSpec[] | undefined, angle: number, team: Team = 'own') {
   for (const mount of mounts ?? []) {
     const x = (Math.cos(angle) * mount.along - Math.sin(angle) * mount.across) * 16
     const y = (Math.sin(angle) * mount.along + Math.cos(angle) * mount.across) * 16

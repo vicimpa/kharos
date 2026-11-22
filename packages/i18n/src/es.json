@@ -534,6 +534,7 @@
     "depositTip": "Yacimiento: {name:lower}",
     "orBuy": "o comprar: {building}",
     "leftUnknown": "reserva desconocida",
+    "lastKnownReserve": "última reserva observada: {amount}",
     "left": "quedan {amount}",
     "depleted": "agotado",
     "depositDepleted": "el yacimiento está agotado",

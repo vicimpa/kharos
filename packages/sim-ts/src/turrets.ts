@@ -1,5 +1,5 @@
 import type { Entity, World } from '@kharos/ecs'
-import turrets from '@kharos/base/turrets.json'
+import { TURRETS, type TurretType, type TurretSpec } from '@kharos/base/turrets'
 import { BUILDINGS, buildingSpec } from './buildingTypes'
 import { NONE, turnToward, wrap } from './common'
 import { Armed, Attached, Building, Carrier, Owner, Position, Repair, Turret, Unit } from './components'
@@ -7,37 +7,10 @@ import type { Sim } from './sim'
 import { UNITS, unitSpec } from './unitTypes'
 import { WEAPONS, hitsLayer, type WeaponType } from './weapons'
 
-/**
- * Что симуляция знает о виде турели. Турель — отдельная сущность, прикреплённая к носителю (Attached):
- * едет с юнитом или стоит на здании, но поворачивается сама. Урона не получает — бьют по носителю, и гибнет она вместе с ним.
- * Как она выглядит, знает клиент: см. game/units/turretArt.ts.
- */
-export interface TurretSpec {
-  /** Как быстро поворачивает, в радианах в секунду. */
-  turn: number
-  /** Радиус в тайлах: снаряд вылетает с его края. */
-  radius: number
-  /** Чем стреляет; см. combat.ts. */
-  weapon?: WeaponType
-  /** Строит и чинит всё своё в этом радиусе, в тайлах; см. construction.ts. */
-  repair?: number
-  /** Пояснение к записи для того, кто правит данные; игре не нужно. */
-  about?: string
-}
+export { TURRETS, type TurretSpec, type MountSpec, type TurretType } from '@kharos/base/turrets'
 
-/** Виды турелей — данные мода base (packages/base/data/turrets.json). */
-export const TURRETS = turrets as Record<keyof typeof turrets, TurretSpec>
-
-export type TurretType = keyof typeof TURRETS
 export const TURRET_TYPES = Object.keys(TURRETS) as TurretType[]
 export const turretSpec = (type: TurretType): TurretSpec => TURRETS[type]
-
-/** Где на носителе стоит турель: вперёд (along) и вправо (across) от его центра, в тайлах. */
-export interface MountSpec {
-  turret: TurretType
-  along: number
-  across: number
-}
 
 /** Где турель с таким креплением стоит, когда носитель в (x, y) смотрит под углом facing. */
 const mountedAt = (x: number, y: number, facing: number, along: number, across: number) => ({

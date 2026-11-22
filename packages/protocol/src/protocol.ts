@@ -1,9 +1,8 @@
 import type { Command, SimOptions } from '@kharos/sim-ts'
 import type { EditOp } from '@kharos/sim-ts/editOps'
 import type { DepositsSave } from '@kharos/sim-ts/deposits'
-import type { Trace } from '@kharos/sim-ts/traces'
 import type { CommandInfo } from './chatCommands'
-import { LAND, decodeDelta } from './codec'
+import { LAND, decodeDelta, type DeltaChanges } from './codec'
 import type { Text } from '@kharos/i18n'
 
 /**
@@ -11,7 +10,7 @@ import type { Text } from '@kharos/i18n'
  * из тех же компонентов и правил, что у сервера. Поднимай её при каждом изменении протокола, компонентов из SAVED
  * или симуляции, которое меняет то, что видит клиент.
  */
-export const PROTOCOL_VERSION = 53
+export const PROTOCOL_VERSION = 54
 
 /** Порт сервера по умолчанию. */
 export const DEFAULT_PORT = 8787
@@ -35,36 +34,29 @@ export type ServerMessage =
   /**
    * Мир после тика tick — то, что поменялось в том, что игрок видит. set — новые сущности целиком и поменявшиеся
    * компоненты остальных, unset — снятые компоненты, remove — сущности, которых игрок больше не видит или которых
-   * не стало. Первое после приветствия приносит весь видимый мир. motion — места и повороты: номер сущности, x, y,
+   * не стало. При смене живого здания на последнее наблюдение (Ghost) и обратно тот же id удаляется перед set.
+   * Первое после приветствия приносит видимый мир и запомненные объекты. motion — места и повороты: номер сущности, x, y,
    * поворот (нет — NaN) и срок подряд, см. MOTION_FIELDS; они идут не в set, а отдельно и двоично, см. codec.ts.
    * Новое и пропавшее приходит в том же тике, остальное — когда до него дошла очередь хоста, см. host.ts: при
    * перегрузке сущность может отстать на несколько тиков, и срок в её движении говорит, на сколько.
    */
-  | { type: 'delta'; tick: number; set: [number, Record<string, object>][]; unset: [number, string[]][]; remove: number[]; motion: number[] }
+  | ({ type: 'delta'; tick: number; motion: number[] } & DeltaChanges)
   /** Сразу после приветствия: что игрок разведал раньше, см. Vision.map. Открытая карта остаётся открытой. */
   | { type: 'explored'; map: number[] }
-  /**
-   * Сразу после приветствия: чужие здания, которые игрок видел раньше и сейчас не видит, — номер сущности и её
-   * компоненты, какими он их видел, см. buildMemory.ts. Клиент показывает их призраками, как те, что ушли в туман
-   * при нём.
-   */
-  | { type: 'remembered'; buildings: [number, Record<string, object>][] }
-  /** Следы, которые игрок только что увидел: каждый приходит один раз, дальше клиент держит его сам до конца срока. */
-  | { type: 'traces'; traces: Trace[] }
   /**
    * Карта мира, сжатая (см. saveLand и packages/protocol/src/save.ts): двоичный кадр LAND после приветствия. До неё клиент рисует
    * местность по генератору из приветствия.
    */
   | { type: 'land'; data: Uint8Array }
-  /** Правки карты, см. takeEdits: x, y и четыре байта тайла подряд. */
-  | { type: 'tiles'; edits: number[] }
+  /** Правки карты: x, y и четыре байта тайла подряд. У изменений слоёв tick задаёт кадр публикации, у начальных данных его нет. */
+  | { type: 'tiles'; edits: number[]; tick?: number }
   /**
    * Готовое покрытие, которое игрок знает, см. paveMemory.ts: x, y и код (paveCode) подряд, NO_PAVE — покрытия больше
    * нет. При входе — всё знаемое (reset), дальше — узнанное.
    */
-  | { type: 'paving'; tiles: number[]; reset?: true }
+  | { type: 'paving'; tiles: number[]; reset?: true; tick?: number }
   /** Месторождения: слой целиком, см. DepositLayer. Шлётся при входе и когда слой поменялся. */
-  | { type: 'deposits'; deposits: DepositsSave }
+  | { type: 'deposits'; deposits: Pick<DepositsSave, 'cells' | 'spots' | 'reserves'>; tick?: number }
   /** Новые сообщения чата. Хост их не хранит: вошедший позже прошлых не увидит. */
   | { type: 'chat'; lines: ChatLine[] }
   /**

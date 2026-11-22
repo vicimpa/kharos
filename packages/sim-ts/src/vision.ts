@@ -2,7 +2,8 @@ import type { Entity, World } from '@kharos/ecs'
 import { tileKey } from '@kharos/shared/terrain'
 import { alliesIn } from './allies'
 import { BUILDINGS, buildingSpec } from './buildingTypes'
-import { Attached, Batch, Building, Chaser, Glare, Mark, Missile, Off, Owner, Player, Position, Scan, Shot, Site, Unit } from './components'
+import { Attached, Batch, Building, Chaser, Deposit, Glare, Mark, Missile, Off, Owner, Player, Position, Scan, Shot, Site, Unit } from './components'
+import { DEPOSIT_SIZE } from './deposits'
 import type { Bounds, Sim } from './sim'
 import { TURRETS } from './turrets'
 import { unitSpec, type UnitType } from './unitTypes'
@@ -22,7 +23,7 @@ const SCAN_TICKS = 30
 const VISION_TICKS = 4
 
 /** Дальность самого дальнобойного оружия у вида — своего или на турелях. */
-function longestRange(weapon: keyof typeof WEAPONS | undefined, mounts: { turret: keyof typeof TURRETS }[] = []) {
+function longestRange(weapon: keyof typeof WEAPONS | undefined, mounts: readonly { turret: keyof typeof TURRETS }[] = []) {
   let range = weapon ? WEAPONS[weapon].range : 0
   for (const { turret } of mounts) {
     const own = TURRETS[turret].weapon
@@ -68,7 +69,7 @@ export function buildingSight(type: keyof typeof BUILDINGS, site = false, off = 
 
 /**
  * Что видит игрок: тайл открыт сейчас, разведан раньше или ещё не разведан. Считается по его юнитам и зданиям
- * одинаково на хосте — им хост решает, что слать клиенту, — и в клиенте, где по нему рисуется туман.
+ * на хосте. Реплика рисует туман по присланной маске того же кадра, что и сущности.
  */
 export interface Vision {
   /** Видит ли игрок тайл сейчас. */
@@ -86,6 +87,9 @@ export interface Vision {
   cells(player: number): { cells: Uint8Array; changed: number }
   /** Состояние тайлов и границы последней правки для тумана и мини-карты. */
   field(player: number): VisionField
+  /** Изменения битовой маски для подключения, получившего указанную ревизию. */
+  sightSince(player: number, revision?: number): SightPatch | undefined
+  receiveSight(player: number, patch: SightPatch): void
   /**
    * Ячейки стороной size тайлов, в которых игрок сейчас видит хоть один тайл, — ключами tileKey от номера ячейки.
    * Так хост проверяет не всё разложенное по ячейкам, а только то, что игрок может видеть.
@@ -107,6 +111,8 @@ export interface Vision {
    * и у игроков, которые сейчас не подключены.
    */
   update(): void
+  /** Пересчитывает уже открытый обзор сразу при смене союзников, сохраняя разведанную карту. */
+  refresh(player: number): void
   /** Забывает всё: разведанное в том числе. */
   reset(): void
   /** Забывает обзор и разведанное одного игрока: он начинает заново и карту открывает снова. */
@@ -116,6 +122,13 @@ export interface Vision {
 const HIDDEN = 0
 const EXPLORED = 1
 const VISIBLE = 2
+
+/** Номер слова и 32 бита текущего обзора подряд. При пропуске ревизий передаётся также разведанное между кадрами. */
+export interface SightPatch {
+  words: number[]
+  reset?: true
+  explored?: number[]
+}
 
 export interface VisionField {
   readonly changed: number
@@ -127,6 +140,14 @@ const has = (bits: Uint32Array, index: number) => (bits[index >>> 5] & (1 << (in
 const set = (bits: Uint32Array, index: number) => { bits[index >>> 5] |= 1 << (index & 31) }
 const unset = (bits: Uint32Array, index: number) => { bits[index >>> 5] &= ~(1 << (index & 31)) }
 
+/** Номера тайлов, для которых установлен бит в слове маски. */
+function eachBit(word: number, bits: number, visit: (index: number) => void) {
+  while (bits) {
+    visit(word * 32 + 31 - Math.clz32(bits & -bits))
+    bits &= bits - 1
+  }
+}
+
 interface Sight {
   explored: Uint32Array
   visible: Uint32Array
@@ -136,19 +157,18 @@ interface Sight {
   changed: number
   dirty: Bounds
   field: VisionField
+  changedWords: Set<number>
+  lastSightChange: number
   /** Плотная копия только для тех, кому нужен старый интерфейс cells(). */
   dense?: { cells: Uint8Array; changed: number }
-  /** Ячейки с видимыми тайлами, посчитанные для этого tick и этой стороны, см. Vision.seenCells. */
-  seen?: { tick: number; size: number; cells: Set<number> }
+  /** Видимые ячейки каждой используемой сетки, пока маска обзора та же. */
+  seen: Map<number, Set<number>>
 }
 
 /**
- * fog: false — тумана нет: каждому игроку видна вся карта, и считать обзор не нужно. strict — обзор пересчитывается
- * только в update (система vision хоста): тогда он не зависит от того, какая система спросила первой, и его можно
- * считать где угодно — хоть в Rust (docs/layers.md, С5). Без strict — при первом вопросе после VISION_TICKS тиков:
- * так копии клиента, у которой нет систем тика.
+ * Хост пересчитывает обзор в системе vision. Реплика получает битовую маску того же тика вместе с сущностями.
  */
-export function createVision(world: World, bounds: Bounds, tick: () => number, fog = true, strict = false): Vision {
+export function createVision(world: World, bounds: Bounds, tick: () => number, fog = true, source: 'simulation' | 'replica' = 'simulation'): Vision {
   const width = bounds.right - bounds.left
   const height = bounds.bottom - bounds.top
   const words = fog ? Math.ceil(width * height / 32) : 0
@@ -202,11 +222,12 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
    * Обзор игрока; settle — пересчитать, если с прошлого подсчёта прошло VISION_TICKS тиков. Новый игрок считается
    * сразу, при первом вопросе.
    */
-  const sightOf = (player: number, settle = !strict) => {
+  const sightOf = (player: number, settle = false) => {
     let sight = sights.get(player)
     if (!sight) {
       const current: Sight = {
         explored: new Uint32Array(words), visible: new Uint32Array(words), lit: [], tick: -1, changed: 0, dirty: bounds,
+        changedWords: new Set(), lastSightChange: -1, seen: new Map(),
         field: {
           get changed() { return current.changed },
           at: fog ? (index) => has(current.visible, index) ? VISIBLE : has(current.explored, index) ? EXPLORED : HIDDEN : () => VISIBLE,
@@ -217,7 +238,7 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
       sights.set(player, sight)
       settle = true
     }
-    if (!settle) return sight
+    if (!settle || source === 'replica') return sight
     const now = tick()
     if (!fog) {
       sight.tick = now
@@ -247,13 +268,20 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
     // Вспышка ядерного взрыва открывает свой круг всем, см. silos.ts.
     for (const [, glare, position] of world.query(Glare, Position)) if (now < glare.until) stamp(position.x, position.y, glare.radius)
     const dirty = changes()
+    const changedWords = new Set<number>()
     // Сравниваем только открытые раньше или сейчас тайлы. Старый набор освобождает рабочий буфер для следующего игрока.
     for (const index of nextLit) {
-      if (!has(sight.visible, index)) dirty.add(index)
+      if (!has(sight.visible, index)) {
+        dirty.add(index)
+        changedWords.add(index >>> 5)
+      }
       set(sight.explored, index)
     }
     for (const index of sight.lit) {
-      if (!has(nextVisible, index)) dirty.add(index)
+      if (!has(nextVisible, index)) {
+        dirty.add(index)
+        changedWords.add(index >>> 5)
+      }
       unset(sight.visible, index)
     }
     const visible = sight.visible
@@ -264,6 +292,11 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
     nextLit = lit
     nextLit.length = 0
     dirty.finish(sight)
+    if (changedWords.size) {
+      sight.seen.clear()
+      sight.changedWords = changedWords
+      sight.lastSightChange = sight.changed
+    }
     return sight
   }
 
@@ -296,28 +329,32 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
       if (world.get(target, Owner)?.player === player) return true
       const position = world.get(target, Position)
       if (!position) return false
-      const building = world.get(target, Building)
-      if (!building) return vision.sees(player, position.x, position.y)
-      const { width: w, height: h } = BUILDINGS[building.type]
+      const { width: w, height: h } = sightFootprint(world, target)
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (vision.sees(player, position.x + x, position.y + y)) return true
       return false
     },
     seenCells(player, size) {
       const sight = sightOf(player)
-      if (sight.seen?.tick === sight.tick && sight.seen.size === size) return sight.seen.cells
+      const cached = sight.seen.get(size)
+      if (cached) return cached
       const cells = new Set<number>()
       if (!fog) {
         for (let y = Math.floor(bounds.top / size); y <= Math.floor((bounds.bottom - 1) / size); y++) {
           for (let x = Math.floor(bounds.left / size); x <= Math.floor((bounds.right - 1) / size); x++) cells.add(tileKey(x, y))
         }
       } else {
-        for (const index of sight.lit) {
+        const add = (index: number) => {
           const x = (index % width) + bounds.left
           const y = Math.floor(index / width) + bounds.top
           cells.add(tileKey(Math.floor(x / size), Math.floor(y / size)))
         }
+        if (source === 'replica') {
+          for (let word = 0; word < sight.visible.length; word++) {
+            eachBit(word, sight.visible[word], add)
+          }
+        } else for (const index of sight.lit) add(index)
       }
-      sight.seen = { tick: sight.tick, size, cells }
+      sight.seen.set(size, cells)
       return cells
     },
     cells(player) {
@@ -334,6 +371,42 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
     },
     field(player) {
       return sightOf(player).field
+    },
+    sightSince(player, revision) {
+      if (!fog) return
+      const sight = sightOf(player)
+      if (revision === sight.changed) return
+      const words: number[] = []
+      if (revision === sight.changed - 1 && sight.lastSightChange === sight.changed) {
+        for (const word of sight.changedWords) words.push(word, sight.visible[word])
+        return { words }
+      }
+      for (let word = 0; word < sight.visible.length; word++) {
+        if (sight.visible[word]) words.push(word, sight.visible[word])
+      }
+      // Первый кадр следует сразу за сообщением explored. При догоняющем кадре разведка могла измениться дважды.
+      return { words, reset: true, ...(revision !== undefined && { explored: vision.map(player) }) }
+    },
+    receiveSight(player, patch) {
+      const sight = sightOf(player)
+      if (patch.explored) vision.explore(player, patch.explored)
+      const dirty = changes()
+      const write = (word: number, value: number) => {
+        const changed = sight.visible[word] ^ value
+        sight.visible[word] = value
+        sight.explored[word] |= value
+        eachBit(word, changed, dirty.add)
+      }
+      if (patch.reset) {
+        for (let word = 0; word < sight.visible.length; word++) if (sight.visible[word]) write(word, 0)
+      }
+      for (let i = 0; i < patch.words.length; i += 2) {
+        const word = patch.words[i], value = patch.words[i + 1]
+        if (!Number.isInteger(word) || word < 0 || word >= words || !Number.isInteger(value) || value < 0 || value > 0xffffffff) throw new RangeError('Некорректное слово обзора')
+        write(word, value)
+      }
+      sight.seen.clear()
+      dirty.finish(sight)
     },
     exploredIn(player, x, y, w, h) {
       for (let tileY = Math.floor(y); tileY < y + h; tileY++) for (let tileX = Math.floor(x); tileX < x + w; tileX++) if (vision.explored(player, tileX, tileY)) return true
@@ -372,11 +445,17 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
       dirty.finish(sight)
     },
     players: () => [...sights.keys()],
+    refresh(player) {
+      const sight = sights.get(player)
+      if (!sight) return
+      sight.tick = -1
+      sightOf(player, true)
+    },
     update() {
       const players = new Set<number>()
       for (const [, owner] of world.query(Owner, Position)) if (owner.player) players.add(owner.player)
       // Без ленивого пересчёта обзор игрока без юнитов и зданий (видит союзное и вспышки) обновляет тоже update.
-      if (strict) for (const player of sights.keys()) players.add(player)
+      for (const player of sights.keys()) players.add(player)
       for (const player of players) sightOf(player, true)
     },
     reset() {
@@ -415,6 +494,14 @@ export interface Sighting {
 }
 
 const TO_EVERYONE: Sighting = { rule: EVERYONE, owner: NOBODY, x: 0, y: 0, width: 0, height: 0 }
+
+const SINGLE_TILE = { width: 1, height: 1 }
+const DEPOSIT_TILES = { width: DEPOSIT_SIZE, height: DEPOSIT_SIZE }
+function sightFootprint(world: World, entity: Entity) {
+  const type = world.get(entity, Building)?.type ?? world.get(entity, Site)?.type
+  if (type) return BUILDINGS[type]
+  return world.has(entity, Deposit) ? DEPOSIT_TILES : SINGLE_TILE
+}
 
 /**
  * Кому сущность видна, см. Sighting. Своё — всегда; счёт игрока и поток в его трубе — ему и его союзникам, см.
@@ -457,8 +544,7 @@ export function sightingOf(world: World, entity: Entity): Sighting {
   const owner = world.get(target, Owner)?.player ?? NOBODY
   const position = world.get(target, Position)
   if (!position) return { rule: SEEN, owner, x: 0, y: 0, width: 0, height: 0 }
-  const building = world.get(target, Building)
-  const { width, height } = building ? BUILDINGS[building.type] : { width: 1, height: 1 }
+  const { width, height } = sightFootprint(world, target)
   return { rule: SEEN, owner, x: position.x, y: position.y, width, height }
 }
 
