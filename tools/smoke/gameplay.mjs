@@ -29,6 +29,7 @@ try {
       ['desktop', { width: 1280, height: 800 }, false, desktop],
       ['mobile', { width: 390, height: 844 }, true, mobile],
       ['ru-mobile', { width: 390, height: 844 }, true, russianMobile, 'ru-RU'],
+      ['research-hud', { width: 1280, height: 800 }, false, researchHud, 'ru-RU'],
       ['hybrid', { width: 1024, height: 768 }, true, hybrid],
       ['control-focus', { width: 1024, height: 768 }, true, page => controlFocus(page, newGame)],
       ['gridkeys', { width: 1280, height: 800 }, false, gridKeys],
@@ -90,17 +91,46 @@ async function newGame(page, touch = false) {
   return { x: Math.round(field.x + field.width / 2), y: Math.round((map.y + field.y + field.height) / 2) }
 }
 
-async function production(page) {
-  const buffer = execFileSync('bun', ['tools/smoke/productionExitSave.ts'])
+async function loadSave(page, fixture, name) {
+  const buffer = execFileSync('bun', [fixture])
   await ui(page, 'loading:proceed').click()
   await ui(page, 'menu:saves').click()
   const chooser = page.waitForEvent('filechooser')
   await ui(page, 'menu:saves:load').click()
-  await (await chooser).setFiles({ name: 'factory.kharos', mimeType: 'application/octet-stream', buffer })
-  await page.getByText('Closed exits', { exact: true }).waitFor()
+  await (await chooser).setFiles({ name: 'test.kharos', mimeType: 'application/octet-stream', buffer })
+  await page.getByText(name, { exact: true }).waitFor()
   const id = await page.evaluate(() => JSON.parse(localStorage.getItem('kharos.saves'))[0].id)
   await ui(page, `save:${id}:play`).click()
   await ui(page, 'menu').waitFor()
+}
+
+async function researchHud(page) {
+  await loadSave(page, 'tools/smoke/researchHudSave.ts', 'Исследования')
+  const button = ui(page, 'tech')
+  for (const width of [1280, 320, 600]) {
+    await page.setViewportSize({ width, height: 800 })
+    await button.getByText('Компоненты', { exact: true }).waitFor()
+    await button.getByText('26%', { exact: true }).waitFor()
+    await button.getByText('R', { exact: true }).waitFor({ state: width >= 600 ? 'visible' : 'hidden' })
+    const left = await ui(page, 'top:left').boundingBox()
+    const right = await ui(page, 'top:right').boundingBox()
+    assert.ok(left.x + left.width < right.x && right.x + right.width <= width)
+    const gap = (left.x + left.width + right.x) / 2
+    assert.ok(await page.evaluate(x => document.elementFromPoint(x, 20) === document.querySelector('#root > canvas'), gap))
+  }
+  await button.click()
+  await ui(page, 'tech:earthworks').click({ modifiers: ['Shift'] })
+  await ui(page, 'tech:close').click()
+  await button.getByText('Землеройные работы', { exact: true }).waitFor()
+  await page.setViewportSize({ width: 240, height: 800 })
+  await button.getByText(/^З.*…$/).waitFor()
+  await button.getByText('0%', { exact: true }).waitFor()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await button.getByText('Землеройные работы', { exact: true }).waitFor()
+}
+
+async function production(page) {
+  await loadSave(page, 'tools/smoke/productionExitSave.ts', 'Closed exits')
   await page.mouse.click(640, 400)
   const warning = ui(page, 'selection').getByText('Unit ready. Clear an exit beside this building.')
   await warning.waitFor()

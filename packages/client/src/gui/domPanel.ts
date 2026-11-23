@@ -95,7 +95,7 @@ function patchElement(dom: Mounted, node: GuiNode, parent: Rect, root: boolean, 
   const paint = style.background ? `background-color:${style.background};` : ''
   const outline = style.outline ? `box-shadow:inset 0 0 0 ${OUTLINE}px ${style.outline};` : ''
   const alpha = style.alpha === undefined ? '' : `opacity:${fraction(style.alpha)};`
-  const pointer = style.passive ? 'pointer-events:none;' : root ? 'pointer-events:auto;' : ''
+  const pointer = style.passive ? 'pointer-events:none;' : root || style.passive === false ? 'pointer-events:auto;' : ''
   const text = leaf?.kind === 'text'
     ? `font:${FONTS[leaf.font].font};line-height:${FONTS[leaf.font].line}px;color:${leaf.color};${leaf.shadow ? `text-shadow:${leaf.lift}px ${leaf.lift}px ${leaf.shadow};` : ''}`
     : leaf?.kind === 'input' ? `color:${leaf.options.color ?? 'inherit'};` : ''

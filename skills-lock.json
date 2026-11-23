@@ -56,6 +56,13 @@
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
+    "game-development": {
+      "commit": "548044633bf7c1b2b426447cb79cb27139df3cd7",
+      "computedHash": "d2b8038854fd3641f324f96a11a4bccb4594c17cd010563efe944174a0ee3900",
+      "skillPath": "skills/game-development/SKILL.md",
+      "source": "sickn33/agentic-awesome-skills",
+      "sourceType": "github"
+    },
     "grilling": {
       "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
       "computedHash": "2ec305e94fd9cc7fb73af2d068c70ab9afe7f9a90d5a0dfb982b00a8f8f350a3",
@@ -70,11 +77,32 @@
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
+    "multiplayer": {
+      "commit": "548044633bf7c1b2b426447cb79cb27139df3cd7",
+      "computedHash": "5a88323016668a5a731227c5cf1d4e339c795275602be267550b2e6200a8d808",
+      "skillPath": "plugins/agentic-awesome-skills/skills/game-development/multiplayer/SKILL.md",
+      "source": "sickn33/agentic-awesome-skills",
+      "sourceType": "github"
+    },
+    "requesting-code-review": {
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "computedHash": "32bcc25e8c3315d0150f646ee0067c9d4bfbc7719c34012db9c202e17cce8a14",
+      "skillPath": "skills/requesting-code-review/SKILL.md",
+      "source": "obra/superpowers",
+      "sourceType": "github"
+    },
     "simplicity-audit": {
       "commit": "0f90f074fd018ffbd7fab9d96d65fee23d44295d",
       "computedHash": "5a6b35235087a0365fdb34028767c6b18815ced21c03b660c04207c9fa2fed7a",
       "skillPath": "skills/simplicity-audit/SKILL.md",
       "source": "petekp/agent-skills",
+      "sourceType": "github"
+    },
+    "systematic-debugging": {
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "computedHash": "79ff0583175346e39431b0dc713b223edd1bd7a7ea2b6c8b78b2fb9a3fed6782",
+      "skillPath": "skills/systematic-debugging/SKILL.md",
+      "source": "obra/superpowers",
       "sourceType": "github"
     },
     "tdd": {
@@ -84,11 +112,39 @@
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
+    "test-driven-development": {
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "computedHash": "2782702b2cf69ace085ed30d067b6f8bfd2d777ad51770fc5bdae9cb5c1b5c04",
+      "skillPath": "skills/test-driven-development/SKILL.md",
+      "source": "obra/superpowers",
+      "sourceType": "github"
+    },
     "tl-knip": {
       "commit": "0fdf6a1ab28bb40eb9f5d717635617ccf5878dc6",
       "computedHash": "ac358e098a2aca06da73023b02d2d31860b2580ab309212e4174aceca237926d",
       "skillPath": "skills/tl-knip/SKILL.md",
       "source": "toddlevy/tl-agent-skills",
+      "sourceType": "github"
+    },
+    "verification-before-completion": {
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "computedHash": "09b0e3a4689c1c38a3b8fc6ef57a1d4165aa33c0013d546dbde9dd348941a319",
+      "skillPath": "skills/verification-before-completion/SKILL.md",
+      "source": "obra/superpowers",
+      "sourceType": "github"
+    },
+    "web-games": {
+      "commit": "548044633bf7c1b2b426447cb79cb27139df3cd7",
+      "computedHash": "4605441a528eacf2b0c3b9726098f3ef135c5d7d81baabc808cdf16546258fae",
+      "skillPath": "plugins/agentic-awesome-skills/skills/game-development/web-games/SKILL.md",
+      "source": "sickn33/agentic-awesome-skills",
+      "sourceType": "github"
+    },
+    "writing-plans": {
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "computedHash": "ef082ddb5354d736059397133b3682e8a0c85c57906affe47c9da354cbb7c91e",
+      "skillPath": "skills/writing-plans/SKILL.md",
+      "source": "obra/superpowers",
       "sourceType": "github"
     }
   },
