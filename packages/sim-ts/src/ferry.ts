@@ -15,8 +15,7 @@ import { zonesOf } from './zones'
  * уходит из хранилищ, — и всё выгружается у главного здания получателя через TRANSFER_SECONDS, как рейс
  * космопорта (см. trade.ts). Пока корабль летит, космопорт занят: и продавать, и слать второй подарок нельзя.
  * Получатель без главного здания — тогда и выгружать некуда — принять подарок не может: отправка отклоняется.
- * Юнитов так не передают: их управление отдают союзнику сразу, см. gift.ts. Уведомления об отправке и прибытии
- * шлёт хост по самой сущности корабля, см. host.ts.
+ * Управление юнитами передаёт gift.ts. Хост сообщает сторонам о первом и последнем тиках рейса.
  */
 
 /** Сколько секунд летит корабль с подарком: столько же, сколько рейс космопорта. */
@@ -93,8 +92,15 @@ export function ferry(sim: Sim) {
   const { world } = sim
   /** Что не вошло в хранилища: упадёт на землю после обхода — во время него мир не меняют, см. ниже. */
   const spills: { x: number; y: number; items: Amounts }[] = []
-  for (const [, transfer] of world.query(Transfer)) {
-    if (transfer.done) continue
+  for (const [port, transfer] of world.query(Transfer)) {
+    if (transfer.done) {
+      world.remove(port, Transfer)
+      continue
+    }
+    if (transfer.left === transfer.total) {
+      const owner = world.get(port, Owner)
+      if (owner) sim.events.push({ type: 'ferryDeparted', player: owner.player, to: transfer.to })
+    }
     if (--transfer.left > 0) continue
     if (transfer.credits) addCredits(sim, transfer.to, transfer.credits)
     // Груз идёт в хранилища получателя; то, что не вошло, падает на землю у его главного здания.
@@ -104,9 +110,9 @@ export function ferry(sim: Sim) {
       if (amount - stored >= 1e-9) spill[resource] = amount - stored
     }
     if (Object.keys(spill).length) spills.push({ x: transfer.x, y: transfer.y, items: spill })
-    transfer.credits = 0
-    transfer.goods = {}
-    transfer.done = true
+    const owner = world.get(port, Owner)
+    if (owner) sim.events.push({ type: 'ferryArrived', player: owner.player, to: transfer.to })
+    world.remove(port, Transfer)
   }
   // Дропы роняем после обхода: во время обхода сущность только заводится, а компоненты ей добавят после него.
   for (const { x, y, items } of spills) dropItems(sim, x, y, items)

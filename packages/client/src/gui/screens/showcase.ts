@@ -3,9 +3,9 @@
 // происходящим. Сценка, которая не встала на этой местности или кончилась раньше времени, сменяется следующей. Если
 // отрисовка не запустилась (нет WebGL 2), фон просто остаётся тёмным. Перенесено со страницы (packages/client/src/ui/Showcase.tsx).
 
-import { createGame, simOptions, type Game } from '../../game/game'
+import { createGame, type Game } from '../../game/game'
 import { stage } from '../../game/stage'
-import type { MapSettings } from '@kharos/shared/settings'
+import { simOptions, type MapSettings } from '@kharos/shared/settings'
 import { LOCAL_PLAYER } from '@kharos/host/local'
 import { SCENES, createSim, type SceneName } from '@kharos/sim-ts'
 import type { Ui } from '../ui'

@@ -1,8 +1,8 @@
 import type { Entity } from '@kharos/ecs'
 import { UNIT_TYPES, creditsOf, flies, isDefeated, type UnitType } from '@kharos/sim-ts'
 import { Attached, Building, Owner, Position, Unit } from '@kharos/sim-ts/components'
-import { PLAYER_ARG } from '@kharos/protocol/chatCommands'
-import { hostText } from '@kharos/i18n'
+import { PLAYER_ARG } from '@kharos/protocol'
+import { hostText } from '@kharos/i18n/messages'
 import { erase, putUnit, setCredits, setHealth } from '@kharos/sim-ts/editor'
 import { freeTilesNear } from '@kharos/sim-ts/units'
 import { usage, type Caller, type CommandPlayers, type HostCommand } from './commandRegistry'
@@ -41,21 +41,23 @@ export function registerWorldCommands(add: (command: HostCommand) => void, playe
     if (who === undefined) caller.reply(arg === undefined ? hostText('needPlayer') : hostText('noPlayer', { name: arg }))
     return who
   }
-  /** Своё у игрока: юниты и здания, без турелей — они уходят вместе с носителем. */
-  const ownedBy = (who: number) => {
-    const units: Entity[] = []
-    const buildings: Entity[] = []
+  /** Имущество выбранных игроков за один обход. Порядок игроков и сущностей сохраняется в массовых командах. */
+  const ownedBy = (owners: Iterable<number>) => {
+    const groups = new Map<number, { player: number; units: Entity[]; buildings: Entity[] }>()
+    for (const player of owners) groups.set(player, { player, units: [], buildings: [] })
     const { world } = players.sim
     for (const [entity, owner] of world.query(Owner)) {
-      if (owner.player !== who || world.has(entity, Attached)) continue
-      if (world.has(entity, Unit)) units.push(entity)
-      else if (world.has(entity, Building)) buildings.push(entity)
+      const group = groups.get(owner.player)
+      // Турель уходит вместе с носителем.
+      if (!group || world.has(entity, Attached)) continue
+      if (world.has(entity, Unit)) group.units.push(entity)
+      else if (world.has(entity, Building)) group.buildings.push(entity)
     }
-    return { units, buildings }
+    return groups.values()
   }
   /** Середина базы игрока: среднее его зданий, а без них — юнитов. */
   const baseOf = (who: number) => {
-    const { units, buildings } = ownedBy(who)
+    const [{ units, buildings }] = ownedBy([who])
     const entities = buildings.length ? buildings : units
     if (!entities.length) return
     let x = 0
@@ -75,10 +77,9 @@ export function registerWorldCommands(add: (command: HostCommand) => void, playe
     run(_args, _rest, caller) {
       const { sim } = players
       const here = onlinePlayers()
-      for (const [who, name] of names) {
-        const { units, buildings } = ownedBy(who)
+      for (const { player: who, units, buildings } of ownedBy(names.keys())) {
         const state = isDefeated(sim, who) ? 'playerDefeated' : here.has(who) ? 'playerOnline' : 'playerOffline'
-        caller.reply(hostText(state, { number: who, name, credits: creditsOf(sim, who), units: units.length, buildings: buildings.length }))
+        caller.reply(hostText(state, { number: who, name: nameOf(who), credits: creditsOf(sim, who), units: units.length, buildings: buildings.length }))
       }
     },
   })
@@ -112,9 +113,11 @@ export function registerWorldCommands(add: (command: HostCommand) => void, playe
       const all = args[0]?.toLowerCase() === 'all'
       const who = all ? undefined : target(args[0], caller)
       if (!all && who === undefined) return
-      const units = all ? [...names.keys()].flatMap((each) => ownedBy(each).units) : ownedBy(who!).units
-      for (const entity of units) erase(sim, entity)
-      const count = units.length
+      let count = 0
+      for (const { units } of ownedBy(all ? names.keys() : [who!])) {
+        for (const entity of units) erase(sim, entity)
+        count += units.length
+      }
       caller.reply(hostText('unitsRemoved', { count }))
       logger.log?.(`! killunits ${all ? 'all' : nameOf(who!)}: ${count}`)
     },
@@ -127,7 +130,7 @@ export function registerWorldCommands(add: (command: HostCommand) => void, playe
       const { sim } = players
       const who = target(args[0], caller)
       if (who === undefined) return
-      const { units, buildings } = ownedBy(who)
+      const [{ units, buildings }] = ownedBy([who])
       for (const entity of [...units, ...buildings]) setHealth(sim, entity, 1)
       caller.reply(hostText('healed', { name: nameOf(who), count: units.length + buildings.length }))
     },

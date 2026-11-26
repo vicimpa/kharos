@@ -1,3 +1,4 @@
+import { TICKS_PER_SECOND } from '@kharos/sim-ts/sim'
 import { createLocalServer, type LocalPort } from './local'
 
 /**
@@ -52,7 +53,7 @@ function inProcess(failed: (detail?: string) => void) {
   const tab: LocalPort = { onmessage: null, postMessage: (data) => deliver(host, data) }
   const host: LocalPort = { onmessage: null, postMessage: (data) => deliver(tab, data) }
   const server = createLocalServer()
-  // Как воркер локальной игры (local.worker.ts): хост продвигает мир 20 раз в секунду по часам вкладки.
+  // В одном потоке хост измеряет прошедшее время по часам вкладки.
   let last = performance.now()
   const timer = setInterval(() => {
     const now = performance.now()
@@ -63,7 +64,7 @@ function inProcess(failed: (detail?: string) => void) {
       clearInterval(timer)
       report(reason)
     }
-  }, 1000 / 20)
+  }, 1000 / TICKS_PER_SECOND)
   server.connect(host, () => clearInterval(timer))
   return { port: tab, close() { closed = true; clearInterval(timer) } }
 }

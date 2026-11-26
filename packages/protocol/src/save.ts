@@ -1,5 +1,8 @@
 import { SAVE_VERSION, adoptLabs, type SimSave } from '@kharos/sim-ts'
-import { t } from '@kharos/i18n'
+import { t } from '@kharos/i18n/catalog'
+import { deflate, inflate } from './compression'
+
+export { deflate, inflate } from './compression'
 
 /** KHRS, версия uint16 и тело deflate-raw. Каждый раздел хранит ASCII-тег, длину uint32 и данные. Числа little-endian. */
 const MAGIC = 'KHRS'
@@ -24,21 +27,6 @@ const decoder = new TextDecoder()
 
 export const jsonSection = (value: unknown) => encoder.encode(JSON.stringify(value))
 export const readJson = <T>(bytes: Uint8Array | undefined): T | undefined => (bytes ? (JSON.parse(decoder.decode(bytes)) as T) : undefined)
-
-export const deflate = (bytes: Uint8Array | Uint8Array[]) => pipe(bytes, new CompressionStream('deflate-raw'))
-export const inflate = (bytes: Uint8Array) => pipe(bytes, new DecompressionStream('deflate-raw'))
-
-async function pipe(bytes: Uint8Array | Uint8Array[], stream: CompressionStream | DecompressionStream) {
-  const parts = Array.isArray(bytes) ? bytes : [bytes]
-  let next = 0
-  const source = new ReadableStream<Uint8Array<ArrayBuffer>>({
-    pull(controller) {
-      if (next < parts.length) controller.enqueue(parts[next++] as Uint8Array<ArrayBuffer>)
-      else controller.close()
-    },
-  })
-  return new Uint8Array(await new Response(source.pipeThrough(stream)).arrayBuffer())
-}
 
 export async function packSections(sections: Sections, version = SAVE_VERSION): Promise<Uint8Array> {
   // Заголовки и данные уходят в компрессор отдельно, чтобы не копировать всю карту.

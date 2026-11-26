@@ -2,6 +2,7 @@ import { setBlend } from '../gl'
 import { uploadAtlas, type PackedAtlas } from '../render/atlas'
 import { createLineProgram, createLines } from '../render/lines'
 import type { Pass } from '../render/renderer'
+import { TEXELS_PER_TILE } from '../render/tileScale'
 import { createSpriteProgram, createSprites } from '../render/sprites'
 import {
   BUILDINGS, Blast, Building, Chaser, Dig, Ghost, Health, Mark, Missile, Position, Shield, Shot,
@@ -110,7 +111,7 @@ export function createCombatPasses(gl: WebGL2RenderingContext, scene: Scene, art
         const { world, time } = scene.sim
         for (const [, blast, position] of world.query(Blast, Position)) {
           const left = 1 - ageOf(blast, time.alpha)
-          const reach = blast.size * 16
+          const reach = blast.size * TEXELS_PER_TILE
           lights.add(position.x, position.y - blast.lift, reach * BLAST_LIGHT * left, reach * (BLAST_LIGHT / 2) * left, left)
         }
         for (const [, shot, position] of world.query(Shot, Position)) {

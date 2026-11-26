@@ -1,67 +1,35 @@
-// Мини-карта, сведения о выбранном и сетка приказов в плавающих панелях.
+// Компоновка нижних панелей HUD, мини-карта и сетка приказов.
 
-import type { HudState, Stack, TruckJob } from '../game/hud'
+import type { HudState, Stack } from '../game/hud'
 import { goodCanvas } from '../game/goodIcons'
 import { keyLabel, prefs } from '../game/prefs'
 import type { Minimap } from '../game/minimap'
 import { buildingCanvas, paveCanvas, unitCanvas } from '../game/portraits'
-import { rich, t } from '@kharos/i18n'
-import { RELIEF_BELOW, RELIEF_INCOME, WARES, resourceOf, type Good, type UnitType } from '@kharos/sim-ts'
-import { GRID_SIZE, type FerryDraft, type Slot, type dealOf } from '../ui/commands'
+import { t } from '@kharos/i18n'
+import type { Good } from '@kharos/sim-ts'
+import { GRID_SIZE, type Slot } from '../ui/commands'
 import { markSeen } from '../ui/seen'
 import { sourceOf } from '../ui/sources'
-import { unitStats, unitStatsLine, unitStatsText } from '../ui/unitStats'
-import type { Run, Ui } from './ui'
+import { unitStats } from '../ui/unitStats'
+import type { Ui } from './ui'
 import { clipText, wrapText } from './text'
 import { CELL_GAP, DOCK_PADDING, GUTTER, type HudLayout } from './layout'
-import { COLORS, SHADOW, bar, coin, gridText, key, resRun } from './widgets'
+import { COLORS, SHADOW, coin, key } from './widgets'
+import { selectionDetails, type BarDraft, type SelectionActions } from './selectionDetails'
 
-/** Стороны картинок: портрет выбранного, ячейка сетки, юнит в очереди. */
-const PORTRAIT = 40
+export type { BarDraft } from './selectionDetails'
+
+/** Сторона картинки в ячейке приказа. */
 const TILE = 32
-const QUEUED = 24
-
-const percent = (value: number) => `${Math.round(value * 100)}%`
 
 /** Что панели нужно от игры: мини-карта и действия по щелчкам. */
-export interface BarActions {
+export interface BarActions extends SelectionActions {
   minimap: Minimap
   lookAt(x: number, y: number): void
   moveSelected(x: number, y: number, queue: boolean): void
-  lookAtSelection(): void
-  narrow(type: UnitType, remove: boolean): void
   send: (command: import('@kharos/sim-ts').Command) => void
   /** Курсор на кнопке здания: на карте видны границы зон. */
   zones(shown: boolean): void
-}
-
-/** Что набирается в панели: сделка космопорта и подарок союзнику (их держит hud.ts). */
-export interface BarDraft {
-  deal: (NonNullable<ReturnType<typeof dealOf>> & { buying: boolean }) | null
-  ferry: FerryDraft | null
-  setAmount(amount: number): void
-  confirm(): void
-}
-
-/** Что уже набрано в подарок союзнику: груз по видам и деньги. */
-function listOfDraft(ferry: FerryDraft) {
-  const parts = (Object.entries(ferry.goods) as [Good, number][]).map(([resource, amount]) => `${t(`goods.${resource}`)} ×${Math.floor(amount)}`)
-  if (ferry.credits > 0) parts.push(`${ferry.credits} ${t('hud.cr')}`)
-  return parts.join(', ')
-}
-
-/** Чем заняты выбранные грузовики — словами, с названиями зданий, см. TruckJob. */
-function jobText(job: TruckJob) {
-  const names = job.buildings.map((type) => t(`buildings.${type}`))
-  const good = job.resource ? t(`goods.${job.resource}`) : ''
-  switch (job.kind) {
-    case 'carry':
-      return names.length > 1 ? t('hud.job.carry', { name: good, from: names[0], to: names[1], left: job.left }) : t('hud.job.unload', { name: good, to: names[0] ?? '', left: job.left })
-    case 'route': return t('hud.job.route', { stops: names.join(' → ') })
-    case 'serve': return t('hud.job.serve', { list: names.join(', ') })
-    case 'supply': return t('hud.job.supply', { name: names[0] ?? '' })
-    default: return t(`hud.job.${job.kind}`)
-  }
 }
 
 /** Мини-карта: левая кнопка (и протяжка) ставит туда камеру, правая шлёт выделенных, Alt — сигнал союзникам. */
@@ -227,214 +195,6 @@ function commandGrid(ui: Ui, slots: (Slot | null)[], stock: Stack[], layout: Hud
   actions.zones(zones)
 }
 
-/** Строка подсказки панели сведений: текст со значками, перенос по ширине. */
-function hint(ui: Ui, runs: Run[] | string, width: number, color: string = COLORS.soft) {
-  ui.flow(typeof runs === 'string' ? [runs] : runs, { width, color })
-}
-
-/** rich() со значками: подстановки-кусочки разворачиваются в строку. */
-const richRuns = (parts: (string | Run[])[]): Run[] => parts.flatMap((part) => (typeof part === 'string' ? [part] : part))
-
-/** Сведения о выбранном: портрет (или плитки отряда), название, прочность и всё, что здание или отряд делает сейчас. */
-function info(ui: Ui, state: HudState, width: number, height: number, actions: BarActions, draft: BarDraft, touch: boolean, touchQueue: boolean) {
-  const { units, building, deposit, site, construction, conversion, production, assembly, trade } = state
-  const nameOf = (player: number) => state.players.find((one) => one.player === player)?.name ?? ''
-  const many = units.length > 1 || (units[0]?.count ?? 0) > 1
-  const health = building !== null ? (state.health ?? 1) : (state.army?.health ?? 1)
-  const stats = building === null && units.length === 1 ? units[0].type : null
-  const title =
-    building !== null
-      ? state.buildings > 1
-        ? state.mixed ? t('hud.buildingsCount', { count: state.buildings }) : `${t(`buildings.${building}`)} ×${state.buildings}`
-        : site ? t(site.undo ? 'hud.undoing' : site.demolish ? 'hud.demolition' : 'hud.construction', { name: t(`buildings.${building}`) }) : t(`buildings.${building}`)
-      : units.map(({ type, count }) => (count > 1 ? `${t(`units.${type}`)} ×${count}` : t(`units.${type}`))).join(', ')
-  // Плиток отряда в ряд — сколько влезает рядом с текстом (до четырёх). Ширина подробностей — остаток: панель без
-  // рамки и отступов, без портрета (или плиток) и промежутка.
-  const columns = Math.max(1, Math.min(4, Math.floor((width - 24 - 10 - 150 + 4) / 44)))
-  const portraitBox = Math.min(48, height - 20)
-  const left = many ? columns * 40 + (columns - 1) * 4 : portraitBox
-  const text = Math.max(40, width - 24 - left - 10)
-  let n = 0
-  const id = () => `info:${n++}`
-  const good = (resource: Good, amount?: number, of?: number) => resRun(resource, id(), amount, of)
-
-  ui.box({ width, height, skin: 'well', padding: [10, 12], direction: 'row', gap: 10 }, () => {
-    if (many) {
-      ui.box({ direction: 'column', gap: 4, width: left, maxHeight: height - 20, scroll: true, id: 'info:units' }, () => {
-        for (let start = 0; start < units.length; start += columns) {
-          ui.box({ direction: 'row', gap: 4 }, () => {
-            for (const { type, count } of units.slice(start, start + columns)) {
-              const unitId = `unit:${type}`
-              const click = ui.button(unitId, { width: 40, height: 40, padding: 0, skin: 'well', direction: 'stack' }, () => {
-                ui.box({ self: ['center', 'center'] }, () => ui.image(unitCanvas(type, TILE), TILE, TILE))
-                if (count > 1) ui.box({ self: ['end', 'end'], padding: [0, 5, 3, 0] }, () => ui.text(String(count), { color: COLORS.bright, shadow: COLORS.ink }))
-              })
-              ui.tip(unitId, t('hud.narrowTip', { name: t(`units.${type}`) }))
-              if (click) actions.narrow(type, click.shift || touchQueue)
-            }
-          })
-        }
-      })
-    } else {
-      const portrait = building !== null ? buildingCanvas(building, PORTRAIT) : unitCanvas(units[0].type, PORTRAIT)
-      const click = ui.button('portrait', { width: portraitBox, height: portraitBox, padding: 0, skin: 'well', direction: 'stack' }, () => {
-        ui.box({ self: ['center', 'center'] }, () => ui.image(portrait, Math.min(PORTRAIT, portraitBox - 8), Math.min(PORTRAIT, portraitBox - 8)))
-        // Прочность — полоской по низу портрета: красной, когда её мало.
-        ui.box({ self: ['start', 'end'], width: Math.max(2, Math.round(portraitBox * health)), height: 6, background: health < 0.35 ? COLORS.bad : '#4fd07a' })
-      })
-      ui.tip('portrait', t('hud.showOnMap'))
-      if (click) actions.lookAtSelection()
-    }
-
-    ui.box({ id: 'info:details', direction: 'column', gap: 4, grow: 1, maxHeight: height - 20, scroll: true }, () => {
-      ui.box({ id: 'info:title', width: text }, () => ui.text(title, { font: 'title', color: COLORS.bright, shadow: COLORS.ink, lift: 2, ellipsis: true }))
-      ui.tip('info:title', many ? title : stats ? unitStatsText(stats) : '')
-      if (production?.exitBlocked) ui.text(t('hud.exitBlocked'), { color: COLORS.warn, wrap: text })
-      if (stats) {
-        ui.box({ id: 'info:stats', width: text }, () => ui.text(unitStatsLine(stats), { color: COLORS.dim, ellipsis: true }))
-        ui.tip('info:stats', unitStatsText(stats))
-      }
-      if (state.power) hint(ui, gridText(state.power), text, state.power.demand > state.power.produced || state.power.overload ? COLORS.bad : COLORS.power)
-      if (state.coreless) hint(ui, t('hud.coreless'), text, COLORS.warn)
-      if (state.relief) hint(ui, t('hud.relief', { below: RELIEF_BELOW, income: RELIEF_INCOME }), text)
-      if (state.unreachable) hint(ui, t('hud.unreachable'), text, COLORS.warn)
-      if (state.trapped > 0) hint(ui, t('hud.trapped', { count: state.trapped }), text, COLORS.warn)
-      if (state.starved) hint(ui, t('hud.starved'), text, COLORS.bad)
-      if (state.switchable && !state.switchable.on) hint(ui, t('hud.switchedOff'), text, COLORS.warn)
-      if (state.health !== null) hint(ui, t('hud.health', { percent: percent(state.health), repair: state.repair }), text)
-      if (state.shield) hint(ui, state.shield.down > 0 ? t('hud.shieldDown', { seconds: state.shield.down }) : t('hud.shield', { charge: state.shield.charge, capacity: state.shield.capacity }), text)
-      if (state.battery) {
-        const { flow, charge, capacity } = state.battery
-        hint(ui, t(flow > 0 ? 'hud.batteryGiving' : flow < 0 ? 'hud.batteryCharging' : 'hud.battery', { charge, capacity, flow: Math.abs(flow) }), text)
-      }
-      if (state.army && state.army.health < 1) hint(ui, t('hud.armyHealth', { percent: percent(state.army.health) }), text)
-      if (state.army && state.army.ammo !== null && state.army.ammo < 1) hint(ui, t('hud.armyAmmo', { percent: percent(state.army.ammo) }), text)
-      if (state.army && state.army.empty > 0) hint(ui, t('hud.armyEmpty', { count: state.army.empty }), text)
-      if (state.army && state.army.armed > 0 && !construction) hint(ui, t('hud.armed'), text)
-
-      if (state.stored?.slots) hint(ui, [`${t('hud.stock')}: `, ...state.stored.slots.flatMap(({ resource, amount, of }) => good(resource, amount, of))], text)
-      if (state.stored && !state.stored.slots) {
-        const { stored } = state
-        hint(ui, [
-          `${stored.buffer ? t('hud.orderMaterials') : stored.store ? t('hud.storage') : t('hud.stock')}: `,
-          ...stored.items.flatMap(({ resource, amount }) => good(resource, amount)),
-          stored.items.length === 0 ? t('common.empty') : '',
-          !stored.buffer ? t('hud.holds', { capacity: stored.capacity }) : '',
-          state.reserve && state.reserve.amount > 0 ? t('hud.reserve', { amount: state.reserve.amount }) : '',
-        ], text)
-      }
-      if (state.request) {
-        const { request } = state
-        hint(ui, [`${t('hud.request')}: `, ...WARES.filter((ware) => request.wanted[ware]).flatMap((ware) => good(ware, request.have[ware] ?? 0, request.wanted[ware])), Object.keys(request.wanted).length === 0 ? t('hud.requestNone') : ''], text)
-      }
-      if (state.refinery) {
-        const { ore } = state.refinery
-        hint(ui, richRuns(rich<Run[]>('hud.refines', { ore: good(ore), oreName: t(`goods.${ore}`), product: good(resourceOf(ore)), productName: t(`goods.${resourceOf(ore)}`), intake: state.refinery.intake })), text)
-      }
-      if (state.ammo) hint(ui, [`${t('hud.ammo')}: `, ...good('ammo', state.ammo.have, state.ammo.capacity), state.ammo.have <= 0 ? t('hud.ammoEmpty') : t('hud.ammoTip')], text, state.ammo.have <= 0 ? COLORS.warn : COLORS.soft)
-      for (const bay of state.supplies?.bays ?? []) {
-        hint(ui, [`${t(`goods.${bay.resource}`)}: `, ...good(bay.resource, bay.have, bay.capacity), bay.have <= 0 ? t('hud.suppliesEmpty') : t('hud.suppliesTip', { radius: state.supplies!.radius })], text, bay.have <= 0 ? COLORS.warn : COLORS.soft)
-      }
-      if (state.rods) hint(ui, [`${t('hud.rods')}: `, ...good('rods', state.rods.have, state.rods.capacity), state.rods.burning ? t('hud.rodsTip') : t('hud.rodsEmpty')], text, state.rods.have <= 0 && !state.rods.burning ? COLORS.warn : COLORS.soft)
-      if (assembly) {
-        hint(ui, richRuns(rich<Run[]>('hud.recipe', { inputs: assembly.inputs.flatMap(({ resource, amount }) => good(resource, amount)), output: good(assembly.recipe, assembly.yield), seconds: assembly.seconds })), text)
-        const phase = !assembly.on ? (assembly.progress > 0 ? 'offFinishing' : 'off') : assembly.progress > 0 ? 'working' : assembly.full ? 'full' : 'waiting'
-        bar(ui, assembly.progress, t('hud.assembly', { name: t(`goods.${assembly.recipe}`), have: assembly.have, state: t(`hud.assemblyStates.${phase}`) }), text)
-        if (!assembly.on) hint(ui, t('hud.plantOff'), text, COLORS.warn)
-      }
-      if (state.materials) hint(ui, [`${t('hud.materials')}: `, ...state.materials.items.flatMap(({ resource, have, need }) => good(resource, have, need)), state.materials.waiting ? t('hud.materialsWaiting') : ''], text, state.materials.waiting ? COLORS.warn : COLORS.soft)
-      if (state.cargo) {
-        const { cargo } = state
-        hint(ui, [...richRuns(rich<Run[]>('hud.cargo', { items: cargo.items.length ? cargo.items.flatMap(({ resource, amount }) => good(resource, amount)) : [t('common.empty')], capacity: cargo.capacity })), state.haul ? ` ${jobText(state.haul.job)}` : ''], text)
-      }
-      if (state.carry) {
-        const { carry } = state
-        hint(ui, [...richRuns(rich<Run[]>('hud.cargo', { items: carry.items.length ? carry.items.flatMap(({ resource, amount }) => good(resource, amount)) : [t('common.empty')], capacity: carry.capacity })), ' ', carry.going > 0 ? t('hud.fetchGoing') : carry.toSite > 0 ? t('hud.fetchToSite') : carry.toStore > 0 ? t('hud.fetchToStore') : t('hud.fetchHolds')], text)
-      }
-      if (trade) {
-        if (trade.order) {
-          const { order } = trade
-          const name = t(`goods.${order.resource}`)
-          bar(ui, order.flight ?? order.delivered / order.wanted, order.buy ? t('hud.buying', { name, wanted: order.wanted, paid: order.wanted * order.price }) : order.flight !== null ? t('hud.shipping', { name, wanted: order.wanted, total: order.wanted * order.price }) : t('hud.hauling', { name, delivered: order.delivered, wanted: order.wanted }), text)
-        } else if (trade.transfer) {
-          bar(ui, trade.transfer.flight, t('hud.ferrying', { name: nameOf(trade.transfer.to), percent: percent(trade.transfer.flight) }), text)
-        } else if (draft.deal) {
-          const { deal } = draft
-          ui.box({ direction: 'row', align: 'center', gap: 6 }, () => {
-            ui.flow([`${t(deal.buying ? 'grid.buy' : 'grid.sell')}: `, ...good(deal.resource, deal.amount)], { width: 200, color: COLORS.soft })
-            const field = ui.input('deal', String(deal.amount), { width: 72, digits: true, maxLength: 6 })
-            const amount = Math.max(0, Math.min(deal.max, Math.floor(Number(field.value)) || 0))
-            if (amount !== deal.amount) draft.setAmount(amount)
-            if (field.keys.includes('Enter')) draft.confirm()
-          })
-          hint(ui, deal.buying ? t('hud.dealBuy', { total: deal.amount * deal.price, room: deal.room - deal.amount }) : t('hud.dealSell', { total: deal.amount * deal.price, left: deal.max - deal.amount }), text)
-        } else hint(ui, `${trade.offers.length ? t('hud.sellHint') : t('hud.nothingToSell')}${t('hud.buyHint')}`, text)
-      }
-      if (draft.ferry) hint(ui, t('hud.ferryDraft', { name: draft.ferry.name, list: listOfDraft(draft.ferry) || t('common.empty') }), text)
-      if (deposit) {
-        hint(ui, richRuns(rich<Run[]>('hud.depositLeft', { icon: good(deposit.kind), name: t(`goods.${deposit.kind}`), left: deposit.left > 0 ? t('hud.left', { amount: deposit.left }) : t('hud.depositDepleted') })), text)
-      }
-      if (state.level) {
-        const { level } = state
-        hint(ui, level.level > 1 ? t('hud.level', { level: level.level, max: level.max, gain: t(`levelGains.${level.gain}`), factor: level.factor }) : t('hud.levelBase', { level: level.level, max: level.max }), text)
-        if (level.raising) bar(ui, level.raising.progress, level.raising.progress > 0 ? t('hud.upgrading', { percent: percent(level.raising.progress) }) : t('hud.waitsToUpgrade'), text)
-      }
-      if (state.silo) {
-        const { silo } = state
-        if (silo.stage === 'assembling') bar(ui, silo.progress, t('hud.warheadAssembling', { percent: percent(silo.progress) }), text)
-        else hint(ui, silo.stage === 'launching' ? t('hud.launching', { seconds: silo.launch }) : silo.stage === 'ready' ? t('hud.warheadReady') : t('hud.warheadEmpty'), text, silo.stage === 'launching' ? COLORS.warn : COLORS.soft)
-      }
-      if (state.interceptor) {
-        const { missiles: count, capacity, assembling, progress, lack, radius, cost, materials } = state.interceptor
-        if (assembling) bar(ui, progress, t('hud.interceptorAssembling', { count, capacity, percent: percent(progress) }), text)
-        else {
-          hint(ui, lack === 'off' ? t('hud.interceptorOff', { count, capacity })
-            : lack === 'credits' ? t('hud.interceptorNoCredits', { count, capacity, cost })
-            : lack === 'materials' ? t('hud.interceptorNoMaterials', { count, capacity, materials: materials.map(({ resource, amount }) => `${amount} ${t(`goods.${resource}`)}`).join(', ') })
-            : t('hud.interceptorReady', { count, capacity, radius }), text)
-        }
-      }
-      if (state.research && !state.research.topic) hint(ui, t('hud.researchIdle'), text)
-      if (state.research?.topic) {
-        const { research } = state
-        bar(ui, research.progress, t('hud.researching', { name: t(`research.${research.topic!}`), percent: percent(research.progress) }), text)
-        if (research.lack !== 'off') {
-          hint(ui, research.lack === 'power' ? t('hud.labNoPower')
-            : research.lack === 'credits' ? t('hud.labNoCredits')
-            : research.lack && research.lack !== 'idle' ? t('hud.labLacks', { name: t(`goods.${research.lack}`) })
-            : t('hud.labSpeed', { speed: research.speed }), text, research.lack ? COLORS.warn : COLORS.soft)
-        }
-      }
-      if (site) {
-        bar(ui, site.progress, site.demolish
-          ? site.progress < 1 ? t('hud.demolishing', { percent: percent(site.progress) }) : t('hud.waitsToDemolish')
-          : site.started
-            ? site.broke ? t('hud.buildingBroke', { percent: percent(site.progress) }) : t('hud.building', { percent: percent(site.progress) })
-            : site.blocked ? t('hud.blocked') : t('hud.waitsBuilder'), text)
-      }
-      if (conversion && conversion.progress !== null) bar(ui, conversion.progress, conversion.blocked ? t('hud.blocked') : conversion.kind === 'deploy' ? t('hud.deploying') : t('hud.packing'), text)
-      if (production && production.queue.length > 0) {
-        bar(ui, production.progress, t(`units.${production.queue[0]}`), text)
-        ui.box({ direction: 'row', gap: 4 }, () => {
-          production.queue.forEach((unit, i) => {
-            const queued = `queue:${i}`
-            ui.box({ id: queued, width: 32, height: 32, skin: 'well', padding: 4 }, () => ui.image(unitCanvas(unit, QUEUED), QUEUED, QUEUED))
-            ui.tip(queued, t(`units.${unit}`))
-          })
-        })
-      }
-      if (production && !production.building && production.queue.length > 0) hint(ui, t('hud.packedQueue'), text)
-      if (production?.army) hint(ui, t('hud.army', production.army), text)
-      if (production?.building) {
-        const key = production.rally ? (touch ? 'hud.rallyTouchSet' : 'hud.rallySet') : (touch ? 'hud.rallyTouchTip' : 'hud.rallyTip')
-        hint(ui, t(key), text)
-      }
-      if (construction && !construction.placing && !construction.paving) hint(ui, t('hud.builderTip'), text)
-      if (conversion?.kind === 'deploy' && conversion.progress === null && !conversion.choosing) hint(ui, conversion.traveling ? t('hud.deployTravel') : t('hud.mcvTip'), text)
-    })
-  })
-}
-
 function cellAnchor(ui: Ui, index: number, width: number) {
   const cell = ui.rect(`cell:${index}`) ?? ui.rect('commands')
   if (!cell) return { right: GUTTER, bottom: GUTTER }
@@ -458,7 +218,7 @@ export function floatingBar(ui: Ui, state: HudState, slots: (Slot | null)[], act
   if (selected && infoHeight >= 48) {
     const anchor = column ? { left: GUTTER, bottom: selectionBottom } : { right: beside && dockHeight ? 2 * GUTTER + dockWidth : GUTTER, bottom: selectionBottom }
     ui.box({ id: 'selection', anchor, skin: 'panel' }, () => {
-      info(ui, state, selectionWidth, infoHeight, actions, draft, touch, touchQueue)
+      selectionDetails(ui, state, selectionWidth, infoHeight, actions, draft, touch, touchQueue)
     })
   }
   if (dockHeight) {

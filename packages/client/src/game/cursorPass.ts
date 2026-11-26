@@ -1,5 +1,6 @@
 import { setBlend } from '../gl'
 import type { Pass } from '../render/renderer'
+import { TEXELS_PER_TILE } from '../render/tileScale'
 import { createSpriteProgram, createSprites, createWhiteTexture } from '../render/sprites'
 import type { Entity } from '@kharos/ecs'
 import { tileKey } from '@kharos/shared/terrain'
@@ -10,7 +11,7 @@ import { currentStep, stepTarget, stepsDone, type StepTarget } from './firstStep
 import { prefs } from './prefs'
 
 /** Толщина рамки в тайлах: один пиксель пиксель-арта. */
-const BORDER = 1 / 16
+const BORDER = 1 / TEXELS_PER_TILE
 const FILL_ALPHA = 0.18
 const BORDER_ALPHA = 0.85
 

@@ -11,7 +11,8 @@ import {
   type TurretSpec, type UnitType, type WeaponSpec, type WeaponType,
 } from '@kharos/sim-ts'
 import { turretSpec } from '@kharos/sim-ts/turrets'
-import { arena, options, pad, printTable, round } from './lib'
+import { pad, printTable, round } from './report'
+import { arena, options } from './scenario'
 
 /** Сколько реального времени отводится одному бою, в секундах. */
 const BATTLE_LIMIT = 240

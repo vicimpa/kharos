@@ -8,7 +8,6 @@ import {
   erase,
   moveGroup,
   orderNow,
-  paint,
   putBuilding,
   putDeposit,
   putUnit,
@@ -21,9 +20,8 @@ import {
   setPlayerCamera,
   setStock,
   setTurretFacing,
-  type Brush,
-  type EditMode,
 } from './editor'
+import { paint, type Brush, type EditMode } from './terrainBrush'
 import type { Good } from './resources'
 import type { Sim } from './sim'
 import type { UnitType } from './units'

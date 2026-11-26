@@ -2,23 +2,15 @@ import type { Entity } from '@kharos/ecs'
 import type { ViewBox } from '@kharos/protocol'
 import type { EditOp } from '@kharos/sim-ts/editOps'
 import { createAudio } from '../audio/audio'
-import { createLandWindow, minZoom, type LandWindow } from '../map/landWindow'
-import type { MapSettings } from '@kharos/shared/settings'
-import { createTerrainPass } from '../map/terrainPass'
+import { minZoom, type LandWindow } from '../map/landWindow'
+import { simOptions, type MapSettings } from '@kharos/shared/settings'
 import { graphics } from '../render/graphics'
-import { createRenderer, type Pass } from '../render/renderer'
+import { createRenderer } from '../render/renderer'
 import type { Session } from '../net/connect'
-import { Building, Player, Position, Unit, isOwn, weatherAt, type BuildingType, type Command, type Sim, type SimOptions, type UnitType } from '@kharos/sim-ts'
-import { createLightingPass } from '../weather/lightingPass'
-import { createPrecipitationPass } from '../weather/precipitationPass'
-import { createBuildingsPass } from './buildings/buildingsPass'
-import { createCombatPasses } from './combatPass'
+import { Building, Player, Position, Unit, isOwn, weatherAt, type BuildingType, type Command, type Sim, type UnitType } from '@kharos/sim-ts'
 import { Camera } from './camera'
 import { CameraMotion } from './cameraMotion'
 import { createControls } from './controls'
-import { createCursorPass } from './cursorPass'
-import { createDecalsPass } from './decalsPass'
-import { createFogPass } from './fogPass'
 import { createAlerts } from './alerts'
 import { createMachines } from './machines'
 import { createMotors } from './motors'
@@ -26,20 +18,13 @@ import { createWorldSounds } from './worldSounds'
 import { createInterfaceSounds } from './interfaceSounds'
 import { createShake } from './shake'
 import { createSoundscape } from './soundscape'
-import { createDepositsPass } from './depositsPass'
-import { createPavingPass } from './pavingPass'
-import { createDropsPass } from './dropsPass'
-import { createFlowPass } from './flowPass'
 import { startFrames } from './frames'
 import { readHud, type HudState } from './hud'
 import { createMinimap, type Minimap } from './minimap'
-import { setTargeting, type CarryPick, type PaveTool, type Scene } from './scene'
-import { createPowerPass } from './powerPass'
-import { createSelectionPass } from './selectionPass'
+import { createScene, sendCommand, setTargeting, type CarryPick, type PaveTool, type Scene } from './scene'
 import { loadCamera, storeCamera } from './storage'
-import { createUnitsPasses } from './units/unitsPass'
-import type { Art } from './art'
 import { loadedArt } from './loadArt'
+import { stagePasses } from './passes'
 
 /** Как часто вкладка запоминает место камеры, в секундах. */
 const CAMERA_INTERVAL = 10
@@ -158,100 +143,7 @@ export interface Game {
   destroy(): void
 }
 
-export const simOptions = (settings: MapSettings): SimOptions => ({ generator: settings.generator, size: settings.world.size, rules: settings.rules })
-
-/** Состояние клиента для мира sim: ничего не выбрано, никаких режимов. */
-export function createScene(sim: Sim, player: number, settings: MapSettings, camera = new Camera()): Scene {
-  return {
-    sim,
-    player,
-    camera,
-    settings,
-    selection: new Set(),
-    groups: new Map(),
-    selectionBox: null,
-    targeting: null,
-    truckMenu: null,
-    grid: false,
-    zonesHeld: false,
-    touch: false,
-    touchQueue: false,
-    touchZones: false,
-    touchPing: false,
-    zonesHover: false,
-    weather: weatherAt(sim.options, sim.time.elapsed),
-  }
-}
-
-/**
- * Создаёт проходы игры по одному, отдавая управление после каждого: проход собирает свои шейдеры и заливает свой
- * атлас, и экран загрузки растягивает это на кадры (см. warmUp.ts). Игре, которой нужны все проходы сразу, — finish.
- * Порядок проходов — порядок отрисовки, снизу вверх. Витрине не нужны зоны, выделение и курсор.
- */
-export function* stagePasses(gl: WebGL2RenderingContext, scene: Scene, art: Art, showcase: boolean): Generator<void, { passes: Pass[]; landWindow: LandWindow }> {
-  const landWindow = createLandWindow(gl)
-  const owned: { destroy(): void }[] = [landWindow]
-  function* stage(pass: Pass) {
-    owned.push(pass)
-    yield
-    return pass
-  }
-  try {
-    const terrain = yield* stage(createTerrainPass(gl, scene, landWindow))
-    const deposits = yield* stage(createDepositsPass(gl, scene, art.deposits))
-    const paving = yield* stage(createPavingPass(gl, scene, art.paving))
-    const drops = yield* stage(createDropsPass(gl, scene, art.drops))
-    const decals = yield* stage(createDecalsPass(gl, scene, art.decals))
-    const units = createUnitsPasses(gl, scene, art.units)
-    owned.push(units.ground, units.emplacements, units.air)
-    yield
-    const buildings = yield* stage(createBuildingsPass(gl, scene, art.buildings))
-    const flow = yield* stage(createFlowPass(gl, scene))
-    const combat = createCombatPasses(gl, scene, art.combat)
-    owned.push(combat.dust, combat.lights, combat.effects)
-    yield
-    const precipitation = yield* stage(createPrecipitationPass(gl, scene, landWindow))
-    const lighting = yield* stage(createLightingPass(gl, scene, [units.ground, buildings, units.emplacements]))
-    const fog = yield* stage(createFogPass(gl, scene))
-    let play: { power: Pass; selection: Pass; cursor: Pass } | null = null
-    if (!showcase) {
-      const power = yield* stage(createPowerPass(gl, scene, art.power))
-      const selection = yield* stage(createSelectionPass(gl, scene, art.selection))
-      const cursor = yield* stage(createCursorPass(gl, scene))
-      play = { power, selection, cursor }
-    }
-    const passes = [
-      terrain,
-      deposits,
-      paving,
-      drops,
-      // Следы, гарь и остовы — на земле, под юнитами.
-      decals,
-      units.ground,
-      buildings,
-      // Поток по трубам — поверх труб, под турелями и летающими.
-      flow,
-      units.emplacements,
-      // Пыль от винтов — на земле и на крышах, под летающими.
-      combat.dust,
-      // Летающие — над зданиями.
-      units.air,
-      precipitation,
-      combat.lights,
-      lighting,
-      // Туман — над миром и его светом, под зонами, выделением и курсором. Он же — темнота за краем мира: её видно
-      // и в витрине, где тумана нет.
-      fog,
-      ...(play ? [play.power] : []),
-      combat.effects,
-      ...(play ? [play.selection, play.cursor] : []),
-    ]
-    owned.length = 0
-    return { passes, landWindow }
-  } finally {
-    for (const resource of owned.reverse()) resource.destroy()
-  }
-}
+export { createScene, simOptions, stagePasses }
 
 /** Доводит пошаговую работу до конца сразу, без передышек. */
 function finish<T>(steps: Generator<void, T>): T {
@@ -326,7 +218,8 @@ export function createGame(
   const shake = createShake()
   const soundscape = audio && createSoundscape(scene, audio, shake)
   if (!showcase && !editor) scene.alerts = createAlerts(scene, audio)
-  const interfaceSounds = audio ? createInterfaceSounds(session.sim, audio) : null
+  const interfaceSounds = audio ? createInterfaceSounds(session.sim, audio) : undefined
+  scene.feedback = interfaceSounds
   const machines = audio && createMachines(scene, audio)
   const motors = audio && createMotors(scene, audio)
   const worldSounds = audio && createWorldSounds(scene, audio)
@@ -478,7 +371,7 @@ export function createGame(
     get graphicsLost() { return renderer.lost },
     restart,
     hud: () => readHud(scene),
-    send: (command) => scene.sim.send(scene.player, command),
+    send: (command) => sendCommand(scene, command),
     place(building) {
       if (building) setTargeting(scene, { type: 'place', building })
       else if (scene.targeting?.type === 'place') scene.targeting = null
@@ -540,12 +433,12 @@ export function createGame(
     confirmPlacement: () => controls?.confirmPlacement(),
     clearSelection: () => void scene.selection.clear(),
     stopSelection() {
-      scene.sim.send(scene.player, { type: 'stop', units: [...scene.selection] })
+      sendCommand(scene, { type: 'stop', units: [...scene.selection] })
     },
     narrow: (type, remove) => controls?.narrow(type, remove),
     moveSelected(x, y, queue) {
       const units = [...scene.selection].filter((entity) => scene.sim.world.has(entity, Unit))
-      if (units.length) scene.sim.send(scene.player, { type: 'move', units, x: Math.floor(x), y: Math.floor(y), queue })
+      if (units.length) sendCommand(scene, { type: 'move', units, x: Math.floor(x), y: Math.floor(y), queue })
     },
     get muted() {
       return audio?.muted ?? true

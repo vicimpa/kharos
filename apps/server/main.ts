@@ -1,5 +1,6 @@
 import { createHost, type Caller } from '@kharos/host'
-import { hostText, isLang, loadLang, t, textOf } from '@kharos/i18n'
+import { hostText } from '@kharos/i18n/messages'
+import { isLang, loadCatalog, t, textOf } from '@kharos/i18n/catalog'
 import { createSim } from '@kharos/sim-ts'
 import { createListener } from './listener'
 import { readSettings } from './settings'
@@ -10,7 +11,7 @@ const REPORT_INTERVAL_SECONDS = 5
 const SAVE_INTERVAL_SECONDS = 30
 
 const settings = readSettings(process.env.SETTINGS || 'settings.json')
-await loadLang(isLang(settings.lang) ? settings.lang : 'ru')
+await loadCatalog(isLang(settings.lang) ? settings.lang : 'ru')
 const port = Number(process.env.PORT) || settings.port
 const savePath = process.env.SAVE || settings.save
 const loaded = await loadWorld(savePath)

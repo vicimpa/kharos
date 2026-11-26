@@ -16,11 +16,11 @@ const n = Number(process.argv[3] ?? 1000)
 const seconds = Number(process.argv[4] ?? 120)
 const ms = process.argv[5] === undefined ? undefined : Number(process.argv[5]) || Infinity
 const rate = Number(process.argv[6] ?? DEFAULT_SEND_RATE)
-const TICK = 1 / 20
 const SPACING = 1.2
 
 // Защита новичка не дала бы армиям стрелять.
 const sim = createSim({ generator: DEFAULT_SETTINGS.generator, size: 1024, rules: { techTree: false, protection: 0 } })
+const TICK = sim.time.step
 const host = createHost(sim, undefined, undefined, { budget: { ms, bytes: ms === Infinity ? undefined : rate * 1024 } })
 let bytes = 0
 for (let i = 0; i < armies; i++) {

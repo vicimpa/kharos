@@ -1,5 +1,6 @@
 import { BUILDINGS } from './buildingTypes'
 import { Building, Health, Owner, Position, Site } from './components'
+import { seesFootprint } from './entityVision'
 import type { Sim } from './sim'
 import { TRACE_CELL } from './traces'
 
@@ -66,10 +67,9 @@ export function saveBuildMemory(memory: BuildMemory): BuildMemorySave {
   return save
 }
 
-function inSight(sees: (x: number, y: number) => boolean, at: Remembered['Position'], type: Remembered['Building']['type']) {
+function seesBuilding(sees: (x: number, y: number) => boolean, at: Remembered['Position'], type: Remembered['Building']['type']) {
   const { width, height } = BUILDINGS[type]
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (sees(at.x + x, at.y + y)) return true
-  return false
+  return seesFootprint(sees, at.x, at.y, width, height)
 }
 
 /** Учитывает только примитивы, вошедшие в сохранённую проекцию компонента. */
@@ -96,7 +96,7 @@ export function observeBuildings(sim: Sim, player: number) {
       }
       const position = world.get(id, Position)!
       const building = world.get(id, Building)!
-      if (!inSight(sees, position, building.type)) continue
+      if (!seesBuilding(sees, position, building.type)) continue
       seen.add(id)
       const health = world.get(id, Health)
       const site = world.get(id, Site)
@@ -109,7 +109,7 @@ export function observeBuildings(sim: Sim, player: number) {
   }
   // В тумане здание могли снести или перенести редактором. Его прежнее место забывается лишь при осмотре.
   if (known) for (const [id, old] of known) {
-    if (!seen.has(id) && inSight(sees, old.Position, old.Building.type)) known.delete(id)
+    if (!seen.has(id) && seesBuilding(sees, old.Position, old.Building.type)) known.delete(id)
   }
 }
 

@@ -3,13 +3,12 @@ import { setWorking } from './assembly'
 import { setCarry } from './carrying'
 import { orderAttack } from './combat'
 import { isOwn, ownUnits } from './common'
-import { Builds, Building, Converting, Deploys, Fetch, Path, Producer } from './components'
+import { Building, Converting, Deploys, Producer } from './components'
 import { cancelBuild, demolish } from './construction'
 import { DEPLOY_SECONDS, PACK_SECONDS, canDeploy, canPack, cancelDeploy, orderDeploy, startConverting } from './conversion'
 import { scuttle, surrender } from './defeat'
 import { sendFerry } from './ferry'
 import { handOver } from './gift'
-import { releaseHauler } from './haulers'
 import { assignHaulers, assignPickup, assignSupply } from './hauling'
 import { setReserve } from './cargoFlows'
 import { setWanted } from './cargoRequests'
@@ -21,10 +20,10 @@ import { cancelResearch, dequeueResearch, planResearch } from './research'
 import { setFilter, setRoute, setServe } from './routes'
 import { abortLaunch, cancelWarhead, orderLaunch, startWarhead } from './silos'
 import type { Sim } from './sim'
-import { clearTactics, orderPatrol, setStance, startMarch } from './tactics'
+import { orderPatrol, setStance, startMarch } from './tactics'
 import { resolveOrder } from './target'
 import { buy, closeSale, sell } from './trade'
-import { stopAttack } from './turrets'
+import { leaveAssignment, stopUnit } from './unitAssignments'
 import { inBounds, orderGroupMove } from './units'
 import { cancelUpgrade, orderUpgrade } from './upgrades'
 import { assignBuilders } from './worksites'
@@ -84,26 +83,12 @@ function dispatch(sim: Sim, player: number, order: Command, source: OrderSource)
   return true
 }
 
-/** Движение и остановка прерывают текущую работу юнита. */
-function leaveAssignment(sim: Sim, entity: Entity) {
-  sim.world.remove(entity, Builds)
-  sim.world.remove(entity, Fetch)
-  releaseHauler(sim, entity)
-  stopAttack(sim, entity)
-  clearTactics(sim, entity)
-}
-
 function executeCommand(sim: Sim, player: number, command: Command): boolean {
   switch (command.type) {
     case 'stop': {
       if (!Array.isArray(command.units)) return false
-      const { world } = sim
       const units = ownUnits(sim, player, command.units)
-      for (const entity of units) {
-        world.remove(entity, Path)
-        leaveAssignment(sim, entity)
-        if (world.has(entity, Deploys) || world.has(entity, Converting)) cancelDeploy(sim, player, entity)
-      }
+      for (const entity of units) stopUnit(sim, player, entity)
       return units.length > 0
     }
     case 'move': {

@@ -1,5 +1,6 @@
 import type { World } from '@kharos/ecs'
 import { Player } from './components'
+import { findPlayer } from './common'
 import type { Sim } from './sim'
 import { playerEntity } from './topics'
 
@@ -20,8 +21,7 @@ import { playerEntity } from './topics'
 
 /** С кем у игрока союз: то же, что alliesOf, там, где есть только мир, — в обзоре и на клиенте. */
 export function alliesIn(world: World, player: number): readonly number[] {
-  for (const [, info] of world.query(Player)) if (info.id === player) return info.allies
-  return []
+  return findPlayer(world, player)?.account.allies ?? []
 }
 
 /** С кем у игрока союз. */
@@ -31,8 +31,7 @@ export function alliesOf(sim: Sim, player: number): readonly number[] {
 
 /** Номер главы союза игрока: он сам, если он глава, его глава, если рядовой, и -1, если игрок ни с кем. */
 export function allyHeadIn(world: World, player: number): number {
-  for (const [, info] of world.query(Player)) if (info.id === player) return info.head
-  return -1
+  return findPlayer(world, player)?.account.head ?? -1
 }
 
 /** Номер главы союза игрока, см. allyHeadIn. */

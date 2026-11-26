@@ -1,3 +1,4 @@
+import { TICKS_PER_SECOND } from '@kharos/sim-ts/sim'
 import { createLocalServer, type LocalPort } from './local'
 
 /**
@@ -19,4 +20,4 @@ setInterval(() => {
   const now = performance.now()
   server.advance((now - last) / 1000)
   last = now
-}, 1000 / 20)
+}, 1000 / TICKS_PER_SECOND)

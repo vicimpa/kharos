@@ -5,7 +5,7 @@ import { createHost } from '@kharos/host'
 import { CHAT_LENGTH, decodeServer, type ChatLine } from '@kharos/protocol'
 import { complete } from '@kharos/protocol/chatCommands'
 import { textOf, type Text } from '@kharos/i18n'
-import { Owner, Player, Silo, Unit, createSim } from '@kharos/sim-ts'
+import { Building, Owner, Player, Silo, Unit, createSim } from '@kharos/sim-ts'
 import { placeBuilding } from '@kharos/sim-ts/buildings'
 
 /**
@@ -151,6 +151,30 @@ test('админ: spawn у базы, killunits, heal, reset и reveal', () => {
 test('дополнение аргумента из списка: виды юнитов', () => {
   const commands = [{ name: 'spawn', args: ['<юнит>'], choices: [['tank', 'trike']], help: '' }]
   expect(complete('/spawn t', commands, []).map((item) => item.text)).toEqual(['/spawn tank ', '/spawn trike '])
+})
+
+test('массовые команды обходят только известных игроков в порядке каталога', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64 })
+  const host = createHost(sim, undefined, { players: {}, names: { 1: 'А', 2: 'Б', 3: 'В' } })
+  const second = sim.world.spawn(Owner({ player: 2 }), Unit())
+  const first = sim.world.spawn(Owner({ player: 1 }), Unit())
+  const third = sim.world.spawn(Owner({ player: 2 }), Unit())
+  const unknown = sim.world.spawn(Owner({ player: 9 }), Unit())
+  const building = sim.world.spawn(Owner({ player: 1 }), Building())
+  const replies: Text[] = []
+  const caller = { admin: true, reply: (text: Text) => replies.push(text) }
+  host.command('players', caller)
+  expect(replies).toEqual([
+    ['playerOffline', { number: 1, name: 'А', credits: 0, units: 1, buildings: 1 }],
+    ['playerOffline', { number: 2, name: 'Б', credits: 0, units: 2, buildings: 0 }],
+    ['playerOffline', { number: 3, name: 'В', credits: 0, units: 0, buildings: 0 }],
+  ])
+  const erased: number[] = []
+  sim.world.journal = op => { if (op[0] === 'destroy') erased.push(op[1]) }
+  host.command('killunits all', caller)
+  expect(erased).toEqual([first, second, third])
+  expect(sim.world.alive(unknown)).toBe(true)
+  expect(sim.world.alive(building)).toBe(true)
 })
 
 test('редактор живого мира: только после /editor, мир без тумана, правки применяются к миру хоста', () => {

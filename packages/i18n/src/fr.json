@@ -662,7 +662,6 @@
     "labLacks": "Manque dans le réseau du laboratoire : {name}",
     "labSpeed": "Vitesse des laboratoires sélectionnés : ×{speed}",
     "army": "Armée : {used} sur {limit}",
-    "groups": "Groupes",
     "groupTip": "Groupe {digit} : sélectionner, encore pour y amener la caméra, avec Maj pour ajouter à la sélection. Clic droit ou appui long y place la sélection ; si ce groupe est sélectionné, vide la case. Touche {digit}",
     "groupPutTip": "Case {digit} : cliquez pour y placer la sélection. Comme Ctrl+{digit}",
     "groupEmptyTip": "Case {digit} vide : sélectionnez des unités puis cliquez-la ou faites Ctrl+{digit}",
@@ -1209,6 +1208,7 @@
     "terrainHelp": " · graine {seed} · souris, molette, WASD · R — nouvelle graine · G — grille"
   },
   "errors": {
+    "languageLoad": "Impossible de sélectionner la langue « {language} ».",
     "notSave": "Ce n'est pas un fichier de sauvegarde",
     "saveTooOld": "La sauvegarde vient d'une version trop ancienne du jeu",
     "saveTooNew": "La sauvegarde vient d'une version plus récente du jeu",

@@ -1,3 +1,4 @@
+import { tilesAround } from './tileRings'
 import { tileKey } from '@kharos/shared/terrain'
 import type { Entity } from '@kharos/ecs'
 import { BUILDINGS, buildingSpec, canPlace, placeBuilding, type BuildingType } from './buildings'
@@ -32,17 +33,6 @@ const SANDBOX_BUILDINGS: BuildingType[] = [
 const SANDBOX_UNITS: UnitType[] = ['builder', 'builder', 'infantry', 'infantry', 'rocketeer', 'buggy', 'tank', 'tesla', 'carrier']
 /** Сколько грузовиков: первый привязан к шахте, остальные свободны и работают на заявки зон. */
 const SANDBOX_TRUCKS = 4
-
-/** Тайлы вокруг (x, y) кольцами, от ближних к дальним, до radius включительно. */
-function* rings(x: number, y: number, radius: number) {
-  for (let ring = 0; ring <= radius; ring++) {
-    for (let dy = -ring; dy <= ring; dy++) {
-      for (let dx = -ring; dx <= ring; dx++) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) === ring) yield { x: x + dx, y: y + dy }
-      }
-    }
-  }
-}
 
 /** Месторождение, у которого поместится база: вокруг шахты проходимо, а рядом встаёт главное здание. */
 function findBaseSpot(sim: Sim) {
@@ -88,7 +78,7 @@ function servable(reach: Set<number>, type: BuildingType, x: number, y: number) 
 
 /** Ставит здание на ближайшее к (x, y) место с проходом вокруг, куда подъедет техника; undefined — места не нашлось. */
 function placeNear(sim: Sim, spot: DepositSpot, reach: Set<number>, type: BuildingType, x: number, y: number, player: number, gap: number) {
-  for (const tile of rings(Math.round(x), Math.round(y), 14)) {
+  for (const tile of tilesAround(Math.round(x), Math.round(y), 14)) {
     if (!canPlace(sim, type, tile.x, tile.y, gap) || !clearOfMine(spot, type, tile.x, tile.y) || !servable(reach, type, tile.x, tile.y)) continue
     return placeBuilding(sim.world, type, tile.x, tile.y, player)
   }

@@ -3,7 +3,7 @@ import { UNITS, flies, onFoot, unitSpec, type UnitType } from './unitTypes'
 import { Biome, Terrain, biomeAt, isCliffFoot, isPassable, terrainAt, keyTile, tileKey } from '@kharos/shared/terrain'
 import { FOUNDATION_SPEED, ROAD_SPEED, isPaved } from './paved'
 import { isOwn } from './common'
-import { BUILDINGS, CORE, isOpenGate } from './buildings'
+import { BUILDINGS, CORE, isOpenGate, type Occupancy } from './buildings'
 import { Armed, Converting, Hauler, Health, Magazine, Owner, Repair, Path, Position, Producer, Unit } from './components'
 import { unitSight } from './vision'
 import { STARTING_CREDITS, addCredits } from './economy'
@@ -30,7 +30,8 @@ export function inBounds(sim: Sim, x: number, y: number) {
  * Может ли юнит находиться в тайле: наземному нужен проходимый тайл без здания, летающему — любой внутри карты.
  * foot — пехота: ей можно и к подножию обрыва, см. isWalkable.
  */
-export const canStand = (sim: Sim, air: boolean, x: number, y: number, foot = false) => (air ? inBounds(sim, x, y) : isWalkable(sim, x, y, foot))
+export const canStand = (sim: Sim, air: boolean, x: number, y: number, foot = false, occupancy: Pick<Occupancy, 'at'> = sim.occupancy) =>
+  air ? inBounds(sim, x, y) : isWalkable(sim, x, y, foot, occupancy)
 
 /** Какую долю прочности пехотинец восстанавливает сам за секунду. */
 export const INFANTRY_REGEN = 0.02
@@ -46,10 +47,10 @@ export const STARTING_UNITS: readonly UnitType[] = ['mcv', 'buggy', 'buggy', 'in
  * туда можно только пехоте (foot), и то медленно, см. terrainSpeed. Без foot — правила техники: так ищут место
  * для всех, кто может оказаться там, а не только для пехоты.
  */
-export function isWalkable(sim: Sim, x: number, y: number, foot = false) {
+export function isWalkable(sim: Sim, x: number, y: number, foot = false, occupancy: Pick<Occupancy, 'at'> = sim.occupancy) {
   if (!inBounds(sim, x, y)) return false
   if (!isPassable(terrainAt(sim.land, x, y)) || (!foot && isCliffFoot(sim.land, x, y))) return false
-  const building = sim.occupancy.at(x, y)
+  const building = occupancy.at(x, y)
   return building === undefined || isOpenGate(sim, building)
 }
 

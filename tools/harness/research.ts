@@ -12,7 +12,7 @@
  * Раздел отвечает на вопрос: на сколько хватает дерева исследований в мире, который живёт две недели.
  */
 import {
-  ASSEMBLE_RATE, BUILDINGS, DEPOSIT_KINDS, Inventory, MAX_LEVEL, PRODUCT_SPECS, REFINE_RATIO, RESOURCE_SPECS, TOPICS, amountOf, connectAll, createSim,
+  TICKS_PER_SECOND, ASSEMBLE_RATE, BUILDINGS, DEPOSIT_KINDS, Inventory, MAX_LEVEL, PRODUCT_SPECS, REFINE_RATIO, RESOURCE_SPECS, TOPICS, amountOf, connectAll, createSim,
   cycleSeconds, depositIn, levelGain, priceOf, tierOf, upgradeCost, type BuildingType, type DepositSpot, type Sim, type Topic,
 } from '@kharos/sim-ts'
 import { setWorking } from '@kharos/sim-ts/assembly'
@@ -20,10 +20,10 @@ import { put } from '@kharos/sim-ts/inventory'
 import { DEPOSIT_CELL, reserveLeft } from '@kharos/sim-ts/deposits'
 import { placeBuilding } from '@kharos/sim-ts/buildings'
 import { DEFAULT_RULES, SESSION_RULES, type Rules } from '@kharos/data/rules'
-import { placeNearMine } from './economy'
-import { TICK, newSim, options, printTable, rings, round } from './lib'
+import { printTable, round } from './report'
+import { tilesAround } from '@kharos/sim-ts/tileRings'
+import { TICK, newSim, options, placeNearMine } from './scenario'
 
-const TICKS = Math.round(1 / TICK)
 /** Харита на один компонент и кремния на единицу харита — по рецепту цеха. */
 const KHARITE_PER_PART = PRODUCT_SPECS.parts.recipe.kharite / PRODUCT_SPECS.parts.yield
 const SILICON_PER_PART = PRODUCT_SPECS.parts.recipe.silicon / PRODUCT_SPECS.parts.yield
@@ -118,7 +118,7 @@ function partsIn(sim: Sim) {
 
 /** Ближайшее к началу мира месторождение харита. */
 function khariteSpot(sim: Sim) {
-  for (const cell of rings(0, 0, 8)) {
+  for (const cell of tilesAround(0, 0, 8)) {
     const spot = depositIn(sim, cell.x, cell.y)
     if (spot?.kind === 'kharite') return spot
   }
@@ -144,7 +144,7 @@ function measureLine() {
     ...grid('partsLocker', lockers, 8, 5, 2), ...grid('siliconStore', stores, -10, -4, 3),
   ]
   for (const [type, dx, dy] of base) {
-    const entity = placeNearMine(sim, kharite, type, kharite.x + 1 + dx, kharite.y + 1 + dy)
+    const entity = placeNearMine(sim, kharite, type, kharite.x + 1 + dx, kharite.y + 1 + dy, 1)
     if (entity === undefined) throw new Error(`Нет места под «${type}» у харита`)
     if (type === 'siliconStore') put(sim.world.get(entity, Inventory)!, 'silicon', BUILDINGS.siliconStore.inventory)
     // Завод изделий ставится выключенным.
@@ -157,7 +157,7 @@ function measureLine() {
   let dry = 0
   const marks: number[] = []
   for (let second = 1; second <= limit; second++) {
-    for (let tick = 0; tick < TICKS; tick++) sim.advance(TICK)
+    for (let tick = 0; tick < TICKS_PER_SECOND; tick++) sim.advance(TICK)
     const parts = partsIn(sim)
     if (!first && parts >= 1) first = second
     if (!dry && reserveLeft(sim, kharite.x, kharite.y) <= 0) dry = second

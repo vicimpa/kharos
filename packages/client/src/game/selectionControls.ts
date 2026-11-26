@@ -3,6 +3,7 @@ import { type BuildingType, Building, Site, type UnitType, Owner, Position, isOw
 import type { CameraMotion } from './cameraMotion'
 import type { Point } from './camera'
 import type { Scene } from './scene'
+import { liveMembers } from './controlGroups'
 
 const DOUBLE_TAP = 400
 
@@ -13,11 +14,11 @@ export function createSelectionControls(scene: Scene, motion: CameraMotion) {
   let lastGroup: { digit: string; at: number } | null = null
   let lastClick: { entity: Entity; at: number } | null = null
 
-  const unitsInBox = (left: number, top: number, right: number, bottom: number) => {
+  const unitsInBox = (left: number, top: number, right: number, bottom: number, type?: UnitType) => {
     const { world } = scene.sim
     const found: Entity[] = []
-    for (const [entity, position, , owner] of world.query(Position, Unit, Owner)) {
-      if (owner.player !== scene.player) continue
+    for (const [entity, position, unit, owner] of world.query(Position, Unit, Owner)) {
+      if (owner.player !== scene.player || (type && unit.type !== type)) continue
       if (position.x >= left && position.x <= right && position.y >= top && position.y <= bottom) found.push(entity)
     }
     return found
@@ -47,11 +48,6 @@ export function createSelectionControls(scene: Scene, motion: CameraMotion) {
   }
   const buildingTypeOf = (entity: Entity) => scene.sim.world.get(entity, Building)?.type ?? scene.sim.world.get(entity, Site)?.type
 
-  const visibleOfType = (type: UnitType) => {
-    const { from, to } = camera.visible
-    return unitsInBox(from.x, from.y, to.x, to.y).filter((entity) => scene.sim.world.get(entity, Unit)?.type === type)
-  }
-
   // Рамка и Shift дополняют выделение сущностями одного класса — юнитами или зданиями.
   function select(entities: Entity[], add: boolean) {
     const { world } = scene.sim
@@ -79,25 +75,22 @@ export function createSelectionControls(scene: Scene, motion: CameraMotion) {
     lastClick = { entity, at: now }
     if (double || event.ctrlKey || event.metaKey) {
       const { from, to } = camera.visible
-      const alike = unit !== undefined ? visibleOfType(sim.world.get(unit, Unit)!.type) : buildingsInBox(from.x, from.y, to.x, to.y, buildingTypeOf(entity))
+      const alike = unit !== undefined
+        ? unitsInBox(from.x, from.y, to.x, to.y, sim.world.get(unit, Unit)!.type)
+        : buildingsInBox(from.x, from.y, to.x, to.y, buildingTypeOf(entity))
       select(alike, event.shiftKey)
     } else if (event.shiftKey && selection.has(entity)) selection.delete(entity)
     else select([entity], event.shiftKey)
   }
 
-  /** Живые свои юниты и здания группы; погибших и чужих (их номер мог достаться новой сущности) группа забывает. */
-  const groupOf = (digit: string) => {
-    const { sim, player } = scene
-    const group = (scene.groups.get(digit) ?? []).filter(entity =>
-      isOwn(sim, player, entity) && (sim.world.has(entity, Unit) || !!buildingTypeOf(entity)),
-    )
+  const storeGroup = (digit: string, group: Entity[]) => {
     if (group.length) scene.groups.set(digit, group)
     else scene.groups.delete(digit)
-    return group
   }
 
   const selectGroup = (digit: string, add: boolean) => {
-    const group = groupOf(digit)
+    const group = liveMembers(scene, digit)
+    storeGroup(digit, group)
     if (!group.length) return
     select(group, add)
     const now = performance.now()
@@ -107,8 +100,7 @@ export function createSelectionControls(scene: Scene, motion: CameraMotion) {
 
   const assignGroup = (digit: string) => {
     const own = [...scene.selection].filter((entity) => isOwn(scene.sim, scene.player, entity))
-    if (own.length) scene.groups.set(digit, own)
-    else scene.groups.delete(digit)
+    storeGroup(digit, own)
   }
 
   const lookAtSelection = () => {

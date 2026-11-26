@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { CHUNK_SIZE, DEFAULT_CONFIG, Terrain, applyEdits, areaOf, createLand, getChunk, loadLand, saveLand, setTile, terrainAt, tileBytes } from '@kharos/shared/terrain'
+import { CHUNK_SIZE, DEFAULT_CONFIG, FOOT_BIT, STEP_BIT, TILE_BYTES, Terrain, applyEdits, areaOf, createLand, getChunk, loadLand, saveLand, setTile, terrainAt, tileBytes } from '@kharos/shared/terrain'
 
 const bounds = { left: -64, top: -64, right: 64, bottom: 64 }
 const area = areaOf(bounds)
@@ -51,6 +51,16 @@ test('правка тайла: пересчитывает соседей как 
 
   applyEdits(replica, [x, y, ...tileBytes(land, x, y)])
   expect(chunks(replica)).toEqual(chunks(land))
+})
+
+test('перепад виден на две строки ниже обрыва, а подножие только на соседней', () => {
+  const land = createLand({ ...DEFAULT_CONFIG, blank: true }, area)
+  // Кромка в верхнем чанке, три проверяемых тайла в следующем.
+  setTile(land, 0, -1, { terrain: Terrain.Rock, biome: 0, tier: 2, cliff: true })
+  const chunk = getChunk(land, 0, 0)
+  const relief = (row: number) => chunk[row * CHUNK_SIZE * TILE_BYTES + 3] & (STEP_BIT | FOOT_BIT)
+  expect([relief(0), relief(1), relief(2)]).toEqual([STEP_BIT | FOOT_BIT, STEP_BIT, 0])
+  expect(tileBytes(land, 0, 0)[3] & (STEP_BIT | FOOT_BIT)).toBe(0)
 })
 
 test('вне карты править нельзя', () => {

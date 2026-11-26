@@ -1,5 +1,5 @@
-import { hostText, type Text } from '@kharos/i18n'
-import { parseCommand, type CommandInfo } from '@kharos/protocol/chatCommands'
+import { hostText, type Text } from '@kharos/i18n/messages'
+import { parseCommand, type CommandInfo } from '@kharos/protocol'
 import type { Sim } from '@kharos/sim-ts'
 
 /** У консоли нет номера игрока. Ответ получает только вызывающий. */

@@ -46,6 +46,9 @@ import { supply } from './supply'
 // Правила мира — данные (@kharos/data); симуляция отдаёт их и дальше, как раньше.
 export { DEFAULT_RULES, type Rules }
 
+/** Частота мира определяет длительность тика в сохранениях KHRS. */
+export const TICKS_PER_SECOND = 20
+
 /** Границы карты в тайлах. Правая и нижняя — не включая. */
 export interface Bounds {
   left: number
@@ -106,6 +109,7 @@ export interface SimSave extends SimOptions {
 export type SimEvent =
   | { type: 'built'; entity: Entity; player: number; building: BuildingType; x: number; y: number }
   | { type: 'gift'; player: number; to: number; units: number }
+  | { type: 'ferryDeparted' | 'ferryArrived'; player: number; to: number }
 
 /**
  * Симуляция — вся игра без картинки и ввода: мир, местность, правила. Не знает про браузер,
@@ -246,6 +250,7 @@ export function createSim(source: SimOptions | SimSave, hooks: SimHooks = {}): S
   ]
   const loop = new Loop({
     world,
+    tickRate: TICKS_PER_SECOND,
     tick: 'tick' in source ? source.tick : 0,
     update: (hooks.systems?.(systems) ?? systems).map(([, system]) => system),
   })

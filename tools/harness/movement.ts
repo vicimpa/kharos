@@ -24,7 +24,8 @@ import { orderBuild } from '@kharos/sim-ts/construction'
 import { searchedTiles } from '@kharos/sim-ts/path'
 import { setStance } from '@kharos/sim-ts/tactics'
 import { freeTilesNear, isWalkable, openSpawn, orderGroupMove, spawnStartingUnits, spawnUnit, terrainSpeed } from '@kharos/sim-ts/units'
-import { TICK, newSim, options, printTable, round, seconds } from './lib'
+import { printTable, round } from './report'
+import { TICK, newSim, options, seconds } from './scenario'
 
 /**
  * Левый верхний тайл площадки width×height, где наземная техника едет хотя бы на 85% скорости: без болота.

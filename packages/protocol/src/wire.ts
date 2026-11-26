@@ -119,6 +119,8 @@ const transmitted: WirePart[] = [
 ]
 
 const foreignParts = new Map(transmitted.map(({ component, foreign }) => [component.key, foreign]))
+// Положение живой сущности идёт в двоичной записи движения.
+const entityParts = transmitted.filter(part => part.component !== Position)
 
 /**
  * Владелец и союзники получают полный набор компонентов. У противника виден пуск шахты и курс ракеты.
@@ -143,16 +145,19 @@ export function seenBy(wired: Wired, viewer: number, friends: readonly number[] 
  * кто смотрит: хост собирает её раз за тик и раздаёт всем, кто её видит. Турель на носителе клиент ставит на место
  * сам: её место меняется с каждым шагом носителя.
  */
-export function sharedWireOf(world: World, entity: Entity, tick: number): Wired {
+function projectEntity(world: World, entity: Entity, tick: number, components: readonly WirePart[]): Wired {
   const parts = new Map<string, string>()
-  for (const { component, select } of transmitted) {
-    if (component === Position) continue
+  for (const { component, select } of components) {
     const data = world.get(entity, component)
     if (data === undefined) continue
     parts.set(component.key, JSON.stringify(select ? select(data, tick) : data, round))
   }
   const owner = world.get(entity, Owner)?.player ?? world.get(entity, Missile)?.player ?? world.get(entity, Chaser)?.player
   return { parts, owner, drop: world.has(entity, Drop), motion: motionOf(world, entity) }
+}
+
+export function sharedWireOf(world: World, entity: Entity, tick: number): Wired {
+  return projectEntity(world, entity, tick, entityParts)
 }
 
 /** Застывшие публичные поля последнего наблюдения. Активные системы и частные поля остаются в живой проекции. */
@@ -168,23 +173,53 @@ function motionOf(world: World, entity: Entity): Motion | undefined {
   return quantize(position.x, position.y, world.get(entity, Unit)?.facing)
 }
 
-/**
- * JSON пути сущности для игрока viewer, его союзника или undefined. Путь — только своим: чужой клиенту не нужен и
- * выдал бы, куда идёт враг; из пути — только точки, по ним рисуется дорожка выбранного. friends — союзники viewer,
- * см. allies.ts.
- */
+const ownsPath = (owner: number | undefined, viewer: number, friends: readonly number[]) =>
+  owner === viewer || (owner !== undefined && friends.includes(owner))
+const pathJson = (path: ReturnType<typeof Path.create>) => JSON.stringify({ points: path.points }, round)
+
+/** Путь видят владелец из Owner и его союзники. На провод уходят только точки маршрута. */
 export function pathOf(world: World, entity: Entity, viewer: number, friends: readonly number[] = []) {
   const path = world.get(entity, Path)
-  if (!path) return undefined
-  const owner = world.get(entity, Owner)?.player
-  if (owner !== viewer && !(owner !== undefined && friends.includes(owner))) return undefined
-  return JSON.stringify({ points: path.points }, round)
+  if (path && ownsPath(world.get(entity, Owner)?.player, viewer, friends)) return pathJson(path)
 }
 
 /** Сущность, какой она уходит игроку viewer: общее для всех и его путь (свой или союзника, см. allies.ts). */
 export function wireOf(world: World, entity: Entity, viewer: number, tick: number, friends: readonly number[] = []): Wired {
   const shared = seenBy(sharedWireOf(world, entity, tick), viewer, friends)
   const path = pathOf(world, entity, viewer, friends)
-  if (path === undefined) return shared
-  return { parts: new Map(shared.parts).set(Path.key, path), motion: shared.motion }
+  return path === undefined ? shared : { parts: new Map(shared.parts).set(Path.key, path), motion: shared.motion }
+}
+
+/** Одна рассылка неизменяемого тика. Поля сущности и маршрут её стороны сериализуются один раз для всех вкладок. */
+export function createWireFrame(world: World, tick: number) {
+  const present = entityParts.filter(({ component }) => world.count(component) > 0)
+  const entities = new Map<Entity, Wired>()
+  const withoutRoutes = new Map<Entity, Wired>()
+  return (entity: Entity, viewer: number, friends: readonly number[], editor: boolean): Wired => {
+    let shared = entities.get(entity)
+    if (!shared) {
+      shared = projectEntity(world, entity, tick, present)
+      entities.set(entity, shared)
+    }
+    const view = editor ? shared : seenBy(shared, viewer, friends)
+    // У чужой проекции маршрут уже отфильтрован общими правилами.
+    if (view !== shared) return view
+    const path = world.get(entity, Path)
+    if (!path) return shared
+    const owner = world.get(entity, Owner)?.player
+    if (owner === undefined) return shared
+    if (ownsPath(owner, viewer, friends)) {
+      if (!shared.parts.has(Path.key)) shared.parts.set(Path.key, pathJson(path))
+      return shared
+    }
+    // Редактор и зритель ничейного юнита видят его компоненты, кроме маршрута.
+    let restricted = withoutRoutes.get(entity)
+    if (!restricted) {
+      const parts = new Map(shared.parts)
+      parts.delete(Path.key)
+      restricted = { parts, motion: shared.motion }
+      withoutRoutes.set(entity, restricted)
+    }
+    return restricted
+  }
 }

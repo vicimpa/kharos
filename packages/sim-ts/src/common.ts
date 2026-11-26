@@ -1,5 +1,5 @@
-import type { Entity, Time } from '@kharos/ecs'
-import { Owner, Unit } from './components'
+import type { Entity, Time, World } from '@kharos/ecs'
+import { Owner, Player, Unit } from './components'
 import type { Sim } from './sim'
 
 /** Значение поля-ссылки на сущность, когда ссылаться не на кого. */
@@ -20,6 +20,13 @@ export function turnToward(facing: number, wanted: number, maxTurn: number) {
 /** Расстояние от точки до прямоугольника в тайлах; внутри него — ноль. */
 export function rectDistance(left: number, top: number, width: number, height: number, x: number, y: number) {
   return Math.hypot(Math.max(left - x, 0, x - left - width), Math.max(top - y, 0, y - top - height))
+}
+
+/** Первая запись игрока в порядке мира. Поля отслеживаемого Player действуют до следующего world.set. */
+export function findPlayer(world: World, player: number) {
+  for (const [entity, account] of world.query(Player)) {
+    if (account.id === player) return { entity, account }
+  }
 }
 
 /** Чья это сущность. Ничья и та, у которой владельца нет вовсе, — игрока 0. */

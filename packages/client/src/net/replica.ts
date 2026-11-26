@@ -18,7 +18,7 @@ import { wrap } from '@kharos/sim-ts/common'
 import { MOTION_FIELDS } from '@kharos/protocol/codec'
 import { SAVE_VERSION, type SimSave } from '@kharos/sim-ts/sim'
 import type { ChatLine, ClientMessage, PlayerInfo, PlayerView, ServerMessage, ViewBox } from '@kharos/protocol'
-import { t, textOf } from '@kharos/i18n'
+import { t, textOf } from '@kharos/i18n/catalog'
 
 /**
  * Поля компонентов, которые приходят не в нём самом: поворот юнита — движением, см. codec.ts; прошлое место копия

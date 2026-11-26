@@ -18,7 +18,8 @@ import { placeBuilding } from '@kharos/sim-ts/buildings'
 import { addCredits } from '@kharos/sim-ts/economy'
 import { connectAll } from '@kharos/sim-ts/piping'
 import { spawnSandbox } from '@kharos/sim-ts/sandbox'
-import { options, placeNear, printTable, round, seconds, until } from './lib'
+import { printTable, round } from './report'
+import { options, placeNear, seconds, until } from './scenario'
 
 const { warhead } = BUILDINGS.silo
 const { intercept } = BUILDINGS.interceptor

@@ -3,6 +3,7 @@ import { uploadAtlas, type AtlasFrame, type PackedAtlas, type Sprite } from '../
 import type { Pixmap } from '../../render/pixmap'
 import type { Pass } from '../../render/renderer'
 import { createSpriteProgram, createSprites } from '../../render/sprites'
+import { snapToTexel, TEXELS_PER_TILE } from '../../render/tileScale'
 import type { Entity } from '@kharos/ecs'
 import {
   Armed, Attached, Building, Converting, Ghost, Owner, Position, TURN, TURRET_TYPES, Turret, UNIT_TYPES, Unit, WEAPONS, alliesOf, flies, weaponOf, wrap, type ShotKind, type TurretType,
@@ -12,16 +13,16 @@ import type { Scene } from '../scene'
 import { GAIT_PHASES, GAIT_STEP, MASK_TEAM, TEAM_NAMES, TEAM_PALETTE, TURRET_ART, TURRET_FRAME, UNIT_ART, UNIT_DIRECTIONS, UNIT_FRAME, UNIT_GAITS, UNIT_LIGHTS, type Team } from './unitArt'
 
 /** Сторона спрайта юнита в тайлах. */
-const SPRITE_TILES = UNIT_FRAME / 16
-const TURRET_TILES = TURRET_FRAME / 16
+const SPRITE_TILES = UNIT_FRAME / TEXELS_PER_TILE
+const TURRET_TILES = TURRET_FRAME / TEXELS_PER_TILE
 const SHADOW_ALPHA = 0.4
 /** Непрозрачность призрака юнита в редакторе. */
 const GHOST_ALPHA = 0.55
 /** Тень — силуэт юнита, сдвинутый вправо вниз на столько тайлов. */
-const SHADOW_SHIFT = 2 / 16
+const SHADOW_SHIFT = 2 / TEXELS_PER_TILE
 /** Летающий высоко: его тень бледнее и лежит дальше. */
 const AIR_SHADOW_ALPHA = 0.25
-const AIR_SHADOW_SHIFT = 10 / 16
+const AIR_SHADOW_SHIFT = 10 / TEXELS_PER_TILE
 /** На сколько тайлов за край экрана юнит ещё рисуется: его самого не видно, но луч фар дотягивается. */
 const LIGHT_REACH = 7
 /** На сколько пикселей спрайта выстрел отбрасывает стрелка или турель назад, смотря чем он стреляет. */
@@ -126,8 +127,8 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
     return Math.floor(track.distance / GAIT_STEP[gait]) % GAIT_PHASES
   }
 
-  /** На сколько тайлов выстрел отбросил стрелка назад в этом кадре: рывок сразу после выстрела и возврат за RECOIL_TICKS. */
-  const recoilOf = (entity: Entity) => {
+  /** Смещение стрелка в текселях при отдаче. Ствол возвращается на место за RECOIL_TICKS. */
+  const recoilPixels = (entity: Entity) => {
     const { world, time } = scene.sim
     const armed = world.get(entity, Armed)
     const type = armed && armed.cooldown > 0 ? weaponOf(scene.sim, entity) : undefined
@@ -136,7 +137,7 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
     const reload = Math.max(1, Math.round(weapon.reload / time.step))
     const since = reload - armed.cooldown + time.alpha
     const back = Math.min(RECOIL_TICKS, reload)
-    return since < back ? (RECOIL[weapon.shot] * (1 - since / back)) / 16 : 0
+    return since < back ? RECOIL[weapon.shot] * (1 - since / back) : 0
   }
 
   /** Цвет спрайта: призрак (юнит, который редактор поставит по щелчку) полупрозрачный, а где ему не встать — красный. */
@@ -170,22 +171,21 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
             if (Math.abs(x - camera.x) > halfWidth || Math.abs(y - camera.y) > halfHeight) continue
 
             const facing = drawnFacing(unit, time.alpha)
-            const forwardX = Math.cos(facing) / 16
-            const forwardY = Math.sin(facing) / 16
+            const forwardX = Math.cos(facing) / TEXELS_PER_TILE
+            const forwardY = Math.sin(facing) / TEXELS_PER_TILE
             // Выстрел отбрасывает стрелка назад.
-            const kick = recoilOf(entity) * 16
+            const kick = recoilPixels(entity)
             const left = x - forwardX * kick - camera.x - SPRITE_TILES / 2
             const top = y - forwardY * kick - camera.y - SPRITE_TILES / 2
             // Свет встаёт на узел сетки пиксель-арта, иначе его пиксели не совпадут с пикселями земли.
-            const snap = (value: number) => Math.round(value * 16) / 16
             const ghost = world.get(entity, Ghost)
             const { lamps, beam } = UNIT_LIGHTS[unit.type]
             if (!ghost) for (const lamp of lamps) {
-              const lampX = snap(x + lamp.along * forwardX - lamp.across * forwardY)
-              const lampY = snap(y + lamp.along * forwardY + lamp.across * forwardX)
+              const lampX = snapToTexel(x + lamp.along * forwardX - lamp.across * forwardY)
+              const lampY = snapToTexel(y + lamp.along * forwardY + lamp.across * forwardX)
               lights.add(lampX, lampY, lamp.glow * 2, lamp.glow, 1)
             }
-            if (!ghost) lights.beam(snap(x + beam.along * forwardX), snap(y + beam.along * forwardY), facing, beam.length, beam.near, beam.spread, beam.level)
+            if (!ghost) lights.beam(snapToTexel(x + beam.along * forwardX), snapToTexel(y + beam.along * forwardY), facing, beam.length, beam.near, beam.spread, beam.level)
 
             const direction = directionOf(facing)
             const team: Team = !owner.player || owner.player === scene.player ? 'own' : friends.includes(owner.player) ? 'ally' : 'foe'
@@ -213,7 +213,7 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
           // Поворот турели — относительно носителя: оба сглаживаются по отдельности, как в симуляции.
           const facing = (carrier ? drawnFacing(carrier, time.alpha) : 0) + turret.prevAngle + wrap(turret.angle - turret.prevAngle) * time.alpha
           const { u, v, width: frameWidth, height: frameHeight } = turretFramesOf(turret.type)[directionOf(facing)]
-          const kick = recoilOf(entity)
+          const kick = recoilPixels(entity) / TEXELS_PER_TILE
           const left = x - Math.cos(facing) * kick - camera.x - TURRET_TILES / 2
           const top = y - Math.sin(facing) * kick - camera.y - TURRET_TILES / 2
           const turretShadowShift = mountedOnBuilding ? SHADOW_SHIFT : shadowShift

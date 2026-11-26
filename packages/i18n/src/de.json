@@ -662,7 +662,6 @@
     "labLacks": "Fehlt im Netz des Labors: {name}",
     "labSpeed": "Tempo der ausgewählten Labore: ×{speed}",
     "army": "Armee: {used} von {limit}",
-    "groups": "Gruppen",
     "groupTip": "Gruppe {digit}: auswählen, erneut — Kamera dorthin, mit Shift — zur Auswahl hinzufügen. Rechtsklick oder langes Drücken legt die Auswahl hier ab; ist diese Gruppe ausgewählt, wird der Platz geleert. Taste {digit}",
     "groupPutTip": "Platz {digit}: klicken, um die Auswahl hier abzulegen. Wie Strg+{digit}",
     "groupEmptyTip": "Platz {digit} ist leer: Einheiten auswählen und anklicken oder Strg+{digit}",
@@ -1209,6 +1208,7 @@
     "terrainHelp": " · Seed {seed} · Maus, Mausrad, WASD · R — neuer Seed · G — Raster"
   },
   "errors": {
+    "languageLoad": "Die Sprache konnte nicht auf {language} umgestellt werden.",
     "notSave": "Das ist keine Spielstanddatei",
     "saveTooOld": "Der Spielstand stammt aus einer zu alten Version des Spiels",
     "saveTooNew": "Der Spielstand stammt aus einer neueren Version des Spiels",

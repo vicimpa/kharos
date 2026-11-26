@@ -8,6 +8,7 @@ import { preview } from 'vite'
 import { editor } from './editor.mjs'
 import { gridKeys } from './gridKeys.mjs'
 import { controlFocus } from './controlFocus.mjs'
+import { language } from './language.mjs'
 
 const output = '.cache/smoke/gameplay'
 const ui = (page, id) => page.locator(`[data-ui-id="${id}"]`)
@@ -33,6 +34,7 @@ try {
       ['hybrid', { width: 1024, height: 768 }, true, hybrid],
       ['control-focus', { width: 1024, height: 768 }, true, page => controlFocus(page, newGame)],
       ['gridkeys', { width: 1280, height: 800 }, false, gridKeys],
+      ['language', { width: 1280, height: 800 }, false, language],
       ['editor', { width: 390, height: 844 }, true, editor],
     ]
     const flags = process.argv.slice(2)

@@ -1,9 +1,11 @@
 import type { Command, SimOptions } from '@kharos/sim-ts'
 import type { EditOp } from '@kharos/sim-ts/editOps'
 import type { DepositsSave } from '@kharos/sim-ts/deposits'
-import type { CommandInfo } from './chatCommands'
+import type { CommandInfo } from './commandSyntax'
 import { LAND, decodeDelta, type DeltaChanges } from './codec'
-import type { Text } from '@kharos/i18n'
+import type { Text } from '@kharos/i18n/messages'
+
+export { PLAYER_ARG, parseCommand, type CommandInfo } from './commandSyntax'
 
 /**
  * Версия сетевой игры. Клиент и сервер играют вместе, только если она у них одна: копия мира у клиента собирается

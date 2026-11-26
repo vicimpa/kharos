@@ -65,8 +65,8 @@ export function beamFor(sim: Sim, from: Entity, to: Entity): Entity | undefined 
   if (!world.has(from, Inventory) || !world.has(to, Inventory)) return undefined
   const giving = world.get(from, Beam)
   const taking = world.get(to, Beam)
-  const candidates = [giving?.give ? from : undefined, taking?.take ? to : undefined].filter((entity) => entity !== undefined)
-  return candidates.sort((a, b) => world.get(b, Beam)!.radius - world.get(a, Beam)!.radius)[0]
+  if (!giving?.give) return taking?.take ? to : undefined
+  return taking?.take && taking.radius > giving.radius ? to : from
 }
 
 /** Дотягивается ли луч, который перенёс бы ресурс со склада from на склад to. */

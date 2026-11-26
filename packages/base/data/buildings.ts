@@ -1,7 +1,7 @@
-import type { Amounts, BeamSpec, Good, Materials } from './cargo'
-import type { Ore } from './ores'
-import type { Product } from './products'
-import type { MountSpec } from './turrets'
+import type { Amounts, BeamSpec, Good, Materials, Ware } from './cargo'
+import { ORE_SPECS, type Ore } from './ores'
+import { stockedFor, type Product } from './products'
+import type { MountSpec, TurretType } from './turrets'
 import type { UnitType } from './units'
 import type { Topic } from './research'
 
@@ -159,6 +159,34 @@ export interface BuildingSpec<RequiredBuilding extends string = BuildingType> {
   about?: string
 }
 
+/** В переработке по одному отсеку на кузов руды и на столько же готового ресурса. */
+function refinery<O extends Ore>(refines: O) {
+  const capacity = 30
+  const resource = ORE_SPECS[refines].resource
+  return { inventory: 2 * capacity, refines, accepts: [refines, resource], limits: { [refines]: capacity, [resource]: capacity } }
+}
+
+/** Цех принимает сырьё своего рецепта и оставляет отдельное место под готовое изделие. */
+function assemblyPlant<P extends Product>(assembles: P) {
+  const limits = { ...stockedFor(assembles), [assembles]: 30 }
+  const accepts = Object.keys(limits) as Good[]
+  const inventory = Object.values(limits).reduce((sum, amount) => sum + amount, 0)
+  return { inventory, assembles, accepts, limits }
+}
+
+/** Хранилище принимает один готовый груз; объём задаёт конкретный вид здания. */
+function warehouse<W extends Ware>(good: W, inventory: number) {
+  return { inventory, accepts: [good], stores: true } as const
+}
+
+/** Один боевой модуль по центру башни и запас на подвоз из своей зоны. */
+function ammoTurret<T extends TurretType>(turret: T) {
+  return { inventory: 120, accepts: ['ammo'], ammo: true, mounts: [{ turret, along: 0, across: 0 }] } as const
+}
+
+/** На сколько тайлов от своего центра расширяет зону готовая труба или колодец. */
+export const PIPE_REACH = 3
+
 const definitions = {
   command: {
     about: 'Доход главного здания не даёт остаться без кредитов совсем: на генератор он копит долго, но копит. Своего склада у главного здания нет: всё готовое лежит в хранилищах своего вида. Пушка на крыше держит всю зону главного здания: одиночкам и разведке к нему не подойти. Строители возводят его только в своей зоне и из тех же материалов, что MCV: новое место занимают MCV, а отстроенная база восстанавливает ядро.',
@@ -178,10 +206,7 @@ const definitions = {
     height: 3,
     cost: 300,
     power: -3,
-    inventory: 60,
-    refines: 'metalOre',
-    accepts: ['metalOre', 'metal'],
-    limits: { metalOre: 30, metal: 30 },
+    ...refinery('metalOre'),
     requires: ['generator'],
     research: 'metalOre',
     menu: 4,
@@ -191,10 +216,7 @@ const definitions = {
     height: 2,
     cost: 400,
     power: -4,
-    inventory: 60,
-    refines: 'siliconOre',
-    accepts: ['siliconOre', 'silicon'],
-    limits: { siliconOre: 30, silicon: 30 },
+    ...refinery('siliconOre'),
     requires: ['generator'],
     research: 'siliconOre',
     menu: 5,
@@ -204,10 +226,7 @@ const definitions = {
     height: 3,
     cost: 400,
     power: -5,
-    inventory: 60,
-    refines: 'fuelOre',
-    accepts: ['fuelOre', 'fuel'],
-    limits: { fuelOre: 30, fuel: 30 },
+    ...refinery('fuelOre'),
     requires: ['generator'],
     research: 'fuelOre',
     menu: 6,
@@ -217,10 +236,7 @@ const definitions = {
     height: 2,
     cost: 650,
     power: -7,
-    inventory: 60,
-    refines: 'khariteOre',
-    accepts: ['khariteOre', 'kharite'],
-    limits: { khariteOre: 30, kharite: 30 },
+    ...refinery('khariteOre'),
     requires: ['generator'],
     research: 'khariteOre',
     menu: 7,
@@ -231,10 +247,7 @@ const definitions = {
     height: 2,
     cost: 500,
     power: -5,
-    inventory: 60,
-    refines: 'lithiumOre',
-    accepts: ['lithiumOre', 'lithium'],
-    limits: { lithiumOre: 30, lithium: 30 },
+    ...refinery('lithiumOre'),
     requires: ['generator'],
     research: 'lithiumOre',
     menu: 8,
@@ -244,10 +257,7 @@ const definitions = {
     height: 2,
     cost: 800,
     power: -8,
-    inventory: 60,
-    refines: 'uraniumOre',
-    accepts: ['uraniumOre', 'uranium'],
-    limits: { uraniumOre: 30, uranium: 30 },
+    ...refinery('uraniumOre'),
     requires: ['generator'],
     research: 'uraniumOre',
     menu: 9,
@@ -258,10 +268,7 @@ const definitions = {
     height: 2,
     cost: 300,
     power: -3,
-    inventory: 42,
-    assembles: 'blocks',
-    accepts: ['metal', 'silicon', 'blocks'],
-    limits: { metal: 8, silicon: 4, blocks: 30 },
+    ...assemblyPlant('blocks'),
     requires: ['smelter'],
     research: 'blocks',
     menu: 10,
@@ -271,10 +278,7 @@ const definitions = {
     height: 2,
     cost: 300,
     power: -3,
-    inventory: 34,
-    assembles: 'ammo',
-    accepts: ['metal', 'ammo'],
-    limits: { metal: 4, ammo: 30 },
+    ...assemblyPlant('ammo'),
     requires: ['smelter'],
     research: 'ammo',
     menu: 11,
@@ -284,10 +288,7 @@ const definitions = {
     height: 2,
     cost: 300,
     power: -3,
-    inventory: 42,
-    assembles: 'parts',
-    accepts: ['silicon', 'kharite', 'parts'],
-    limits: { silicon: 8, kharite: 4, parts: 30 },
+    ...assemblyPlant('parts'),
     requires: ['siliconWorks'],
     research: 'parts',
     menu: 12,
@@ -297,10 +298,7 @@ const definitions = {
     height: 2,
     cost: 300,
     power: -3,
-    inventory: 42,
-    assembles: 'rods',
-    accepts: ['uranium', 'metal', 'rods'],
-    limits: { uranium: 8, metal: 4, rods: 30 },
+    ...assemblyPlant('rods'),
     requires: ['uraniumMill'],
     research: 'rods',
     menu: 13,
@@ -491,9 +489,7 @@ const definitions = {
     width: 3,
     height: 2,
     cost: 150,
-    inventory: 400,
-    accepts: ['metal'],
-    stores: true,
+    ...warehouse('metal', 400),
     requires: ['smelter'],
     menu: 14,
   },
@@ -501,9 +497,7 @@ const definitions = {
     width: 2,
     height: 2,
     cost: 150,
-    inventory: 300,
-    accepts: ['silicon'],
-    stores: true,
+    ...warehouse('silicon', 300),
     requires: ['siliconWorks'],
     menu: 15,
   },
@@ -511,9 +505,7 @@ const definitions = {
     width: 2,
     height: 2,
     cost: 200,
-    inventory: 300,
-    accepts: ['fuel'],
-    stores: true,
+    ...warehouse('fuel', 300),
     requires: ['distillery'],
     menu: 16,
   },
@@ -521,9 +513,7 @@ const definitions = {
     width: 1,
     height: 1,
     cost: 250,
-    inventory: 60,
-    accepts: ['kharite'],
-    stores: true,
+    ...warehouse('kharite', 60),
     requires: ['enricher'],
     menu: 17,
   },
@@ -531,9 +521,7 @@ const definitions = {
     width: 2,
     height: 1,
     cost: 200,
-    inventory: 120,
-    accepts: ['lithium'],
-    stores: true,
+    ...warehouse('lithium', 120),
     requires: ['evaporator'],
     menu: 18,
   },
@@ -541,9 +529,7 @@ const definitions = {
     width: 1,
     height: 1,
     cost: 300,
-    inventory: 60,
-    accepts: ['uranium'],
-    stores: true,
+    ...warehouse('uranium', 60),
     requires: ['uraniumMill'],
     menu: 19,
   },
@@ -551,9 +537,7 @@ const definitions = {
     width: 2,
     height: 2,
     cost: 150,
-    inventory: 200,
-    accepts: ['blocks'],
-    stores: true,
+    ...warehouse('blocks', 200),
     requires: ['blockPlant'],
     menu: 20,
   },
@@ -561,9 +545,7 @@ const definitions = {
     width: 2,
     height: 1,
     cost: 200,
-    inventory: 300,
-    accepts: ['ammo'],
-    stores: true,
+    ...warehouse('ammo', 300),
     requires: ['ammoPlant'],
     menu: 21,
   },
@@ -571,9 +553,7 @@ const definitions = {
     width: 1,
     height: 1,
     cost: 200,
-    inventory: 60,
-    accepts: ['parts'],
-    stores: true,
+    ...warehouse('parts', 60),
     requires: ['partsPlant'],
     menu: 22,
   },
@@ -581,9 +561,7 @@ const definitions = {
     width: 1,
     height: 1,
     cost: 300,
-    inventory: 40,
-    accepts: ['rods'],
-    stores: true,
+    ...warehouse('rods', 40),
     requires: ['rodPlant'],
     menu: 23,
   },
@@ -655,12 +633,12 @@ const definitions = {
     height: 1,
     cost: 5,
     hp: 60,
-    expand: 3,
+    expand: PIPE_REACH,
     sight: 1,
     pipe: 'surface',
     research: 'pipes',
   },
-  well: { width: 1, height: 1, cost: 40, hp: 250, expand: 3, sight: 1, pipe: 'well', research: 'wells' },
+  well: { width: 1, height: 1, cost: 40, hp: 250, expand: PIPE_REACH, sight: 1, pipe: 'well', research: 'wells' },
   turret: {
     about: 'Узел связи подключает здания вокруг без труб: дороже трубы, просит энергию и уязвим — снесли узел, распалась сеть. Оборонительные турели используют то же оружие, что техника, и стреляют боеприпасами со своего склада. На песке все оборонительные постройки слабее.',
     width: 1,
@@ -668,10 +646,7 @@ const definitions = {
     cost: 250,
     hp: 450,
     defense: true,
-    inventory: 120,
-    accepts: ['ammo'],
-    ammo: true,
-    mounts: [{ turret: 'gunner', along: 0, across: 0 }],
+    ...ammoTurret('gunner'),
     requires: ['radar'],
     research: 'ammo',
     menu: 38,
@@ -682,10 +657,7 @@ const definitions = {
     cost: 300,
     hp: 400,
     defense: true,
-    inventory: 120,
-    accepts: ['ammo'],
-    ammo: true,
-    mounts: [{ turret: 'rocket', along: 0, across: 0 }],
+    ...ammoTurret('rocket'),
     requires: ['radar'],
     research: 'rockets',
     menu: 39,
@@ -733,10 +705,7 @@ const definitions = {
     cost: 450,
     hp: 500,
     defense: true,
-    inventory: 120,
-    accepts: ['ammo'],
-    ammo: true,
-    mounts: [{ turret: 'cannon', along: 0, across: 0 }],
+    ...ammoTurret('cannon'),
     requires: ['radar'],
     research: 'armor',
     menu: 40,

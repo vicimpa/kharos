@@ -11,20 +11,16 @@ export { DEPOSIT_KINDS, type DepositSpec, type DepositKind } from '@kharos/base/
 export const DEPOSIT_CELL = layers.deposits.cell
 /** Сторона месторождения в тайлах. Шахта встаёт ровно на него. */
 export const DEPOSIT_SIZE = 2
-export const DEPOSIT_TYPES = Object.keys(DEPOSIT_KINDS) as DepositKind[]
+/** Индекс — постоянный код вида. По тому же порядку генератор обходит доли биома. */
+export const DEPOSIT_TYPES = (Object.keys(DEPOSIT_KINDS) as DepositKind[]).sort((a, b) => DEPOSIT_KINDS[a].code - DEPOSIT_KINDS[b].code)
 
 const BIOME_NAMES: Record<Biome, BiomeName> = { [Biome.Erg]: 'erg', [Biome.SaltFlats]: 'saltFlats', [Biome.RedWastes]: 'redWastes', [Biome.Marsh]: 'marsh' }
 
-/** Что чаще лежит в каком биоме: доли видов месторождений, см. DepositSpec.biomes. */
-const BIOME_KINDS = Object.fromEntries(
-  Object.entries(BIOME_NAMES).map(([biome, name]) => [biome, Object.fromEntries(DEPOSIT_TYPES.map((kind) => [kind, DEPOSIT_KINDS[kind].biomes[name]]))]),
-) as unknown as Record<Biome, Record<DepositKind, number>>
-
 /** Вид месторождения по биому и случайному числу от 0 до 1. */
 function kindIn(biome: Biome, pick: number): DepositKind {
-  const shares = BIOME_KINDS[biome] ?? BIOME_KINDS[Biome.Erg]
+  const name = BIOME_NAMES[biome] ?? BIOME_NAMES[Biome.Erg]
   for (const kind of DEPOSIT_TYPES) {
-    pick -= shares[kind]
+    pick -= DEPOSIT_KINDS[kind].biomes[name]
     if (pick < 0) return kind
   }
   return 'metal'
@@ -143,11 +139,11 @@ export function saveDeposits(layer: DepositLayer): DepositsSave {
     const { x, y } = keyTile(key)
     cells.push(x, y)
     for (const spot of list) {
-      spots.push(spot.x, spot.y, DEPOSIT_TYPES.indexOf(spot.kind), spot.reserve)
+      spots.push(spot.x, spot.y, DEPOSIT_KINDS[spot.kind].code, spot.reserve)
       if (spot.found) found.push(spot.x, spot.y, spot.found.length, ...spot.found)
     }
   }
-  const ghosts = layer.ghosts.flatMap((ghost) => [ghost.x, ghost.y, DEPOSIT_TYPES.indexOf(ghost.kind), ghost.reserve, ghost.players.length, ...ghost.players])
+  const ghosts = layer.ghosts.flatMap((ghost) => [ghost.x, ghost.y, DEPOSIT_KINDS[ghost.kind].code, ghost.reserve, ghost.players.length, ...ghost.players])
   const reserves: number[] = []
   for (const [player, known] of layer.reserves) for (const [tile, left] of known) reserves.push(player, tile, left)
   return { cells, spots, ...(found.length && { found }), ...(ghosts.length && { ghosts }), ...(reserves.length && { reserves }), ...(layer.due.length && { due: [...layer.due] }), ...(layer.spawned && { spawned: layer.spawned }) }

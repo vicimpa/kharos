@@ -48,7 +48,9 @@ test('места в меню строителя не повторяются; у 
   expect(Object.keys(RESOURCE_SPECS).sort()).toEqual(Object.values(ORE_SPECS).map(({ resource }) => resource).sort())
 })
 
-test('доли месторождений в каждом биоме дают в сумме единицу', () => {
+test('коды месторождений последовательны, а доли каждого биома дают в сумме единицу', () => {
+  const codes = Object.values(DEPOSIT_KINDS).map(kind => kind.code).sort((a, b) => a - b)
+  expect(codes).toEqual(codes.map((_, index) => index))
   for (const biome of ['erg', 'saltFlats', 'redWastes', 'marsh'] as const)
     expect(Object.values(DEPOSIT_KINDS).reduce((sum, { biomes }) => sum + biomes[biome], 0)).toBeCloseTo(1, 9)
 })

@@ -5,13 +5,23 @@ import { decodeServer } from '@kharos/protocol'
 import { createReplica, type Replica } from '@kharos/client/net/replica'
 import { knownReserve } from '@kharos/client/game/knownReserve'
 import { DEPOSIT_CELL, Deposit, Position, createSim, depositAt, depositsIn, type Sim } from '@kharos/sim-ts'
-import { addDeposit, fillDeposits, takeReserve } from '@kharos/sim-ts/deposits'
+import { addDeposit, createDeposits, fillDeposits, saveDeposits, takeReserve, type DepositKind } from '@kharos/sim-ts/deposits'
 import { moveDeposit, paint, putDeposit, removeDeposit, setDeposit } from '@kharos/sim-ts/editor'
 import { spawnUnit } from '@kharos/sim-ts/units'
 import { editTile } from '@kharos/sim-ts/landMemory'
 import { throughJson } from './throughJson'
 
 const world = () => createSim({ generator: DEFAULT_CONFIG, size: 256 })
+
+test('коды видов KHRS читаются одинаково в месторождениях и памяти тумана', () => {
+  const kinds: DepositKind[] = ['metal', 'silicon', 'fuel', 'kharite', 'lithium', 'uranium']
+  const spots = kinds.flatMap((_, code) => [code * 2, 0, code, 75])
+  const ghosts = kinds.flatMap((_, code) => [code * 2, 1, code, 20, 1, 7])
+  const layer = createDeposits({ cells: [], spots, ghosts })
+  expect([...layer.cells.values()].flat().map(spot => spot.kind)).toEqual(kinds)
+  expect(layer.ghosts.map(spot => spot.kind)).toEqual(kinds)
+  expect(saveDeposits(layer)).toMatchObject({ spots, ghosts })
+})
 
 /** Клетка, где генератор ничего не положил, а вся она — песок: туда кисть нарисует скалу. */
 function emptyCell(sim: Sim) {

@@ -5,6 +5,7 @@ import type { Pass } from '../../render/renderer'
 import { createSpriteProgram, createSprites } from '../../render/sprites'
 import type { Entity } from '@kharos/ecs'
 import { Assembly, BUILDING_TYPES, Building, CORE, Converting, Deploys, Ghost, Interceptor, Unit, deploySite, Inventory, Owner, Position, Reactor, Research, Silo, Site, amountOf, buildingSpec, depositAt, loadOf, ORES, ORE_OF, isBurning, isOpenGate, isPipe, loadedPlants, shutDown, siteTicks, type BuildingType } from '@kharos/sim-ts'
+import { BuildingActivity } from '../buildingActivity'
 import { SILO_DOORS_OPEN, SILO_RISE, launchProgress } from '../missiles'
 import { placementOf } from '../placing'
 import type { Scene } from '../scene'
@@ -21,11 +22,6 @@ const LIGHT_REACH = 16
 const BLOOM_REACH = 3
 /** Запас в тайлах вокруг экрана: здание за краем ещё может дотянуться до него светом. */
 const VISIBLE_MARGIN = 5
-/**
- * Сколько секунд здание ещё считается работающим после того, как работа последний раз сдвинулась: склад меняется
- * по тикам симуляции, а не каждый кадр, и без запаса анимация мигала бы.
- */
-const WORK_HOLD = 0.6
 /** Раз во сколько секунд игры пересчитывается, какие электростанции под нагрузкой. */
 const PLANTS_EVERY = 0.5
 /** Цвет недостроенного: чертёж здания, сквозь который видно землю. Альфа меньше половины — тени от лучей он не даёт. */
@@ -121,11 +117,7 @@ export function createBuildingsPass(gl: WebGL2RenderingContext, scene: Scene, ar
     })]
   }))
 
-  /**
-   * Работает ли здание: переработка — пока убывает её руда, шахта — пока прибывает добытое, цех — пока движется сборка.
-   * Для каждого здания помнится прошлое значение и до какой секунды экранных часов оно считается работающим.
-   */
-  const activity = new Map<Entity, { value: number; until: number }>()
+  const activity = new BuildingActivity()
   const workOf = (entity: Entity, type: BuildingType) => {
     const { world } = scene.sim
     const spec = buildingSpec(type)
@@ -251,13 +243,7 @@ export function createBuildingsPass(gl: WebGL2RenderingContext, scene: Scene, ar
         // сообщают сами.
         let working = !site && ((world.has(entity, Reactor) && isBurning(scene.sim, entity)) || plants.has(entity) || world.get(entity, Silo)?.ready === true || (world.get(entity, Interceptor)?.missiles ?? 0) > 0 || (world.get(entity, Research)?.speed ?? 0) > 0)
         const value = !site && !working && BUILDING_ART[building.type].working && building.type !== 'interceptor' ? workOf(entity, building.type) : undefined
-        if (value !== undefined) {
-          const state = activity.get(entity) ?? { value, until: 0 }
-          if (Math.abs(value - state.value) > 1e-9) state.until = time + WORK_HOLD
-          state.value = value
-          activity.set(entity, state)
-          working = time < state.until
-        }
+        if (value !== undefined) working = activity.working(entity, value, time)
         const off = shutDown(scene.sim, scene.player, entity)
         // Сворачивающееся главное здание уходит сверху вниз, как стройка наоборот: в конце от него остаётся MCV.
         const packing = world.get(entity, Converting)
@@ -270,7 +256,7 @@ export function createBuildingsPass(gl: WebGL2RenderingContext, scene: Scene, ar
       }
       // Разворачивающийся MCV: главное здание растёт на своём месте снизу вверх, как стройка, а сам MCV тает.
       for (const [entity, converting] of world.query(Converting, Unit)) see(deploySite(scene.sim, entity), CORE, 0, 1 - remainingOf(converting))
-      if (step % 64 === 0) for (const entity of activity.keys()) if (!world.has(entity, Building)) activity.delete(entity)
+      if (step % 64 === 0) activity.forgetMissing(world)
       const placement = placementOf(scene)
       // Куда едут разворачиваться свои MCV: место видно призраком, пока они в пути.
       const planned: { x: number; y: number }[] = []

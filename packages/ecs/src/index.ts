@@ -3,4 +3,6 @@ export type { Component, ComponentInit, ComponentInput, ComponentOptions, Entity
 export { Loop } from './loop'
 export type { LoopOptions, System, Time } from './loop'
 export { World } from './world'
-export type { ChangeListener, Cleanup, DataOf, JournalOp, Row, WorldSnapshot } from './world'
+export type { DataOf, Row } from './query'
+export type { Cleanup } from './observers'
+export type { ChangeListener, JournalOp, WorldSnapshot } from './world'

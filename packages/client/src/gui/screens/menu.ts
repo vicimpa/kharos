@@ -8,7 +8,7 @@ import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
 import { DEFAULT_CONFIG, PEAK_RADIUS_LIMIT, type GeneratorConfig } from '@kharos/shared/terrain'
 import { isInsecure } from '../../net/connect'
 import { NAME_LENGTH, PROTOCOL_VERSION, cleanName } from '@kharos/protocol'
-import { DEFAULT_WEATHER, createSim } from '@kharos/sim-ts'
+import { DEFAULT_WEATHER, TICKS_PER_SECOND, createSim } from '@kharos/sim-ts'
 import { forgetServer, lastLaunch, localServerUrl, recentServers, type Launch } from '../../ui/launch'
 import { checkbox, chips, details, link, menuButton, menuWindow, numberField, row, slider, textField } from '../form'
 import { createPreview, type Preview } from '../preview'
@@ -17,8 +17,6 @@ import { COLORS } from '../widgets'
 import { download, pickFile } from '../files'
 import { settingsWindow } from './settings'
 
-/** Симуляция идёт 20 тиков в секунду. */
-const TICKS_PER_SECOND = 20
 /** Какой стороны бывает карта новой игры, в тайлах. */
 const MAP_SIZES = [512, 1024, 2048]
 /** Сколько длятся сутки новой игры, в секундах; 0 — время стоит. */
@@ -84,7 +82,7 @@ const PRESETS: { label: Key; generator: Partial<GeneratorConfig> }[] = [
   { label: 'menu.presets.islands', generator: { rockLevel: 0.6, swampLevel: 0.5, zoneScale: 40, zoneWarp: 10 } },
 ]
 
-const knobValue = (knob: Knob, config: GeneratorConfig) => Math.max(0, Math.min(1, ((config[knob.key] as number) - knob.from) / (knob.to - knob.from)))
+const knobValue = (knob: Knob, config: GeneratorConfig) => Math.max(0, Math.min(1, (config[knob.key] - knob.from) / (knob.to - knob.from)))
 
 /** Отличия местности от генератора по умолчанию, без зерна: их и хранит слот. */
 function generatorChanges(config: GeneratorConfig) {
@@ -271,9 +269,11 @@ export function createMenu(play: (launch: Launch) => void): Menu {
     const inner = width - 36
     const aside = 328
     const form = narrow ? inner : inner - aside - 16
-    const preset = PRESETS.find((option) => {
-      const changes = generatorChanges(game.generator)
-      return Object.keys(changes).length === Object.keys(option.generator).length && Object.entries(option.generator).every(([key, value]) => changes[key as keyof GeneratorConfig] === value)
+    const changes = generatorChanges(game.generator)
+    const changedFields = Object.keys(changes).length
+    const preset = PRESETS.find(({ generator }) => {
+      const fields = Object.entries(generator)
+      return fields.length === changedFields && fields.every(([key, value]) => changes[key as keyof GeneratorConfig] === value)
     })
     let start = false
     const anchor = place(ui, width)

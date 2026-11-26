@@ -1,8 +1,8 @@
 import type { Alerts } from './alerts'
 import type { Entity } from '@kharos/ecs'
 import type { MapSettings } from '@kharos/shared/settings'
-import type { BuildingType, DepositKind, DigKind, Good, PaveKind, Sim, Weather } from '@kharos/sim-ts'
-import type { Camera, Point } from './camera'
+import { weatherAt, type BuildingType, type Command, type DepositKind, type DigKind, type Good, type PaveKind, type Sim, type Weather } from '@kharos/sim-ts'
+import { Camera, type Point } from './camera'
 
 /** Прямоугольник в тайлах, заданный двумя противоположными углами. */
 export interface Box {
@@ -39,6 +39,11 @@ export interface Scene {
   sim: Sim
   /** Номер игрока, за которого играет этот клиент. */
   player: number
+  /** Отклик текущего матча на действия игрока. */
+  feedback?: {
+    command(player: number, command: Command): void
+    denied(): void
+  }
   /** Уведомления игрока; у витрины их нет. */
   alerts?: Alerts
   camera: Camera
@@ -74,6 +79,35 @@ export interface Scene {
   edit?: SceneEdit
   /** Погода в этом кадре: её считает симуляция по времени мира, игра обновляет каждый кадр. */
   weather: Weather
+}
+
+/** Состояние клиента для мира sim: ничего не выбрано, никаких режимов. */
+export function createScene(sim: Sim, player: number, settings: MapSettings, camera = new Camera()): Scene {
+  return {
+    sim,
+    player,
+    camera,
+    settings,
+    selection: new Set(),
+    groups: new Map(),
+    selectionBox: null,
+    targeting: null,
+    truckMenu: null,
+    grid: false,
+    zonesHeld: false,
+    touch: false,
+    touchQueue: false,
+    touchZones: false,
+    touchPing: false,
+    zonesHover: false,
+    weather: weatherAt(sim.options, sim.time.elapsed),
+  }
+}
+
+/** Один путь отправки для панели, клавиатуры и действий над картой, включая игрока, выбранного в редакторе. */
+export function sendCommand(scene: Scene, command: Command) {
+  scene.feedback?.command(scene.player, command)
+  scene.sim.send(scene.player, command)
 }
 
 /** Новый приказ с выбором цели заменяет весь предыдущий незавершённый приказ. */

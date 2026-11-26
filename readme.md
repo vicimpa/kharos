@@ -62,7 +62,7 @@ bun tools/smoke/server.ts bun ./apps/server/main.ts  # проверка живо
   `packages/data` — правила мира, `packages/i18n` — переводы;
 - `packages/base` — встроенные игровые данные, `packages/tsconfig` — общие настройки TypeScript.
 
-Путь приказа от ввода до тика и порядок изменения игры описаны в [карте архитектуры](.audit/refactoring/ARCHITECTURE.md). Канонические данные и условия сброса кэшей перечислены в [таблице владения](.audit/refactoring/DATA_OWNERSHIP.md).
+Путь приказа от ввода до тика и порядок изменения игры описаны в [карте архитектуры](.audit/refactoring/ARCHITECTURE.md). Канонические данные и условия сброса кэшей перечислены в [таблице владения](.audit/refactoring/DATA_OWNERSHIP.md). Проверенные примеры добавления контента, команд, устройств и инструментов редактора — в [журнале проверок](.audit/refactoring/VERIFICATION.md).
 
 ## Сервер
 

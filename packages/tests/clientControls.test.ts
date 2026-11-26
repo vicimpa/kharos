@@ -5,6 +5,9 @@ import { createScene } from '@kharos/client/game/game'
 import { readHud } from '@kharos/client/game/hud'
 import { paveStrokeOf } from '@kharos/client/game/placing'
 import { prefs, setPrefs } from '@kharos/client/game/prefs'
+import { createEditorPanel } from '@kharos/client/gui/screens/editorPanel'
+import { playerCamera, setPlayerCamera } from '@kharos/sim-ts/editor'
+import { applyEdit } from '@kharos/sim-ts/editOps'
 import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
 import { CORE, Hauler, PAVE_LIMIT, ROAD_COST, createSim, grantResearch } from '@kharos/sim-ts'
 import { placeBuilding } from '@kharos/sim-ts/buildings'
@@ -387,3 +390,73 @@ for (const [type, limit] of [['route', ROUTE_LIMIT], ['serve', SERVE_LIMIT]] as 
     controls.destroy()
   })
 }
+
+test('панель и выбор группы сохраняют порядок видов при равенстве и исключают потерянных и чужих', () => {
+  const { sim, scene, controls } = setup(false)
+  try {
+    const tank = spawnUnit(sim, 'tank', 1, 0, 0)
+    const buggy = spawnUnit(sim, 'buggy', 1, 4, 0)
+    const gone = spawnUnit(sim, 'buggy', 1, 7, 0)
+    const foreign = spawnUnit(sim, 'buggy', 2, 10, 0)
+    const command = placeBuilding(sim.world, 'command', -8, -8, 1)
+    sim.world.destroy(gone)
+    scene.groups.set('1', [command, foreign, tank, gone, buggy])
+    scene.groups.set('2', [foreign, gone])
+    controls.selectGroup('1', false)
+    expect([...scene.selection]).toEqual([command, tank, buggy])
+    expect(scene.groups.get('1')).toEqual([command, tank, buggy])
+    expect(readHud(scene).groups).toEqual([{ digit: '1', count: 3, unit: 'tank', building: null, selected: true }])
+    controls.selectGroup('2', false)
+    expect(scene.groups.has('2')).toBe(false)
+    expect([...scene.selection]).toEqual([command, tank, buggy])
+  } finally {
+    controls.destroy()
+    sim.destroy()
+  }
+})
+
+test('закрытие управления отключает мышь на холсте и клавиши окна', () => {
+  const { sim, scene, controls, pointer } = setup()
+  const key = () => window.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyG', altKey: true }))
+  try {
+    key()
+    expect(scene.grid).toBe(true)
+    pointer('pointermove', 8, 12)
+    expect(scene.camera.pointer).toEqual({ x: 8, y: 12 })
+    controls.destroy()
+    controls.destroy()
+    key()
+    pointer('pointermove', 15, 25)
+    expect(scene.grid).toBe(true)
+    expect(scene.camera.pointer).toEqual({ x: 8, y: 12 })
+  } finally {
+    controls.destroy()
+    sim.destroy()
+  }
+})
+
+test('рамка камеры редактора перехватывает нажатие поверх юнита и отпускает угол после изменения масштаба', () => {
+  const { sim, scene, controls } = setup()
+  const selected = spawnUnit(sim, 'builder', 1, -3, -3)
+  spawnUnit(sim, 'tank', 1, 5, 0)
+  scene.selection.add(selected)
+  setPlayerCamera(sim, 1, { x: 0.5, y: 0.5, zoom: 32 })
+  const panel = createEditorPanel({ sim, game: { scene, lookAt() {} }, apply: op => applyEdit(sim, op) })
+  try {
+    const gesture = scene.edit!
+    gesture.press({ x: 5.5, y: 0.5 }, 'down', false)
+    gesture.press({ x: 6.5, y: 1.5 }, 'up', false)
+    expect(playerCamera(sim, 1)).toEqual({ x: 1.5, y: 1.5, zoom: 32 })
+    expect([...scene.selection]).toEqual([selected])
+
+    gesture.press({ x: 6.5, y: 6.5 }, 'down', true)
+    gesture.press({ x: 11.5, y: 11.5 }, 'up', true)
+    gesture.press({ x: 21.5, y: 21.5 }, 'drag', false)
+    expect(playerCamera(sim, 1)).toEqual({ x: 1.5, y: 1.5, zoom: 16 })
+    expect(scene.selectionBox).toBeNull()
+  } finally {
+    panel.destroy()
+    controls.destroy()
+    sim.destroy()
+  }
+})

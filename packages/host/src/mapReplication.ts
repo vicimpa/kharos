@@ -1,9 +1,8 @@
 import type { ServerData, ServerMessage } from '@kharos/protocol'
-import { LAND } from '@kharos/protocol/codec'
-import { deflate } from '@kharos/protocol/save'
+import { encodeLand } from '@kharos/protocol/codec'
 import { tileBytes, tileKey } from '@kharos/shared/terrain'
 import type { Sim } from '@kharos/sim-ts'
-import { DEPOSIT_TYPES, fillDeposits, knowsDeposit, seesDeposit, surveyDeposits, type DepositSpot } from '@kharos/sim-ts/deposits'
+import { DEPOSIT_KINDS, fillDeposits, knowsDeposit, seesDeposit, surveyDeposits, type DepositSpot } from '@kharos/sim-ts/deposits'
 import { knownEdits, pristineLand, takeLearned } from '@kharos/sim-ts/landMemory'
 import { knownPaving, takePaveChanges, takePaveLearned } from '@kharos/sim-ts/paveMemory'
 import { savePaving } from '@kharos/sim-ts/paved'
@@ -32,13 +31,7 @@ export function createMapReplication(sim: Sim) {
   let landCache: { revision: number; frame: Promise<Uint8Array> } | null = null
   const landFrame = () => {
     if (landCache?.revision !== sim.land.revision) {
-      const frame = deflate(pristineLand(sim)).then((packed) => {
-        const bytes = new Uint8Array(packed.length + 1)
-        bytes[0] = LAND
-        bytes.set(packed, 1)
-        return bytes
-      })
-      landCache = { revision: sim.land.revision, frame }
+      landCache = { revision: sim.land.revision, frame: encodeLand(pristineLand(sim)) }
     }
     return landCache.frame
   }
@@ -55,7 +48,7 @@ export function createMapReplication(sim: Sim) {
     // Удаление в тумане переносит запись в ghosts. Порядок на проводе зависит только от известных координат.
     spotsForPlayer.sort((a, b) => a.y - b.y || a.x - b.x)
     for (const spot of spotsForPlayer) {
-      known.push(spot.x, spot.y, DEPOSIT_TYPES.indexOf(spot.kind), spot.reserve)
+      known.push(spot.x, spot.y, DEPOSIT_KINDS[spot.kind].code, spot.reserve)
       const tile = tileKey(spot.x, spot.y)
       const left = !editor && !seesDeposit(sim, player, spot) ? sim.deposits.reserves.get(player)?.get(tile) : undefined
       if (left !== undefined) reserves.push(player, tile, left)

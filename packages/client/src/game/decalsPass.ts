@@ -3,6 +3,7 @@ import { Terrain, terrainAt } from '@kharos/shared/terrain'
 import { ready, uploadAtlas, type AtlasFrame, type PackedAtlas, type Sprite } from '../render/atlas'
 import { Pixmap } from '../render/pixmap'
 import type { Pass } from '../render/renderer'
+import { snapToTexel, TEXELS_PER_TILE } from '../render/tileScale'
 import { TURN, UNIT_TYPES, unitSpec, type UnitType } from '@kharos/sim-ts'
 import { TRACE_LIFE } from '@kharos/sim-ts/traces'
 import type { Scene } from './scene'
@@ -95,8 +96,8 @@ function drawWreck(type: UnitType, direction: number, variant: number) {
   for (const [i, mount] of (unitSpec(type).mounts ?? []).entries()) {
     // Стрелок багги не обгорает в остов.
     if (mount.turret === 'gunner') continue
-    const x = (Math.cos(angle) * mount.along - Math.sin(angle) * mount.across) * 16
-    const y = (Math.sin(angle) * mount.along + Math.cos(angle) * mount.across) * 16
+    const x = (Math.cos(angle) * mount.along - Math.sin(angle) * mount.across) * TEXELS_PER_TILE
+    const y = (Math.sin(angle) * mount.along + Math.cos(angle) * mount.across) * TEXELS_PER_TILE
     image.originX += x
     image.originY += y
     TURRET_ART[mount.turret](image, angle + (noise(i, variant, 9) - 0.5) * 2.5, TEAMS.foe, 0)
@@ -134,6 +135,7 @@ function drawWreck(type: UnitType, direction: number, variant: number) {
 }
 
 const VERTEX = `#version 300 es
+const float TEXELS_PER_TILE = float(${TEXELS_PER_TILE});
 in vec2 aCorner;
 in vec4 aLine;
 in float aWidth;
@@ -155,11 +157,11 @@ void main() {
   vec2 along = span / size;
   vec2 across = vec2(-along.y, along.x);
   // Четырёхугольник шире на пиксель мира с каждой стороны: пиксель, чей центр внутри, закрашивается целиком.
-  float pad = 1.0 / 16.0;
+  float pad = 1.0 / TEXELS_PER_TILE;
   vec2 local = vec2(mix(-pad / size, 1.0 + pad / size, aCorner.x), mix(-pad / aWidth, 1.0 + pad / aWidth, aCorner.y));
   vec2 tile = aLine.xy + span * local.x + across * (local.y - 0.5) * aWidth;
   vLocal = local;
-  vWorld = tile * 16.0 + uCameraPixels;
+  vWorld = tile * TEXELS_PER_TILE + uCameraPixels;
   vFrame = aFrame;
   vTint = aTint;
   vFade = aFade;
@@ -275,11 +277,12 @@ export function createDecalsPass(gl: WebGL2RenderingContext, scene: Scene, art: 
   }
   /** Картинка size × size пикселей с серединой в (x, y), ровно по сетке пикселей мира. */
   const stamp = (list: Decal[], limit: number, x: number, y: number, size: number, frame: AtlasFrame, opacity: number, life: number) => {
-    const left = Math.round((x - size / 32) * 16) / 16
-    const top = Math.round((y - size / 32) * 16) / 16
-    const half = size / 32
+    const width = size / TEXELS_PER_TILE
+    const half = width / 2
+    const left = snapToTexel(x - half)
+    const top = snapToTexel(y - half)
     add(list, limit, {
-      fromX: left, fromY: top + half, toX: left + size / 16, toY: top + half, width: size / 16, frame, color: WHITE, opacity, density: 1, life,
+      fromX: left, fromY: top + half, toX: left + width, toY: top + half, width, frame, color: WHITE, opacity, density: 1, life,
     })
   }
   const onGround = (x: number, y: number) => {
@@ -294,7 +297,7 @@ export function createDecalsPass(gl: WebGL2RenderingContext, scene: Scene, art: 
       stamp(marks, MARK_LIMIT, x, y, 6, pockFrame(variant), MARK_OPACITY, TRACE_LIFE.scar)
       return
     }
-    const pixels = size * SCORCH_SCALE * 16
+    const pixels = size * SCORCH_SCALE * TEXELS_PER_TILE
     let index = 0
     for (let i = 1; i < SCORCH_SIZES.length; i++) if (Math.abs(SCORCH_SIZES[i] - pixels) < Math.abs(SCORCH_SIZES[index] - pixels)) index = i
     stamp(marks, MARK_LIMIT, x, y, SCORCH_SIZES[index], scorchFrame(index, variant), MARK_OPACITY, TRACE_LIFE.scar)
@@ -306,10 +309,10 @@ export function createDecalsPass(gl: WebGL2RenderingContext, scene: Scene, art: 
   const walk = (from: TrackPoint, to: TrackPoint) => {
     const trace = UNIT_TRACES[to.type]
     if (!trace) return
-    const base = { width: trace.width / 16, frame: whiteFrame, color: TRACE_COLOR, density: TRACE_DENSITY, life: TRACE_LIFE.track }
+    const base = { width: trace.width / TEXELS_PER_TILE, frame: whiteFrame, color: TRACE_COLOR, density: TRACE_DENSITY, life: TRACE_LIFE.track }
     const endsOf = (point: TrackPoint) => {
-      const acrossX = -Math.sin(point.facing) / 16
-      const acrossY = Math.cos(point.facing) / 16
+      const acrossX = -Math.sin(point.facing) / TEXELS_PER_TILE
+      const acrossY = Math.cos(point.facing) / TEXELS_PER_TILE
       return trace.sides.map((side) => ({ x: point.x + acrossX * side, y: point.y + acrossY * side }))
     }
     const ends = endsOf(to)
@@ -324,8 +327,8 @@ export function createDecalsPass(gl: WebGL2RenderingContext, scene: Scene, art: 
     const length = Math.hypot(to.x - from.x, to.y - from.y)
     const alongX = (Math.cos(to.facing) * FOOTPRINT) / 2
     const alongY = (Math.sin(to.facing) * FOOTPRINT) / 2
-    const acrossX = -Math.sin(to.facing) / 16
-    const acrossY = Math.cos(to.facing) / 16
+    const acrossX = -Math.sin(to.facing) / TEXELS_PER_TILE
+    const acrossY = Math.cos(to.facing) / TEXELS_PER_TILE
     for (let step = 0; step * (STEP_LENGTH / 2) < length; step++) {
       const share = (step * (STEP_LENGTH / 2)) / length
       const side = trace.sides[(from.foot + step) % trace.sides.length]
@@ -414,8 +417,8 @@ export function createDecalsPass(gl: WebGL2RenderingContext, scene: Scene, art: 
       }
       if (!quads.count) return
       // Шум дизеринга привязан к пикселям мира, а не экрана: при прокрутке он не плывёт.
-      cameraPixels[0] = camera.x * 16
-      cameraPixels[1] = camera.y * 16
+      cameraPixels[0] = camera.x * TEXELS_PER_TILE
+      cameraPixels[1] = camera.y * TEXELS_PER_TILE
       setBlend(gl, 'alpha')
       program.use(view, { uTexture: atlas.texture, uCameraPixels: cameraPixels })
       quads.draw()

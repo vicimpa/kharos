@@ -15,6 +15,8 @@ const WIDTH = 300
 const LABEL = 88
 /** Ширина содержимого окна. */
 const INNER = WIDTH - 36
+const languageOptions = LANGS.map(entry => [entry, entry.name] as const)
+let failedLanguage = ''
 let keyBindingsOpen = false
 let selectedSlot = 0
 
@@ -25,8 +27,13 @@ let selectedSlot = 0
 export function settingsWindow(ui: Ui, onSound: () => void, anchor?: Anchor): boolean {
   return menuWindow(ui, { id: 'settings', title: t('common.settings'), width: WIDTH, back: t('common.back'), anchor }, () => {
     groupTitle(ui, t('menu.language'), true)
-    const lang = chips(ui, 'settings:lang', LANGS.map(({ lang, name }) => [lang, name] as const), currentLang(), INNER)
-    if (lang) void chooseLang(lang.picked)
+    const current = LANGS.find(entry => entry.lang === currentLang())
+    const lang = chips(ui, 'settings:lang', languageOptions, current, INNER)
+    if (lang) {
+      failedLanguage = ''
+      void chooseLang(lang.picked.lang).catch(() => { failedLanguage = lang.picked.name })
+    }
+    if (failedLanguage) ui.text(t('errors.languageLoad', { language: failedLanguage }), { color: COLORS.bad, wrap: INNER })
 
     groupTitle(ui, t('menu.sound'))
     const muted = loadMuted()

@@ -1,82 +1,5 @@
-import { Biome, CHUNK_SIZE, CLIFF_BIT, MAX_TIER, PEAK_RADIUS_SCALE, TILE_BYTES, Terrain, tileKey } from './terrainTile'
-
-/** Параметры генератора. Один и тот же набор всегда даёт один и тот же мир. */
-export interface GeneratorConfig {
-  seed: number
-  /** Характерный размер зон в тайлах: чем больше, тем крупнее плато, пустыни и болота. */
-  zoneScale: number
-  /** На сколько тайлов искажаются границы зон: 0 — округлые пятна, больше — изрезанные. */
-  zoneWarp: number
-  /** Высота, ниже которой болото. */
-  swampLevel: number
-  /** Высота, выше которой скалы. Между уровнями — песок. */
-  rockLevel: number
-  /** Характерный размер биомов в тайлах. */
-  biomeScale: number
-  /** Доля клеток 16×16 с горами (если место целиком на плато). */
-  peakChance: number
-  /** Радиус главной вершины группы, в тайлах. */
-  peakMinRadius: number
-  peakMaxRadius: number
-  /** Доли двойных и тройных гор; остальные одиночные. */
-  doubleChance: number
-  tripleChance: number
-  /**
-   * Поправки биомов относительно эрга: сдвиг уровня болот и уровня скал (плюс к уровню болот — воды больше,
-   * плюс к уровню скал — скал меньше) и множитель частоты гор.
-   */
-  saltSwampShift: number
-  saltRockShift: number
-  saltPeakFactor: number
-  redSwampShift: number
-  redRockShift: number
-  redPeakFactor: number
-  marshSwampShift: number
-  marshRockShift: number
-  marshPeakFactor: number
-  /** На сколько высота должна подняться над уровнем скал, чтобы плато поднялось на следующий ярус. */
-  tierStep: number
-  /** Характерная длина участков кромки, обрывистых или пологих, в тайлах. */
-  cliffScale: number
-  /** Доля обрывистой кромки: 0 — все кромки пологие, 1 — все обрывы. */
-  cliffShare: number
-  /**
-   * Месторождения: в какой доле клеток 40×40 оно есть и во сколько раз его запас больше обычного. В прежних
-   * сохранениях полей нет — тогда как по умолчанию.
-   */
-  depositChance?: number
-  depositRichness?: number
-  /** Чистая пустыня: ровный песок эрга без скал, болот и гор — заготовка, чтобы рисовать карту в редакторе. */
-  blank?: boolean
-}
-
-export const DEFAULT_CONFIG = {
-  seed: 1337,
-  zoneScale: 56,
-  zoneWarp: 30,
-  swampLevel: 0.37,
-  rockLevel: 0.59,
-  biomeScale: 240,
-  peakChance: 0.3,
-  peakMinRadius: 1,
-  peakMaxRadius: 2,
-  doubleChance: 0.35,
-  tripleChance: 0.15,
-  saltSwampShift: -0.05,
-  saltRockShift: 0.05,
-  saltPeakFactor: 1,
-  redSwampShift: -0.06,
-  redRockShift: -0.07,
-  redPeakFactor: 2.5,
-  marshSwampShift: 0.09,
-  marshRockShift: 0.04,
-  marshPeakFactor: 0.5,
-  tierStep: 0.065,
-  cliffScale: 20,
-  cliffShare: 0.35,
-  depositChance: 0.95,
-  depositRichness: 1,
-} satisfies GeneratorConfig
+import { Biome, CHUNK_SIZE, CLIFF_BIT, MAX_TIER, TILE_BYTES, Terrain, peakOffset, radiusByte, tileKey } from './terrainTile'
+import type { GeneratorConfig } from './generatorConfig'
 
 /** Больше нельзя: шейдер ищет вершины только в соседних тайлах (PEAK_SEARCH в terrain.frag). */
 export const PEAK_RADIUS_LIMIT = 2
@@ -264,12 +187,18 @@ export function sampleTerrain(config: GeneratorConfig, x: number, y: number): { 
   return { terrain: classify(elevationAt(x, y, config), zoneLevels(weights, config)), biome: (packBiome(weights) >> 6) as Biome }
 }
 
-/** Тип и ярус тайла по генератору, без гор: дёшево, для соседей ещё не собранных чанков. */
-function baseTile(config: GeneratorConfig, x: number, y: number): [Terrain, number] {
-  if (config.blank) return [Terrain.Sand, 0]
-  const elevation = elevationAt(x, y, config)
-  const levels = zoneLevels(biomeWeights(x, y, config), config)
-  return [classify(elevation, levels), tierOf(elevation, levels, config)]
+/** При пересечении нескольких вершин тайлу принадлежит ближайшая. */
+function nearestPeak(peaks: Peak[], x: number, y: number) {
+  let nearest: Peak | undefined
+  let best = Infinity
+  for (const peak of peaks) {
+    const distance = Math.hypot(peak.x - (x + 0.5), peak.y - (y + 0.5))
+    if (distance < peak.radius + TILE_REACH && distance < best) {
+      nearest = peak
+      best = distance
+    }
+  }
+  return nearest
 }
 
 /**
@@ -305,23 +234,12 @@ export function generateChunk(config: GeneratorConfig, chunkX: number, chunkY: n
       const tier = tierOf(elevation, levels, config)
       tiles[index + 3] = tier | (tier && isCliff(worldX, worldY, config) ? CLIFF_BIT : 0)
 
-      // В тайл записывается ближайшая из задевающих его вершин; остальные шейдер найдёт в соседних тайлах.
-      let nearest: Peak | null = null
-      let nearestDistance = Infinity
-      for (const peak of cells[Math.floor(y / PEAK_CELL) * cellsPerChunk + Math.floor(x / PEAK_CELL)]) {
-        const distance = Math.hypot(peak.x - (worldX + 0.5), peak.y - (worldY + 0.5))
-        if (distance < peak.radius + TILE_REACH && distance < nearestDistance) {
-          nearest = peak
-          nearestDistance = distance
-        }
-      }
+      const cell = cells[Math.floor(y / PEAK_CELL) * cellsPerChunk + Math.floor(x / PEAK_CELL)]
+      const nearest = nearestPeak(cell, worldX, worldY)
       if (nearest) {
         tiles[index] = Terrain.Mountain
-        tiles[index + 2] = Math.round((nearest.radius / PEAK_RADIUS_SCALE) * 255)
-        // Смещение до центра вершины в половинках тайла, по 4 бита на ось.
-        const dx = (nearest.x - (worldX + 0.5)) * 2 + 8
-        const dy = (nearest.y - (worldY + 0.5)) * 2 + 8
-        tiles[index + 3] = (dx << 4) | dy
+        tiles[index + 2] = radiusByte(nearest.radius)
+        tiles[index + 3] = peakOffset(worldX, worldY, nearest.x, nearest.y)
       }
     }
   }
@@ -333,14 +251,18 @@ export function generateChunk(config: GeneratorConfig, chunkX: number, chunkY: n
  * peaks — вершины по клеткам, собранные за этот пересчёт: соседние тайлы спрашивают об одних и тех же клетках.
  */
 export function generatedTile(config: GeneratorConfig, x: number, y: number, peaks: Map<number, Peak[]>): [Terrain, number, boolean] {
-  const [terrain, tier] = baseTile(config, x, y)
-  if (!config.blank) {
-    const cellX = Math.floor(x / PEAK_CELL)
-    const cellY = Math.floor(y / PEAK_CELL)
-    const key = tileKey(cellX, cellY)
-    let cell = peaks.get(key)
-    if (!cell) peaks.set(key, (cell = peaksInCell(cellX, cellY, config)))
-    for (const peak of cell) if (Math.hypot(peak.x - (x + 0.5), peak.y - (y + 0.5)) < peak.radius + TILE_REACH) return [Terrain.Mountain, -1, false]
+  if (config.blank) return [Terrain.Sand, 0, false]
+  const cellX = Math.floor(x / PEAK_CELL)
+  const cellY = Math.floor(y / PEAK_CELL)
+  const key = tileKey(cellX, cellY)
+  let cell = peaks.get(key)
+  if (!cell) {
+    cell = peaksInCell(cellX, cellY, config)
+    peaks.set(key, cell)
   }
-  return [terrain, tier, tier > 0 && isCliff(x, y, config)]
+  if (nearestPeak(cell, x, y)) return [Terrain.Mountain, -1, false]
+  const elevation = elevationAt(x, y, config)
+  const levels = zoneLevels(biomeWeights(x, y, config), config)
+  const tier = tierOf(elevation, levels, config)
+  return [classify(elevation, levels), tier, tier > 0 && isCliff(x, y, config)]
 }

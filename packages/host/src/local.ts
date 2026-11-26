@@ -1,4 +1,4 @@
-import { hostText } from '@kharos/i18n'
+import { hostText } from '@kharos/i18n/messages'
 import type { BattleConfig } from '@kharos/shared/settings'
 import { createSim, driveBattle, prepareStartingLand, randomArmy, spawnBattle, spawnSandbox, spawnStartingUnits, type Sim, type SimOptions, type SimSave } from '@kharos/sim-ts'
 import { createHost, NoStartingSite, type Host, type HostNames, type Peer } from './host'
@@ -97,8 +97,8 @@ export function createLocalServer(): LocalServer {
   let host: Host | null = null
   let setup: Omit<LocalSetup, 'save'> | null = null
   const ports = new Set<LocalPort>()
-  // Последняя вкладка в BFCache могла ещё не записать финальный снимок на диск.
-  let parked = false
+  // Пока вкладки в BFCache, их сохранение на диске может отставать от мира воркера.
+  const suspended = new Set<symbol>()
   const source = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
   let sequence = 0
   const snapshot = (sim: Sim): LocalNotice => ({ type: 'saved', save: sim.save(), revision: { host: source, sequence: ++sequence } })
@@ -125,21 +125,20 @@ export function createLocalServer(): LocalServer {
       return host
     },
     connect(port, onLeave) {
+      const connection = Symbol()
       let peer: Peer | null = null
-      let suspended = false
       const join = () => {
-        parked = false
         ports.add(port)
         peer = host!.join(text => port.postMessage(text))
       }
       port.onmessage = ({ data }) => {
         if (typeof data === 'string') return peer?.receive(data)
         const control = data as LocalControl
-        if (control.type === 'start' && !peer && !suspended) {
+        if (control.type === 'start' && !peer && !suspended.has(connection)) {
           // Пока в мир никто не играет, правда — в сохранении вкладки: его могли поправить в редакторе, загрузить из
           // файла или дописать последней записью. Мир, оставшийся в воркере, тогда не продолжается, а заводится заново из
           // него; без сохранения вкладка застаёт мир, каким его оставили.
-          if (!host || (!ports.size && !parked && control.save)) {
+          if (!host || (!ports.size && !suspended.size && control.save)) {
             const { save, ...rest } = control
             const resumed = save && rest.mode === 'play' ? createSim({ ...save, rules: save.rules ?? rest.options.rules }) : null
             let sim: Sim
@@ -155,8 +154,7 @@ export function createLocalServer(): LocalServer {
             else host = createHost(sim, LOCAL_PLAYER, undefined, { names: rest.names })
           }
           join()
-        } else if (control.type === 'resume' && suspended && host) {
-          suspended = false
+        } else if (control.type === 'resume' && host && suspended.delete(connection)) {
           join()
           // Пока вкладка была заморожена, редактор или соседняя вкладка могли изменить слот.
           if (setup?.mode === 'play') port.postMessage({ ...snapshot(host.sim), resume: control.sequence, ...(control.requested && { requested: true }) })
@@ -176,7 +174,6 @@ export function createLocalServer(): LocalServer {
           peer?.leave()
           peer = null
           ports.delete(port)
-          if (wasPlaying && !ports.size) parked = control.type === 'suspend'
           if (wasPlaying && host && setup?.mode === 'play') {
             if (!ports.size) host.advance(host.sim.time.step)
             // Сообщение замороженному документу может вытеснить его из BFCache. Если есть другая вкладка,
@@ -184,8 +181,10 @@ export function createLocalServer(): LocalServer {
             const writer = control.type === 'suspend' ? ports.values().next().value ?? port : port
             writer.postMessage({ ...snapshot(host.sim), ...(writer === port && waiting && { requested: true }) })
           }
-          if (control.type === 'suspend') suspended = suspended || wasPlaying
-          else {
+          if (control.type === 'suspend') {
+            if (wasPlaying) suspended.add(connection)
+          } else {
+            suspended.delete(connection)
             port.onmessage = null
             onLeave?.()
           }

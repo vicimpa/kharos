@@ -1,14 +1,13 @@
 import { applyEdit, type EditOp } from '@kharos/sim-ts/editOps'
-import type { Entity } from '@kharos/ecs'
 import { fromClient, isDefeated, prepareStartingLand, protectedPlayers, type Command, type Sim, type SimSave } from '@kharos/sim-ts'
-import { Owner, Silo, Transfer } from '@kharos/sim-ts/components'
-import { restartPlayer, startNewPlayer } from './playerStart'
+import { Owner, Silo } from '@kharos/sim-ts/components'
+import { restartPlayer } from './playerStart'
+import { createPlayerDirectory, type SavedPlayers } from './playerDirectory'
 import type { Recipient, Send } from './mapReplication'
 import { createWorldReplication, type SendBudget } from './worldReplication'
 import { createBucket } from './limits'
-import { cleanChat, cleanName, type ChatLine, type PlayerInfo, type PlayerView, type ServerMessage, type ViewBox } from '@kharos/protocol'
-import { PLAYER_ARG } from '@kharos/protocol/chatCommands'
-import { hostText, type Text } from '@kharos/i18n'
+import { PLAYER_ARG, cleanChat, type ChatLine, type PlayerView, type ServerMessage, type ViewBox } from '@kharos/protocol'
+import { hostText, type Text } from '@kharos/i18n/messages'
 import { createCommandRegistry, usage, type Caller, type HostCommand } from './commandRegistry'
 import { registerAllianceCommands } from './allianceCommands'
 import { registerWorldCommands } from './worldCommands'
@@ -114,12 +113,8 @@ export interface Host {
 }
 
 /** Сохранение сервера: мир, id игроков и их ники. */
-export interface HostSave {
+export interface HostSave extends SavedPlayers {
   sim: SimSave
-  /** Номер игрока по выданному ему id. */
-  players: Record<string, number>
-  /** Ники по номеру игрока. */
-  names: Record<string, string>
 }
 
 /** Локальные вкладки делят одного игрока. Сетевой хост назначает игрока по токену. */
@@ -133,29 +128,12 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
   const onlinePlayers = () => new Set(Array.from(peers, peer => peer.player))
   let sinceSweep = 0
 
-  /** Номер игрока по id, который ему выдал хост. */
-  const players = new Map<string, number>(Object.entries(saved?.players ?? {}))
-  let nextPlayer = Math.max(0, ...players.values()) + 1
-
-  const names = new Map<number, string>(Object.entries(saved?.names ?? {}).map(([player, name]) => [Number(player), name]))
-  /** Скрытые администраторы, /hide: для остальных их нет — ни в списке, ни в сообщениях о входе. До перезапуска. */
-  const hidden = new Set<number>()
+  const directory = createPlayerDirectory(player, saved, who => (options.names ?? DEFAULT_NAMES).player.replace('{number}', String(who)))
+  const { names, nameOf, findPlayer, isHidden } = directory
   /** Кто под защитой новичка, каким это знают клиенты: поменялось — список игроков рассылается заново. */
   let sheltered = protectedPlayers(sim)
   /** Пуски, о которых уже сказали в чате: шахта и тик приказа, см. Silo.start. */
   let launches = new Set<string>()
-  /** Кто играет — глазами viewer: скрытых он не видит, кроме самого себя. */
-  const roster = (online: ReadonlySet<number>, viewer: number) => {
-    const list: PlayerInfo[] = []
-    for (const [player, name] of names) {
-      if (hidden.has(player) && player !== viewer) continue
-      const info: PlayerInfo = { player, name, online: online.has(player) }
-      if (sheltered.has(player)) info.safe = true
-      list.push(info)
-    }
-    return JSON.stringify({ type: 'players', players: list } satisfies ServerMessage)
-  }
-
   const announce = () => {
     // Кто в сети, знает только сервер: доход игрока не в сети урезан, см. Rules.offlineIncome. Локальная игра
     // (player задан) идёт, только пока открыта, и там все в сети.
@@ -165,7 +143,7 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
     for (const { send, player: viewer } of peers) {
       let text = texts.get(viewer)
       if (text === undefined) {
-        text = roster(online, viewer)
+        text = JSON.stringify({ type: 'players', players: directory.roster(viewer, online, sheltered) } satisfies ServerMessage)
         texts.set(viewer, text)
       }
       send(text)
@@ -191,7 +169,7 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
       if (editor.mode !== 'editor') continue
       const list: PlayerView[] = []
       for (const [{ player }, box] of views) {
-        if (player !== editor.player && !hidden.has(player)) list.push({ player, name: nameOf(player), ...box })
+        if (player !== editor.player && !isHidden(player)) list.push({ player, name: nameOf(player), ...box })
       }
       const text = JSON.stringify({ type: 'views', views: list } satisfies ServerMessage)
       if (editor.viewsShown === text) continue
@@ -201,21 +179,6 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
   }
 
   const reply = (send: Send) => (text: Text) => send(JSON.stringify({ type: 'chat', lines: [{ player: 0, name: '', text, system: true }] } satisfies ServerMessage))
-  const defaultName = (who: number) => (options.names ?? DEFAULT_NAMES).player.replace('{number}', String(who))
-  const nameOf = (who: number): string => names.get(who) ?? defaultName(who)
-  /** Игрок по номеру или нику без учёта регистра; не нашёлся — undefined. */
-  const findPlayer = (text: string | undefined, admin = true) => {
-    if (!text) return undefined
-    const found = findAny(text)
-    return found !== undefined && (admin || !hidden.has(found)) ? found : undefined
-  }
-  const findAny = (text: string) => {
-    const number = Number(text)
-    if (Number.isInteger(number) && names.has(number)) return number
-    const lower = text.toLowerCase()
-    for (const [who, name] of names) if (name.toLowerCase() === lower) return who
-    return undefined
-  }
   const { add, commandsFor, runCommand } = createCommandRegistry(player !== undefined)
   const sendCommands = ({ send, mode }: Session) => {
     const admin = mode !== 'player'
@@ -231,10 +194,10 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
     args: [],
     run(_args, _rest, caller) {
       const present = [...onlinePlayers()]
-      const here = present.filter((who) => !hidden.has(who)).map(nameOf)
+      const here = present.filter((who) => !isHidden(who)).map(nameOf)
       caller.reply(here.length ? hostText('list', { count: here.length, names: here.join(', ') }) : hostText('listEmpty'))
       // Скрытых видит только администратор.
-      const unseen = present.filter((who) => hidden.has(who)).map(nameOf)
+      const unseen = present.filter(isHidden).map(nameOf)
       if (caller.admin && unseen.length) caller.reply(hostText('listHidden', { names: unseen.join(', ') }))
     },
   })
@@ -258,7 +221,7 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
       if (!text) return caller.reply(usage(this))
       const out = JSON.stringify({ type: 'chat', lines: [{ player: caller.player!, name: nameOf(caller.player!), text, whisper: nameOf(to) }] } satisfies ServerMessage)
       for (const peer of peers) if (peer.player === to || peer.player === caller.player) peer.send(out)
-      if (!online(to) || (hidden.has(to) && !caller.admin)) caller.reply(hostText('notOnline', { name: nameOf(to) }))
+      if (!online(to)) caller.reply(hostText('notOnline', { name: nameOf(to) }))
     },
   })
 
@@ -334,16 +297,11 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
     run(_args, _rest, caller) {
       const who = caller.player!
       // Для остальных — как будто вышел или зашёл.
-      if (hidden.delete(who)) {
-        notice(who, hostText('joins'))
-        caller.reply(hostText('shown'))
-      } else {
-        notice(who, hostText('leaves'))
-        hidden.add(who)
-        caller.reply(hostText('hidden'))
-      }
+      const hidden = directory.toggleHidden(who)
+      notice(who, hostText(hidden ? 'leaves' : 'joins'))
+      caller.reply(hostText(hidden ? 'hidden' : 'shown'))
       announce()
-      options.log?.(`! ${nameOf(who)} ${hidden.has(who) ? 'скрылся' : 'появился'}`)
+      options.log?.(`! ${nameOf(who)} ${hidden ? 'скрылся' : 'появился'}`)
     },
   })
   add({
@@ -383,7 +341,7 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
   function restart(who: number) {
     if (!restartPlayer(sim, who)) return false
     defeated.delete(who)
-    if (player === undefined && !hidden.has(who)) notice(who, hostText('restarts'))
+    if (player === undefined && !isHidden(who)) notice(who, hostText('restarts'))
     // Вкладки игрока начинают как в новом мире: туман закрыт, камера встаёт на новый стартовый набор.
     for (const peer of peers) if (peer.player === who) resync(peer)
     return true
@@ -391,9 +349,6 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
 
   /** Кто уже побеждён: о поражении сообщается один раз, когда оно случилось. */
   const defeated = new Set([...names.keys()].filter((who) => isDefeated(sim, who)))
-
-  /** Космопорты, у которых к концу предыдущей рассылки корабль ещё был в рейсе. */
-  let ferrySent = new Set<Entity>()
 
   const resync = (peer: Session, keep = false) => {
     peer.viewsShown = undefined
@@ -407,7 +362,6 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
     replace(next) {
       sim.destroy()
       sim = next
-      ferrySent.clear()
       launches.clear()
       sheltered = protectedPlayers(sim)
       sinceSweep = 0
@@ -424,29 +378,19 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
       return replication.stateSize
     },
     sending: replication.sending,
-    knows: (id) => player !== undefined || (!!id && players.has(id)),
+    knows: directory.knows,
     command: runCommand,
-    addCommand: add,
+    addCommand(command) {
+      add(command)
+      for (const peer of peers) sendCommands(peer)
+    },
     say: serverSay,
-    join(send, id, name, close) {
-      let own = player
-      // У локальной игры игрок один, и узнавать его не нужно.
-      if (own === undefined) {
-        own = id ? players.get(id) : undefined
-        if (own === undefined) {
-          own = startNewPlayer(sim, nextPlayer)
-          nextPlayer = own + 1
-          id = crypto.randomUUID()
-          players.set(id, own)
-        }
-      } else id = undefined
-      const joined = own
+    join(send, token, name, close) {
+      const { player: joined, id } = directory.identify(sim, token, name)
       const peer: Session = { send, player: joined, close, mode: 'player', adminRetryAt: 0 }
       let lastChat = -Infinity
-      const nick = cleanName(name ?? '')
-      if (nick || !names.has(joined)) names.set(joined, nick || defaultName(joined))
       // О входе — только когда игрок появился: вторая вкладка того же игрока не в счёт. Локальной игре не нужно.
-      if (player === undefined && !online(joined) && !hidden.has(joined)) notice(joined, hostText('joins'))
+      if (player === undefined && !online(joined) && !isHidden(joined)) notice(joined, hostText('joins'))
       peers.add(peer)
       // У локальной игры клиент свой, и считать его сообщения незачем.
       let flood = player === undefined ? { messages: createBucket(MESSAGE_RATE, MESSAGE_BURST), strikes: createBucket(FLOOD_RATE, FLOOD_BURST) } : undefined
@@ -524,39 +468,30 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
           if (!peers.delete(peer)) return
           replication.leave(peer)
           views.delete(peer)
-          if (player === undefined && !online(joined) && !hidden.has(joined)) notice(joined, hostText('leaves'))
+          if (player === undefined && !online(joined) && !isHidden(joined)) notice(joined, hostText('leaves'))
           announce()
         },
       }
     },
     save() {
-      return { sim: sim.save(), players: Object.fromEntries(players), names: Object.fromEntries(names) }
+      return { sim: sim.save(), ...directory.save() }
     },
     advance(seconds) {
       const began = performance.now()
       const ticks = sim.advance(seconds)
       for (const event of sim.events) {
-        if (event.type !== 'gift') continue
-        tell(event.player, hostText('giftSent', { name: nameOf(event.to), units: event.units }))
-        tell(event.to, hostText('giftGot', { name: nameOf(event.player), units: event.units }))
+        if (event.type === 'gift') {
+          tell(event.player, hostText('giftSent', { name: nameOf(event.to), units: event.units }))
+          tell(event.to, hostText('giftGot', { name: nameOf(event.player), units: event.units }))
+        } else if (event.type === 'ferryDeparted') {
+          tell(event.player, hostText('ferrySent', { name: nameOf(event.to) }))
+          tell(event.to, hostText('ferryComing', { name: nameOf(event.player) }))
+        } else if (event.type === 'ferryArrived') {
+          tell(event.player, hostText('ferryArrived', { name: nameOf(event.to) }))
+          tell(event.to, hostText('ferryGot', { name: nameOf(event.player) }))
+        }
       }
       replication.advanceMap()
-      // Подарки союзникам: об отправке и прибытии корабля узнают обе стороны. Говорит сам мир — корабль появился
-      // или долетел, — поэтому весть не соврёт, даже если команда до сих пор не выполнилась, см. ferry.ts.
-      const ferries = new Set<Entity>()
-      for (const [entity, transfer, owner] of sim.world.query(Transfer, Owner)) {
-        if (transfer.done) {
-          tell(owner.player, hostText('ferryArrived', { name: nameOf(transfer.to) }))
-          tell(transfer.to, hostText('ferryGot', { name: nameOf(owner.player) }))
-          sim.world.remove(entity, Transfer)
-          continue
-        }
-        ferries.add(entity)
-        if (ferrySent.has(entity)) continue
-        tell(owner.player, hostText('ferrySent', { name: nameOf(transfer.to) }))
-        tell(transfer.to, hostText('ferryComing', { name: nameOf(owner.player) }))
-      }
-      ferrySent = ferries
       if (ticks && peers.size) {
         sinceSweep += ticks
         const sweep = sinceSweep >= SWEEP_TICKS
@@ -573,7 +508,7 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
           if (silo.start < 0) continue
           const key = `${entity}:${silo.start}`
           launching.add(key)
-          if (!launches.has(key) && !hidden.has(owner.player)) notice(owner.player, hostText('nukeLaunch'))
+          if (!launches.has(key) && !isHidden(owner.player)) notice(owner.player, hostText('nukeLaunch'))
         }
         launches = launching
         // Поражение — сообщение всем, один раз. Локальной игре не нужно: там игрок один.
@@ -582,7 +517,7 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
           for (const who of names.keys()) {
             if (defeated.has(who) || !isDefeated(sim, who)) continue
             defeated.add(who)
-            if (!hidden.has(who)) notice(who, hostText('defeated'))
+            if (!isHidden(who)) notice(who, hostText('defeated'))
           }
         }
         replication.advanceEntities(ticks, began, sweep)

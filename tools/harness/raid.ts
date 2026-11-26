@@ -17,7 +17,10 @@ import {
 } from '@kharos/sim-ts'
 import { placeBuilding } from '@kharos/sim-ts/buildings'
 import { depositIn } from '@kharos/sim-ts'
-import { TICK, centerOf, clock, newSim, placeNear, placeableNear, printTable, rings, round, seconds, spotNear } from './lib'
+import { clock, printTable, round } from './report'
+import { tilesAround } from '@kharos/sim-ts/tileRings'
+import { centerOf } from '@kharos/sim-ts/inventory'
+import { TICK, newSim, placeNear, placeNearMine, seconds } from './scenario'
 
 /** На сколько тайлов от цели встают атакующие. */
 const GAP = 12
@@ -65,31 +68,18 @@ interface Line {
   pipe: Entity
 }
 
-/** Ставит здание у шахты, не задевая место для грузовиков под ней. */
-function placeNearMine(sim: Sim, spot: { x: number; y: number }, type: BuildingType, x: number, y: number) {
-  const { width, height } = BUILDINGS[type]
-  const mine = BUILDINGS.mine
-  const ok = (tx: number, ty: number) => {
-    if (!placeableNear(sim, type, tx, ty, 1, 0)) return false
-    const apart = tx >= spot.x + mine.width + 2 || tx + width + 2 <= spot.x
-    return apart || ty >= spot.y + mine.height + 2 || ty + height + 2 <= spot.y
-  }
-  const tile = spotNear(x, y, ok, 14)
-  return tile && placeBuilding(sim.world, type, tile.x, tile.y, DEFENDER)
-}
-
 /** Линия добычи на трубах у ближайшего к началу мира месторождения металла. */
 function lineScene(): Line {
   const sim = newSim()
-  for (const cell of rings(0, 0, 6)) {
+  for (const cell of tilesAround(0, 0, 6)) {
     const spot = depositIn(sim, cell.x, cell.y)
     if (!spot || spot.kind !== 'metal') continue
     // Главное здание — первым: с его сетью автоподключение соединяет остальные.
-    const core = placeNearMine(sim, spot, 'command', spot.x + 8, spot.y)
+    const core = placeNearMine(sim, spot, 'command', spot.x + 8, spot.y, DEFENDER)
     const mine = placeBuilding(sim.world, 'mine', spot.x, spot.y, DEFENDER)
-    const yard = placeNearMine(sim, spot, 'metalYard', spot.x + 4, spot.y + 5)
-    const refinery = placeNearMine(sim, spot, 'smelter', spot.x + 4, spot.y - 5)
-    const generator = placeNearMine(sim, spot, 'generator', spot.x + 8, spot.y - 5)
+    const yard = placeNearMine(sim, spot, 'metalYard', spot.x + 4, spot.y + 5, DEFENDER)
+    const refinery = placeNearMine(sim, spot, 'smelter', spot.x + 4, spot.y - 5, DEFENDER)
+    const generator = placeNearMine(sim, spot, 'generator', spot.x + 8, spot.y - 5, DEFENDER)
     if (!yard || !core || !refinery || !generator) break
     connectAll(sim, DEFENDER)
     const network = networkOf(sim, mine)

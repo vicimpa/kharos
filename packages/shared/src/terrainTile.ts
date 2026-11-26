@@ -61,6 +61,28 @@ export type Dunes = (typeof Dunes)[keyof typeof Dunes]
 /** Радиус хранится в байте как доля от этого значения. */
 export const PEAK_RADIUS_SCALE = 4
 
+/** Центр вершины кодируется в половинках тайла, по четыре бита на ось. */
+export function peakOffset(x: number, y: number, peakX: number, peakY: number) {
+  const dx = Math.round((peakX - (x + 0.5)) * 2 + 8)
+  const dy = Math.round((peakY - (y + 0.5)) * 2 + 8)
+  if (dx < 0 || dx > 15 || dy < 0 || dy > 15) return -1
+  return (dx << 4) | dy
+}
+
+export const radiusByte = (radius: number) => Math.round((Math.min(radius, PEAK_RADIUS_SCALE) / PEAK_RADIUS_SCALE) * 255)
+
+/** Биты, которые восстанавливаются по соседям после загрузки. */
+export const DERIVED_BITS = STEP_BIT | FOOT_BIT
+
+/** Сохраняемые байты тайла. В правке они идут подряд, в файле карты — в четырёх отдельных плоскостях. */
+export function writeStoredTile(chunk: Uint8Array, index: number, output: Uint8Array | number[], at: number, stride: number) {
+  const mountain = chunk[index] === Terrain.Mountain
+  output[at] = chunk[index]
+  output[at + stride] = chunk[index + 1]
+  output[at + 2 * stride] = mountain ? chunk[index + 2] : 0
+  output[at + 3 * stride] = mountain ? chunk[index + 3] : chunk[index + 3] & ~DERIVED_BITS
+}
+
 const AXIS_SIZE = 65536
 const AXIS_OFFSET = AXIS_SIZE / 2
 

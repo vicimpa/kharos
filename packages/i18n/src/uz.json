@@ -662,7 +662,6 @@
     "labLacks": "Laboratoriya tarmog‘ida yo‘q: {name}",
     "labSpeed": "Tanlangan laboratoriyalar tezligi: ×{speed}",
     "army": "Qo‘shin: {used}/{limit}",
-    "groups": "Guruhlar",
     "groupTip": "{digit}-guruh: tanlash, yana bir bor — kamera unga, Shift bilan — tanlanganlarga qo‘shish. O‘ng tugma yoki uzoq bosish tanlanganlarni shu yerga qo‘yadi, shu guruh tanlangan bo‘lsa — katakni tozalaydi. {digit} tugmasi",
     "groupPutTip": "{digit}-katak: tanlanganlarni shu yerga qo‘yish uchun bosing. Ctrl+{digit} bilan bir xil",
     "groupEmptyTip": "{digit}-katak bo‘sh: birliklarni tanlab, uni bosing yoki Ctrl+{digit}",
@@ -1209,6 +1208,7 @@
     "terrainHelp": " · seed {seed} · sichqoncha, g‘ildirakcha, WASD · R — yangi seed · G — to‘r"
   },
   "errors": {
+    "languageLoad": "Tilni «{language}»ga o‘zgartirib bo‘lmadi.",
     "notSave": "Bu saqlash fayli emas",
     "saveTooOld": "Saqlangan o‘yin juda eski versiyaga tegishli",
     "saveTooNew": "Saqlangan o‘yin ancha yangi versiyaga tegishli",

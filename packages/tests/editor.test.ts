@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { Biome, DEFAULT_CONFIG, DUNE_SHIFT, biomeAt, Dunes, Terrain, isCliffFoot, peakOf, setTile, terrainAt, tileBytes } from '@kharos/shared/terrain'
-import { Attached, Building, Ghost, Path, canFight, Health, Inventory, Owner, Position, Unit, createSim, creditsOf, type Sim } from '@kharos/sim-ts'
+import { Attached, Building, Converting, Fetch, Ghost, Path, canFight, Health, Inventory, Owner, Position, Unit, createSim, creditsOf, type Sim } from '@kharos/sim-ts'
 import { addPlayer, brushTiles, playerCamera, setPlayerCamera, clearTasks, depositsInBox, orderNow, setFacing, setTurretFacing, turretFacings, depositUnder, entitiesIn, entityAt, erase, moveDeposit, moveGhost, moveGroup, moveUnit, paint, playersOf, putBuilding, putDeposit, putUnit, removeDeposit, setCredits, setDeposit, setHealth, setOwner, setStock } from '@kharos/sim-ts/editor'
 import { depositAt, depositIn, depositNear, depositsIn, reserveLeft } from '@kharos/sim-ts/deposits'
 import { editTile } from '@kharos/sim-ts/landMemory'
@@ -145,6 +145,39 @@ test('месторождение тащится с видом и остатко�
   // Сдвиг на тайл — внахлёст с самим собой — можно.
   expect(moveDeposit(sim, moved, x + 1, 2)).toMatchObject({ x: x + 1 })
   expect(moveDeposit(sim, depositAt(sim, x + 1, 2)!, x + 5, 2)).toBeNull()
+})
+
+test('отклонённый перенос группы оставляет снимок и подписки ECS нетронутыми', () => {
+  const sim = world()
+  const generator = putBuilding(sim, 'generator', 0, 0, 1)!
+  const tank = putUnit(sim, 'tank', 4, 0, 1)!
+  putBuilding(sim, 'generator', 10, 0, 1)
+  let removed = 0
+  const stop = sim.world.observe([Building, Position], () => () => { removed++ })
+  const before = sim.save().world
+  expect(moveGroup(sim, [generator, tank], 6, 0)).toBeNull()
+  expect(sim.save().world).toEqual(before)
+  expect(removed).toBe(0)
+  stop()
+})
+
+test('очистка заданий в редакторе отменяет разворачивание MCV и рейс строителя, оставляя его груз', () => {
+  const sim = world()
+  const mcv = putUnit(sim, 'mcv', 10, 10, 1)!
+  expect(orderNow(sim, 1, { type: 'deploy', unit: mcv })).toBe(true)
+  expect(sim.world.has(mcv, Converting)).toBe(true)
+  const builder = putUnit(sim, 'builder', 20, 20, 1)!
+  const store = putBuilding(sim, 'metalYard', 25, 20, 1)!
+  setStock(sim, builder, 'metal', 2)
+  sim.world.add(builder, Fetch({ from: -1, to: store, resource: 'metal', amount: 2, full: true }))
+  clearTasks(sim, builder)
+  clearTasks(sim, mcv)
+  expect(sim.world.has(builder, Fetch)).toBe(false)
+  expect(sim.world.get(builder, Inventory)?.items.metal).toBe(2)
+  expect(sim.world.has(mcv, Converting)).toBe(false)
+  const loaded = reload(sim)
+  for (let tick = 0; tick < 200; tick++) loaded.advance(loaded.time.step)
+  expect(loaded.world.get(mcv, Unit)?.type).toBe('mcv')
 })
 
 test('месторождения тащатся вместе с юнитами; поворот корпуса и турелей; задания снимаются и выдаются сразу', () => {

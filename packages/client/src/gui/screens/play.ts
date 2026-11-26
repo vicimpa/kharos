@@ -11,7 +11,6 @@ import type { Replica } from '../../net/replica'
 import { startSession, type PlayLaunch } from '../../ui/launch'
 import { menuButton, menuWindow, textField } from '../form'
 import { createHud, topHeight } from '../hud'
-import { links } from '../links'
 import type { Gui, Ui } from '../ui'
 import { COLORS } from '../widgets'
 import { EDITOR_WIDTH, createEditorPanel, type EditorPanel } from './editorPanel'
@@ -50,7 +49,7 @@ export function createPlay(launch: PlayLaunch, settings: MapSettings, gui: Gui, 
     surrendering = false
     if (game) game.paused = on
   }
-  links.openMenu = () => pause(true)
+  const openMenu = () => pause(true)
 
   // Пока открыто меню, горячие клавиши панели и игры молчат; Escape его закрывает.
   const onKey = (event: KeyboardEvent) => {
@@ -60,7 +59,7 @@ export function createPlay(launch: PlayLaunch, settings: MapSettings, gui: Gui, 
   }
   window.addEventListener('keydown', onKey, true)
   // Приоритет клавиш сверху вниз: меню, HUD, игровое поле.
-  const hud = createHud(() => game!, gui)
+  const hud = createHud(() => game!, gui, openMenu)
 
   /** Игра остановилась на ошибке: экран её показывает, а журнал хранит стек — по нему видно, где упало. */
   const stopped = (reason: unknown) => {
@@ -81,7 +80,7 @@ export function createPlay(launch: PlayLaunch, settings: MapSettings, gui: Gui, 
           session.sim.destroy()
           throw reason
         }
-        game.onMenu = () => pause(true)
+        game.onMenu = openMenu
       })
       .catch((reason: unknown) => {
         if (closed) return
@@ -213,7 +212,6 @@ export function createPlay(launch: PlayLaunch, settings: MapSettings, gui: Gui, 
       hud.destroy()
       game?.destroy()
       game = null
-      links.openMenu = () => {}
     },
   }
 

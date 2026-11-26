@@ -26,20 +26,20 @@ import { runNuke } from './harness/nuke'
 import { printBuilders, printCrossing, printFormation, printLoad, printSurround, runMovement } from './harness/movement'
 
 const modes: Record<string, () => void> = {
-  table: () => printStats(),
-  duel: () => printDuels(),
-  combat: () => runCombat(),
-  economy: () => runEconomy(),
-  siege: () => runSiege(),
-  raid: () => runRaids(),
-  research: () => runResearch(),
-  nuke: () => runNuke(),
-  movement: () => runMovement(),
-  formation: () => printFormation(),
-  surround: () => printSurround(),
-  builders: () => printBuilders(),
-  load: () => printLoad(),
-  crossing: () => printCrossing(),
+  table: printStats,
+  duel: printDuels,
+  combat: runCombat,
+  economy: runEconomy,
+  siege: runSiege,
+  raid: runRaids,
+  research: runResearch,
+  nuke: runNuke,
+  movement: runMovement,
+  formation: printFormation,
+  surround: printSurround,
+  builders: printBuilders,
+  load: printLoad,
+  crossing: printCrossing,
   all: () => {
     runCombat()
     runEconomy()

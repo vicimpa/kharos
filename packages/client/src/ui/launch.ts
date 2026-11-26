@@ -1,6 +1,5 @@
-import { simOptions } from '../game/game'
 import { listSaves, loadSave, storeSave, type SaveSlot } from '../game/storage'
-import type { MapSettings } from '@kharos/shared/settings'
+import { simOptions, type MapSettings } from '@kharos/shared/settings'
 import { connect, connectLocal, type Session } from '../net/connect'
 import { DEFAULT_PORT } from '@kharos/protocol'
 

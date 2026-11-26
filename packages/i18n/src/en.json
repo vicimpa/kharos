@@ -662,7 +662,6 @@
     "labLacks": "Missing in the laboratory network: {name}",
     "labSpeed": "Speed of the selected laboratories: ×{speed}",
     "army": "Army: {used} of {limit}",
-    "groups": "Groups",
     "groupTip": "Group {digit}: select, again to move the camera to it, Shift to add to selection. Right-click or long press puts the selection here; with this group selected, it clears the slot. Key {digit}",
     "groupPutTip": "Slot {digit}: click to put the selection here. Same as Ctrl+{digit}",
     "groupEmptyTip": "Slot {digit} is empty: select units and click it or press Ctrl+{digit}",
@@ -1209,6 +1208,7 @@
     "terrainHelp": " · seed {seed} · mouse, wheel, WASD · R — new seed · G — grid"
   },
   "errors": {
+    "languageLoad": "Could not switch to {language}.",
     "notSave": "This is not a save file",
     "saveTooOld": "The save is from a version of the game that is too old",
     "saveTooNew": "The save is from a newer version of the game",

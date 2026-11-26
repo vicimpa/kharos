@@ -4,14 +4,14 @@ import { createHost, type Host, type HostSave } from '@kharos/host'
 import { FACING, MOTION_FIELDS, POSITION, SPAN_MOST, decodeDelta, encodeDelta } from '@kharos/protocol/codec'
 import { decodeServer } from '@kharos/protocol'
 import * as saveFile from '@kharos/protocol/save'
-import type { WeaponType } from '@kharos/sim-ts/weapons'
+import { WEAPONS, type WeaponType } from '@kharos/sim-ts/weapons'
 import { createReplica, type Replica } from '@kharos/client/net/replica'
 import { Armed, Building, Ghost, Health, Inventory, NO_PAVE, Owner, Path, Player, Position, Producer, Unit, canDeploy, createSim, creditsOf, isWalkable, paveCode, shownTo } from '@kharos/sim-ts'
 import { STARTING_CREDITS } from '@kharos/sim-ts/economy'
-import { Beam, Burst, Converting, Deploys, Drop, Orders, SAVED, Scan } from '@kharos/sim-ts/components'
+import { Beam, Burst, Converting, Deploys, Drop, Orders, SAVED, Scan, Shot } from '@kharos/sim-ts/components'
 import { turretsOf } from '@kharos/sim-ts/turrets'
 import { connectAll } from '@kharos/sim-ts/piping'
-import { rememberedWire, wireOf } from '@kharos/protocol/wire'
+import { createWireFrame, rememberedWire, wireOf } from '@kharos/protocol/wire'
 import { createBuildMemory } from '@kharos/sim-ts/buildMemory'
 import { offerAlliance, exitAlliance } from '@kharos/sim-ts/allies'
 import { World, type Entity } from '@kharos/ecs'
@@ -632,6 +632,32 @@ test('реплика и память о здании показывают тол
   expect(ghost).toEqual({ Ghost: {}, Position: { x: 8, y: 1 }, Owner: { player: 1 }, Building: world.get(entity, Building), Health: { value: 1, max: 1 } })
 })
 
+test('маршрут в общем кадре доступен своей стороне при любом порядке вкладок', () => {
+  const world = new World()
+  const unit = world.spawn(Owner({ player: 1 }), Inventory(), Path({ points: [5, 6] }))
+  const neutral = world.spawn(Inventory(), Path({ points: [3, 4] }))
+  const neutralOwner = world.spawn(Owner({ player: 0 }), Path({ points: [7, 8] }))
+  const viewers = [
+    { player: 1, friends: [], editor: false, inventory: true, route: true },
+    { player: 2, friends: [1], editor: false, inventory: true, route: true },
+    { player: 3, friends: [], editor: false, inventory: false, route: false },
+    { player: 4, friends: [], editor: true, inventory: true, route: false },
+  ]
+  for (const order of [viewers, [...viewers].reverse()]) {
+    const read = createWireFrame(world, 1)
+    const views = order.map(({ player, friends, editor }) => read(unit, player, friends, editor).parts)
+    // Позднее чтение союзника не должно дописать его маршрут в уже приготовленный кадр редактора.
+    for (const [i, viewer] of order.entries()) {
+      expect(views[i].has(Inventory.key)).toBe(viewer.inventory)
+      expect(views[i].get(Path.key)).toBe(viewer.route ? '{"points":[5,6]}' : undefined)
+      expect(read(neutral, viewer.player, viewer.friends, viewer.editor).parts.has(Path.key)).toBe(false)
+    }
+    const spectator = read(neutralOwner, 3, [], false).parts
+    expect(read(neutralOwner, 0, [], false).parts.has(Path.key)).toBe(true)
+    expect(spectator.has(Path.key)).toBe(false)
+  }
+})
+
 test('противник видит место начавшегося развёртывания и содержимое ящика', () => {
   const world = new World()
   const entity = world.spawn(Owner({ player: 1 }), Inventory({ items: { metal: 5 } }), Deploys({ x: 7, y: 8 }))
@@ -723,6 +749,22 @@ test('выстрел идёт в кадре двоичной записью, а 
   expect(remove).toEqual([9])
   // Запись — около 30 байт вместо полутора сотен в JSON.
   expect(bytes.length).toBeLessThan(6 + 2 * 34 + 60)
+})
+
+test('коды выстрелов v54 сохраняются при расширении каталога, каждый вид читается своим именем', () => {
+  const legacy: readonly WeaponType[] = ['rifle', 'machinegun', 'cannon', 'launcher', 'laser', 'artillery', 'bomb', 'flame', 'flak', 'coreGun', 'arc']
+  for (const weapon of Object.keys(WEAPONS) as WeaponType[]) {
+    const bytes = encodeDelta(21, [], [[1, Shot.create({ weapon }), 20]], '{"set":[],"unset":[],"remove":[]}')
+    const previous = legacy.indexOf(weapon)
+    if (previous >= 0) expect(bytes[8]).toBe(previous)
+    expect(decodeDelta(bytes).set).toMatchObject([[1, { Shot: { weapon } }]])
+  }
+})
+
+test('неизвестный код оружия не превращается в выстрел без вида', () => {
+  const bytes = encodeDelta(21, [], [[1, Shot.create({ weapon: 'arc' }), 20]], '{"set":[],"unset":[],"remove":[]}')
+  bytes[8] = 255
+  expect(() => decodeDelta(bytes)).toThrow()
 })
 
 test('тесный бюджет: новое приходит сразу, что на экране — чаще остального, а отложенное не застревает и догоняет', () => {

@@ -31,6 +31,18 @@ function connect(host: Host, id?: string) {
   return { peer, inbox, id: welcome.id, notices }
 }
 
+test('новая команда хоста доступна подключённой вкладке и в списке дополнения, и при исполнении', () => {
+  const host = createHost(createSim(options), 1)
+  const tab = connect(host)
+  host.addCommand({
+    name: 'tick', args: [],
+    run: (_args, _rest, caller) => caller.reply(String(host.sim.time.tick)),
+  })
+  expect(tab.inbox.filter(message => message.type === 'commands').at(-1)?.commands.map(command => command.name)).toContain('tick')
+  tab.peer.receive(JSON.stringify({ type: 'chat', text: '/tick' }))
+  expect(tab.inbox.at(-1)).toMatchObject({ type: 'chat', lines: [{ text: '0' }] })
+})
+
 test('закрытая вкладка завершает сессию один раз и больше не отправляет сообщения', () => {
   const host = createHost(createSim(options), 1)
   const observer = connect(host)

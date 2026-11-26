@@ -23,7 +23,8 @@ import {
 import { placeBuilding } from '@kharos/sim-ts/buildings'
 import { addCredits, creditsOf } from '@kharos/sim-ts/economy'
 import { spawnUnit } from '@kharos/sim-ts/units'
-import { TICK, buildingAt, clock, newSim, printTable } from './lib'
+import { clock, printTable } from './report'
+import { TICK, buildingAt, newSim } from './scenario'
 
 /** Половина стороны кольца: стены стоят на кольце от −3 до 3, внутри 5×5. */
 const RING = 3

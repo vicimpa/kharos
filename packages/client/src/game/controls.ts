@@ -1,12 +1,12 @@
-import { Building, Producer, isCarrySource, type UnitType, Position, isOwn, Unit, canAttack, canFight } from '@kharos/sim-ts'
+import { Unit, type UnitType } from '@kharos/sim-ts'
 import type { CameraMotion } from './cameraMotion'
 import type { Point } from './camera'
-import { unitUnder } from './orders'
+import { createMapActions } from './mapActions'
 import { prefs } from './prefs'
-import { setTargeting, type Scene } from './scene'
-import { canContinueTargeting, chooseTarget, finishTarget, selectedTrucks, storeAt } from './targeting'
+import { sendCommand, setTargeting, type Scene } from './scene'
+import { canContinueTargeting, finishTarget, selectedTrucks } from './targeting'
 import { TouchGesture } from './touch'
-import { createSelectionControls, type Modifiers } from './selectionControls'
+import { createSelectionControls } from './selectionControls'
 
 const KEY_SPEED = 900 // пикселей экрана в секунду
 /** Во сколько раз быстрее камера с зажатым Shift. */
@@ -39,18 +39,9 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   }
   const onWindowLeave = () => (screenPointer = null)
 
-  const unitAt = (x: number, y: number) => unitUnder(scene, x, y)
-  /** Выбраны только свои производящие здания: правый щелчок задаёт им всем точку сбора. */
-  const rallying = () => {
-    const { world } = scene.sim
-    if (!scene.selection.size) return false
-    for (const entity of scene.selection) {
-      if (!world.has(entity, Building) || !world.has(entity, Producer) || !isOwn(scene.sim, scene.player, entity)) return false
-    }
-    return true
-  }
-
   const selection = createSelectionControls(scene, motion)
+  const { primary, secondary, canBoxSelect, touchTap, touchPlacement } = createMapActions(scene, selection)
+  const touchModifiers = () => ({ shiftKey: scene.touchQueue || keys.has('ShiftLeft') || keys.has('ShiftRight') })
 
   const onPointerDown = (event: PointerEvent) => {
     if (paused || pressed) return
@@ -76,7 +67,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     // Alt+щелчок — сигнал союзникам в эту точку, а не выделение.
     if (event.altKey && event.button === LEFT) {
       const { x, y } = camera.screenToTile(event.offsetX, event.offsetY)
-      scene.sim.send(scene.player, { type: 'ping', x, y })
+      sendCommand(scene, { type: 'ping', x, y })
       pressed = anchor = null
       return
     }
@@ -102,8 +93,6 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
       motion.drag(event.movementX, event.movementY)
     }
   }
-  /** При наборе патруля и наводке удара протяжка мышью переключает игрока на выделение. */
-  const canBoxSelect = () => !scene.targeting || scene.targeting.type === 'patrol' || scene.targeting.type === 'aim'
   /** Тянет рамку от угла на карте до указателя. */
   const stretchBox = () => {
     if (!anchor || !camera.pointer || !canBoxSelect()) return
@@ -118,85 +107,17 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     camera.pointer = { x: event.offsetX, y: event.offsetY }
     if (button === LEFT && dragged && !scene.edit) stretchBox()
     pressed = null
-    if (button !== LEFT) motion.release()
-    release(button, dragged, camera.screenToTile(event.offsetX, event.offsetY), event)
+    const point = camera.screenToTile(event.offsetX, event.offsetY)
+    if (button === LEFT) primary(point, event, dragged)
+    else {
+      motion.release()
+      if (button === RIGHT && !dragged) secondary(point, event.shiftKey)
+      else if (!scene.edit) {
+        if (scene.targeting?.type === 'pave') scene.targeting.from = null
+        if (dragged && scene.targeting?.type === 'aim') scene.targeting = null
+      }
+    }
     anchor = null
-  }
-  /** Обычный правый щелчок по полю. Хост заново проверит контекст отправленного приказа. */
-  const orderAt = (point: Point, queue: boolean) => {
-    const { sim, player, selection } = scene
-    if (!selection.size) return
-    if (rallying()) {
-      for (const building of selection) sim.send(player, { type: 'rally', building, x: Math.floor(point.x), y: Math.floor(point.y) })
-      return
-    }
-    if (!queue && selectedTrucks(scene).length === selection.size) {
-      const store = storeAt(scene, point)
-      if (store !== undefined && isCarrySource(sim, player, store)) {
-        scene.truckMenu = store
-        return
-      }
-    }
-    sim.send(player, { type: 'order', units: [...selection], x: point.x, y: point.y, queue })
-  }
-
-  const release = (button: number, dragged: boolean, point: Point, event: Modifiers) => {
-    if (scene.edit) {
-      if (button === LEFT) scene.edit.press(point, 'up', event.shiftKey)
-      else if (button === RIGHT && !dragged) scene.edit.secondary(point)
-      return
-    }
-    const target = scene.targeting
-    if (button !== LEFT) {
-      if (target?.type === 'pave') target.from = null
-      if (dragged && target?.type === 'aim') scene.targeting = null
-      if (button !== RIGHT || dragged) return
-      if (target) chooseTarget(scene, target, point, event.shiftKey, 'secondary')
-      else orderAt(point, event.shiftKey)
-      return
-    }
-    const box = scene.selectionBox
-    scene.selectionBox = null
-    if (dragged && target?.type !== 'pave') {
-      if (!canBoxSelect()) return
-      scene.targeting = null
-      if (box) return selection.select(box.hits, event.shiftKey)
-    }
-    // В патруле щелчок по другому своему юниту заменяет выделение.
-    const selecting = !scene.targeting || scene.targeting.type === 'patrol'
-    const unit = selecting ? unitAt(point.x, point.y) : undefined
-    if (scene.targeting?.type === 'patrol' && unit !== undefined && !scene.selection.has(unit)) scene.targeting = null
-    if (scene.targeting) chooseTarget(scene, scene.targeting, point, event.shiftKey, 'primary')
-    else selection.selectAt(point, event, unit)
-  }
-  const touchPlacement = () => !scene.edit && (scene.targeting?.type === 'place' || scene.targeting?.type === 'deploy')
-  const touchModifiers = () => ({ shiftKey: scene.touchQueue || keys.has('ShiftLeft') || keys.has('ShiftRight') })
-  const touchTap = (point: Point, held: boolean) => {
-    if (scene.touchPing && !scene.edit) {
-      scene.sim.send(scene.player, { type: 'ping', x: point.x, y: point.y })
-      scene.touchPing = false
-      return
-    }
-    if (touchPlacement()) return
-    const picking = scene.targeting && scene.targeting.type !== 'pave' && scene.targeting.type !== 'place' && scene.targeting.type !== 'deploy'
-    if (held || picking) return release(LEFT, false, point, touchModifiers())
-    const { sim, selection } = scene
-    const moving = [...selection].some((entity) => sim.world.has(entity, Unit))
-    const own = unitAt(point.x, point.y)
-    // На мелком масштабе палец перекрывает сразу несколько бойцов. Выбираем ближайшую видимую цель,
-    // сохраняя точное попадание в здание. Хост заново разрешит контекстный приказ по координатам.
-    if (moving && sim.occupancy.at(Math.floor(point.x), Math.floor(point.y)) === undefined &&
-        [...selection].some((entity) => canFight(sim, entity))) {
-      const enemy = unitUnder(scene, point.x, point.y, false)
-      const target = enemy !== undefined && canAttack(sim, scene.player, enemy) ? sim.world.get(enemy, Position) : null
-      const friendly = own !== undefined ? sim.world.get(own, Position) : null
-      if (target && (!friendly || Math.hypot(target.x - point.x, target.y - point.y) < Math.hypot(friendly.x - point.x, friendly.y - point.y))) {
-        release(RIGHT, false, { x: target.x, y: target.y }, touchModifiers())
-        return
-      }
-    }
-    const order = own === undefined && (moving || rallying())
-    release(order ? RIGHT : LEFT, false, point, touchModifiers())
   }
   const handleTouch = (event: PointerEvent, phase: 'down' | 'move' | 'up') => {
     if (paused) return
@@ -207,7 +128,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     const tile = (point: Point) => camera.screenToTile(point.x, point.y)
     for (const action of touch.update(phase, contact, stroke, box)) {
       switch (action.kind) {
-        case 'tap': touchTap(tile(action.point), action.held ?? false); break
+        case 'tap': touchTap(tile(action.point), action.held ?? false, touchModifiers()); break
         case 'pan': motion.drag(action.dx, action.dy); break
         case 'pinch': motion.pinch(action.scale, action.from, action.to); break
         case 'release': motion.release(); break
@@ -236,7 +157,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
         case 'finish':
           camera.pointer = action.point
           if (anchor) stretchBox()
-          release(LEFT, !!anchor, tile(action.point), touchModifiers())
+          primary(tile(action.point), touchModifiers(), !!anchor)
           anchor = null
           break
       }
@@ -298,7 +219,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     }
     if ((event.code === 'Enter' || event.code === 'NumpadEnter') && (scene.targeting?.type === 'route' || scene.targeting?.type === 'serve')) finishMode()
     if (event.code === 'KeyX' && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.repeat && scene.selection.size) {
-      scene.sim.send(scene.player, { type: 'stop', units: [...scene.selection] })
+      sendCommand(scene, { type: 'stop', units: [...scene.selection] })
     }
     // P — патруль, как в StarCraft: дальше щелчок по карте.
     if (event.code === 'KeyP' && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -374,21 +295,24 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     if (document.hidden) onBlur()
   }
 
-  canvas.addEventListener('pointerdown', onPointerDown)
-  canvas.addEventListener('pointermove', onPointerMove)
-  canvas.addEventListener('pointerup', onPointerUp)
-  canvas.addEventListener('pointercancel', onPointerCancel)
-  canvas.addEventListener('lostpointercapture', onPointerCancel)
-  canvas.addEventListener('pointerleave', onPointerLeave)
-  canvas.addEventListener('wheel', onWheel, { passive: false })
-  canvas.addEventListener('contextmenu', onContextMenu)
-  window.addEventListener('keydown', onKeyDown)
-  window.addEventListener('pointerdown', onTouchOverPanel, true)
-  window.addEventListener('keyup', onKeyUp)
-  window.addEventListener('blur', onBlur)
-  document.addEventListener('visibilitychange', onHidden)
-  window.addEventListener('pointermove', onWindowPointer)
-  document.documentElement.addEventListener('pointerleave', onWindowLeave)
+  // Все подписки живут до закрытия этой игры, в том числе перехват второго касания над панелью.
+  const listeners = new AbortController()
+  const options = { signal: listeners.signal }
+  canvas.addEventListener('pointerdown', onPointerDown, options)
+  canvas.addEventListener('pointermove', onPointerMove, options)
+  canvas.addEventListener('pointerup', onPointerUp, options)
+  canvas.addEventListener('pointercancel', onPointerCancel, options)
+  canvas.addEventListener('lostpointercapture', onPointerCancel, options)
+  canvas.addEventListener('pointerleave', onPointerLeave, options)
+  canvas.addEventListener('wheel', onWheel, { ...options, passive: false })
+  canvas.addEventListener('contextmenu', onContextMenu, options)
+  window.addEventListener('keydown', onKeyDown, options)
+  window.addEventListener('pointerdown', onTouchOverPanel, { ...options, capture: true })
+  window.addEventListener('keyup', onKeyUp, options)
+  window.addEventListener('blur', onBlur, options)
+  document.addEventListener('visibilitychange', onHidden, options)
+  window.addEventListener('pointermove', onWindowPointer, options)
+  document.documentElement.addEventListener('pointerleave', onWindowLeave, options)
 
   /** Раз в кадр: двигает камеру, пока зажаты клавиши. seconds — время с прошлого кадра. */
   const update = (seconds: number) => {
@@ -435,7 +359,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     confirmPlacement() {
       if (!touchPlacement()) return
       const { x, y } = camera.viewCenter
-      release(LEFT, false, camera.screenToTile(x, y), touchModifiers())
+      primary(camera.screenToTile(x, y), touchModifiers())
     },
     finishMode,
     set onMenu(value: () => void) {
@@ -456,21 +380,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
       }
     },
     destroy() {
-      canvas.removeEventListener('pointerdown', onPointerDown)
-      canvas.removeEventListener('pointermove', onPointerMove)
-      canvas.removeEventListener('pointerup', onPointerUp)
-      canvas.removeEventListener('pointercancel', onPointerCancel)
-      canvas.removeEventListener('lostpointercapture', onPointerCancel)
-      canvas.removeEventListener('pointerleave', onPointerLeave)
-      canvas.removeEventListener('wheel', onWheel)
-      canvas.removeEventListener('contextmenu', onContextMenu)
-      window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('pointerdown', onTouchOverPanel, true)
-      window.removeEventListener('keyup', onKeyUp)
-      window.removeEventListener('blur', onBlur)
-      document.removeEventListener('visibilitychange', onHidden)
-      window.removeEventListener('pointermove', onWindowPointer)
-      document.documentElement.removeEventListener('pointerleave', onWindowLeave)
+      listeners.abort()
     },
   }
 }

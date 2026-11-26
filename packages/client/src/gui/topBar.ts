@@ -1,7 +1,6 @@
 import { STEPS } from '../game/firstSteps'
 import type { HudState } from '../game/hudState'
 import { t } from '@kharos/i18n'
-import { links } from './links'
 import type { Ui } from './ui'
 import { COLORS, SHADOW, coin, gridText, key } from './widgets'
 import { NARROW_WIDTH, topHeight } from './layout'
@@ -17,12 +16,12 @@ function pulse(ui: Ui) {
   return `rgb(90 169 255 / ${level})`
 }
 
-export function topBar(ui: Ui, state: HudState, techOpen: boolean, toggleTech: () => void, touch: boolean) {
+export function topBar(ui: Ui, state: HudState, techOpen: boolean, toggleTech: () => void, touch: boolean, openMenu: () => void) {
   const narrow = ui.width < NARROW_WIDTH
   const height = topHeight(ui.width) - TOP_GUTTER
   ui.box({ anchor: { left: TOP_GUTTER, right: TOP_GUTTER, top: TOP_GUTTER }, height, direction: 'row', align: 'stretch', justify: 'between', gap: TOP_GUTTER, passive: true }, () => {
     resources(ui, state, narrow)
-    controls(ui, state, narrow, techOpen, toggleTech, touch)
+    controls(ui, state, narrow, techOpen, toggleTech, touch, openMenu)
   })
 }
 
@@ -62,7 +61,7 @@ function resources(ui: Ui, state: HudState, narrow: boolean) {
   })
 }
 
-function controls(ui: Ui, state: HudState, narrow: boolean, techOpen: boolean, toggleTech: () => void, touch: boolean) {
+function controls(ui: Ui, state: HudState, narrow: boolean, techOpen: boolean, toggleTech: () => void, touch: boolean, openMenu: () => void) {
   ui.box({ id: 'top:right', shrink: true, passive: false, skin: 'panel', padding: [3, 6], direction: narrow ? 'column' : 'row', align: 'center', justify: 'center', gap: narrow ? 1 : 8 }, () => {
     const clock = () => {
       ui.box({ id: 'clock', direction: 'row', gap: 4 }, () => {
@@ -90,7 +89,7 @@ function controls(ui: Ui, state: HudState, narrow: boolean, techOpen: boolean, t
       }
       if (ui.button('menu', { width: 32, height: 32, padding: 0, label: t('game.menu'), direction: 'column', justify: 'center', gap: 3 }, () => {
         for (let line = 0; line < 3; line++) ui.box({ width: 14, height: 2, background: COLORS.text })
-      })) links.openMenu()
+      })) openMenu()
       ui.tip('menu', t('game.menuTip'))
     })
     if (narrow) clock()

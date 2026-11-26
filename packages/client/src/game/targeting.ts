@@ -4,10 +4,9 @@ import {
   Hauler, Inventory, ROUTE_LIMIT, SERVE_LIMIT, Silo, Unit, canFight, canSendDeploy, creditsOf, isCarrySource, isCarryTarget, isOwn, isStop, siteAt,
 } from '@kharos/sim-ts'
 import type { Point } from './camera'
-import { DENIED } from './interfaceSounds'
 import { unitUnder } from './orders'
 import { paveStrokeOf, pavingCommand, placementOf } from './placing'
-import type { PaveTool, Scene, Targeting } from './scene'
+import { sendCommand, type PaveTool, type Scene, type Targeting } from './scene'
 
 /** У дорог цена зависит от грунта. Стройки с поэтапной оплатой можно заложить и без кредитов. */
 const UPFRONT_COST: Partial<Record<PaveTool, number>> = {
@@ -56,9 +55,9 @@ export function storeAt(scene: Scene, { x, y }: Point): Entity | undefined {
 export function finishTarget(scene: Scene, target: Targeting) {
   scene.targeting = null
   if (target.type === 'route' && target.buildings.length > 1) {
-    scene.sim.send(scene.player, { type: 'route', units: [...scene.selection], stops: target.buildings })
+    sendCommand(scene, { type: 'route', units: [...scene.selection], stops: target.buildings })
   } else if (target.type === 'serve' && target.buildings.length) {
-    scene.sim.send(scene.player, { type: 'serve', units: [...scene.selection], buildings: target.buildings })
+    sendCommand(scene, { type: 'serve', units: [...scene.selection], buildings: target.buildings })
   }
 }
 
@@ -70,11 +69,11 @@ export function chooseTarget(scene: Scene, target: Targeting, point: Point, queu
   const y = Math.floor(point.y)
   switch (target.type) {
     case 'aim':
-      sim.send(player, { type: 'launch', silo: target.silo, x, y })
+      sendCommand(scene, { type: 'launch', silo: target.silo, x, y })
       scene.targeting = null
       return
     case 'patrol':
-      sim.send(player, { type: 'patrol', units: [...selection], points: [x, y], append: queue })
+      sendCommand(scene, { type: 'patrol', units: [...selection], points: [x, y], append: queue })
       if (!queue) scene.targeting = null
       return
     case 'carry': {
@@ -83,9 +82,9 @@ export function chooseTarget(scene: Scene, target: Targeting, point: Point, queu
       if (store !== undefined && pick === 'source' && isCarrySource(sim, player, store)) {
         scene.truckMenu = store
       } else if (store !== undefined && pick !== 'source' && store !== pick.from && isCarryTarget(sim, player, store, pick.resource)) {
-        sim.send(player, { type: 'carry', units: selectedTrucks(scene), from: pick.from, to: store, resource: pick.resource, amount: pick.amount })
+        sendCommand(scene, { type: 'carry', units: selectedTrucks(scene), from: pick.from, to: store, resource: pick.resource, amount: pick.amount })
       } else if (button === 'primary') {
-        window.dispatchEvent(new Event(DENIED))
+        scene.feedback?.denied()
         return
       }
       scene.targeting = null
@@ -100,14 +99,14 @@ export function chooseTarget(scene: Scene, target: Targeting, point: Point, queu
       if (target.type === 'serve' && index >= 0) buildings.splice(index, 1)
       else if (target.type === 'route' && buildings.at(-1) === building) return
       else if (buildings.length < (target.type === 'route' ? ROUTE_LIMIT : SERVE_LIMIT)) buildings.push(building)
-      else window.dispatchEvent(new Event(DENIED))
+      else scene.feedback?.denied()
       return
     }
     case 'pave': {
       const stroke = paveStrokeOf(scene)
       target.from = null
       const command = stroke && pavingCommand(stroke, [...selection], queue)
-      if (command) sim.send(player, command)
+      if (command) sendCommand(scene, command)
       return
     }
     case 'place':
@@ -115,15 +114,15 @@ export function chooseTarget(scene: Scene, target: Targeting, point: Point, queu
       const placement = placementOf(scene)
       if (!placement) return
       if (!placement.allowed) {
-        window.dispatchEvent(new Event(DENIED))
+        scene.feedback?.denied()
         return
       }
       const { type, x, y } = placement
       if (target.type === 'deploy') {
-        sim.send(player, { type: 'deploy', unit: target.unit, x, y })
+        sendCommand(scene, { type: 'deploy', unit: target.unit, x, y })
         scene.targeting = null
       } else {
-        sim.send(player, { type: 'build', building: type, x, y, builders: [...selection], queue })
+        sendCommand(scene, { type: 'build', building: type, x, y, builders: [...selection], queue })
       }
     }
   }

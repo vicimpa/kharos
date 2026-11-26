@@ -8,10 +8,11 @@
  * в 1/FACING радиана).
  */
 
-import { WEAPONS, type WeaponType } from '@kharos/sim-ts/weapons'
+import type { WeaponType } from '@kharos/sim-ts/weapons'
 import type { Shot } from '@kharos/sim-ts/components'
 import type { Trace } from '@kharos/sim-ts/traces'
 import type { SightPatch } from '@kharos/sim-ts/vision'
+import { deflate } from './compression'
 
 /** JSON-часть кадра. Обзор и увиденные следы относятся к тому же тику, что и компоненты. */
 export interface DeltaChanges {
@@ -47,14 +48,19 @@ export type Motion = [x: number, y: number, facing: number | null]
 
 /**
  * Выстрел в кадре: номер сущности, компонент Shot и тик рождения (см. wire.ts). Запись: номер (варинт), оружие (байт —
- * место в WEAPON_TYPES), флаги (байт: стена, по воздуху), игрок, стрелок + 1 и цель + 1 (варинты; ноль — никого),
+ * код из WEAPON_CODES), флаги (байт: стена, по воздуху), игрок, стрелок + 1 и цель + 1 (варинты; ноль — никого),
  * fromX, fromY, toX, toY (int32, в тысячных тайла — как округляет JSON, см. wire.ts), тик рождения (4 байта), срок
  * в тиках (варинт). Клиенту он приходит так же, как пришёл бы в set.
  */
 type WireShot = Omit<ReturnType<typeof Shot.create>, 'prevX' | 'prevY' | 'age'>
 export type ShotRecord = [id: number, shot: WireShot, born: number]
-const WEAPON_TYPES = Object.keys(WEAPONS) as WeaponType[]
-const WEAPON_INDEX = new Map(WEAPON_TYPES.map((weapon, index) => [weapon, index]))
+/** Коды протокола v54. Новый вид получает свободный байт независимо от его места в каталоге. */
+const WEAPON_CODES: Record<WeaponType, number> = {
+  rifle: 0, machinegun: 1, cannon: 2, launcher: 3, laser: 4, artillery: 5,
+  bomb: 6, flame: 7, flak: 8, coreGun: 9, arc: 10,
+}
+const weaponByCode: (WeaponType | undefined)[] = []
+for (const weapon of Object.keys(WEAPON_CODES) as WeaponType[]) weaponByCode[WEAPON_CODES[weapon]] = weapon
 const BLOCKED = 1
 const AIR = 2
 /** Самая длинная запись выстрела в байтах: под неё берётся место. */
@@ -62,6 +68,15 @@ const SHOT_MOST = 5 + 1 + 1 + 5 * 3 + 16 + 4 + 5
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
+
+/** Полная карта мира в кадре LAND. */
+export async function encodeLand(land: Uint8Array): Promise<Uint8Array> {
+  const packed = await deflate(land)
+  const frame = new Uint8Array(1 + packed.length)
+  frame[0] = LAND
+  frame.set(packed, 1)
+  return frame
+}
 
 /** Место и поворот в единицах сети: их и сравнивает хост, и шлёт. */
 export const quantize = (x: number, y: number, facing?: number): Motion => [
@@ -104,7 +119,9 @@ export function encodeDelta(tick: number, motions: [id: number, motion: Motion, 
   varint(shots.length)
   for (const [id, shot, born] of shots) {
     varint(id)
-    bytes[at++] = WEAPON_INDEX.get(shot.weapon) ?? 0
+    const code = WEAPON_CODES[shot.weapon]
+    if (typeof code !== 'number') throw new RangeError(`Неизвестный вид оружия: ${shot.weapon}`)
+    bytes[at++] = code
     bytes[at++] = (shot.blocked ? BLOCKED : 0) | (shot.air ? AIR : 0)
     varint(shot.player)
     varint(shot.source + 1)
@@ -161,7 +178,9 @@ export function decodeDelta(bytes: Uint8Array) {
   const shots: [number, Record<string, object>][] = []
   for (let left = varint(); left > 0; left--) {
     const id = varint()
-    const weapon = WEAPON_TYPES[bytes[at++]]
+    const code = view.getUint8(at++)
+    const weapon = weaponByCode[code]
+    if (weapon === undefined) throw new RangeError(`Неизвестный код оружия: ${code}`)
     const flags = bytes[at++]
     const player = varint()
     const source = varint() - 1

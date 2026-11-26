@@ -2,11 +2,25 @@ import { expect, test } from 'bun:test'
 import { DEFAULT_CONFIG } from '@kharos/shared/terrain'
 import { createSim } from '@kharos/sim-ts'
 import { placeBuilding } from '@kharos/sim-ts/buildings'
-import { Hauler, Path } from '@kharos/sim-ts/components'
+import { Beam, Hauler, Inventory, Path } from '@kharos/sim-ts/components'
 import { seekBeam } from '@kharos/sim-ts/hauling'
 import { approach, beamFor } from '@kharos/sim-ts/inventory'
 import { SEARCH_LIMIT, searchedTiles } from '@kharos/sim-ts/path'
 import { spawnUnit } from '@kharos/sim-ts/units'
+
+test('из двух подходящих лучей работает дальний, при равном радиусе — луч отправителя', () => {
+  const sim = createSim({ generator: DEFAULT_CONFIG, size: 32 })
+  const { world } = sim
+  const from = world.spawn(Inventory(), Beam({ radius: 3 }))
+  const to = world.spawn(Inventory(), Beam({ radius: 3 }))
+  expect(beamFor(sim, from, to)).toBe(from)
+  world.set(to, Beam, { radius: 4 })
+  expect(beamFor(sim, from, to)).toBe(to)
+  world.set(to, Beam, { take: false })
+  expect(beamFor(sim, from, to)).toBe(from)
+  world.set(from, Beam, { give: false })
+  expect(beamFor(sim, from, to)).toBeUndefined()
+})
 
 test('грузовик едет к зданию дальше окна поиска пути: путь до края окна, остальное — на ходу', () => {
   const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 1024 })

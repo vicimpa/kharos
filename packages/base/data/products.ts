@@ -25,3 +25,11 @@ const definitions = {
 export type Product = keyof typeof definitions
 
 export const PRODUCT_SPECS: typeof definitions & Record<Product, ProductSpec> = definitions
+
+/** Цех держит сырьё на четыре полные сборки. Те же количества он запрашивает у своей зоны. */
+export const STOCK_CYCLES = 4
+
+export function stockedFor(product: Product): Partial<Record<Resource, number>> {
+  const recipe = PRODUCT_SPECS[product].recipe
+  return Object.fromEntries(Object.entries(recipe).map(([resource, amount]) => [resource, STOCK_CYCLES * amount]))
+}

@@ -13,8 +13,8 @@ import { TRACE_CELL } from './traces'
 
 export { BUILDABLE, BUILDINGS, BUILDING_TYPES, CORE, buildingSpec, type BuildingSpec, type BuildingType } from './buildingTypes'
 
-/** На сколько тайлов от своего центра расширяет зону готовая труба или колодец. */
-export const PIPE_REACH = 3
+export { PIPE_REACH } from '@kharos/base/buildings'
+
 /** Дальше скольких тайлов по прямой колодец не видит парный: подземный отрезок длиннее не проложить. */
 export const UNDERGROUND_REACH = 10
 
@@ -205,8 +205,10 @@ export function siteAt(sim: Sim, x: number, y: number): Entity | undefined {
  * Можно ли поставить здание левым верхним углом основания в тайл (x, y): основное здание целиком на скале
  * или фундаменте, оборонительное — ещё и на песке; не у подножия обрыва и не на дороге; внутри границ карты и без
  * других зданий и площадок. Это же правило у разворачивания MCV, см. canDeploy. gap — зазор до соседних зданий в тайлах.
+ * При проверке переноса occupancy описывает освобождённые тайлы, vacating — в том числе перенесённые недострои.
  */
-export function canPlace(sim: Sim, type: BuildingType, x: number, y: number, gap = 0) {
+export function canPlace(sim: Sim, type: BuildingType, x: number, y: number, gap = 0,
+  occupancy: Pick<Occupancy, 'at'> & { vacating?: ReadonlySet<Entity> } = sim.occupancy) {
   if (!Number.isInteger(x) || !Number.isInteger(y)) return false
   const spec: BuildingSpec = BUILDINGS[type]
   const { width, height } = spec
@@ -227,11 +229,12 @@ export function canPlace(sim: Sim, type: BuildingType, x: number, y: number, gap
   }
   for (let tileY = y - gap; tileY < y + height + gap; tileY++) {
     for (let tileX = x - gap; tileX < x + width + gap; tileX++) {
-      if (sim.occupancy.at(tileX, tileY) !== undefined) return false
+      if (occupancy.at(tileX, tileY) !== undefined) return false
     }
   }
   // Площадка, которую ещё не начали строить, тайлов не занимает, но место за ней уже закреплено.
-  for (const [, position, site] of sim.world.query(Position, Site)) {
+  for (const [entity, position, site] of sim.world.query(Position, Site)) {
+    if (occupancy.vacating?.has(entity)) continue
     const other = BUILDINGS[site.type]
     if (x - gap < position.x + other.width && x + width + gap > position.x) {
       if (y - gap < position.y + other.height && y + height + gap > position.y) return false

@@ -1,11 +1,12 @@
 import { contextStillCurrent, createContext, drawOffscreen } from '../gl'
-import { DEFAULT_SETTINGS, type MapSettings } from '@kharos/shared/settings'
+import { DEFAULT_SETTINGS, simOptions, type MapSettings } from '@kharos/shared/settings'
 import { LOCAL_PLAYER } from '@kharos/host/local'
 import { uploadAtlasSlowly, uploadSteps } from '../render/atlas'
 import { createFrameDrawer } from '../render/renderer'
 import { createSim } from '@kharos/sim-ts'
 import { artAtlases, type Art } from './art'
-import { createScene, simOptions, stagePasses } from './game'
+import { createScene } from './scene'
+import { stagePasses } from './passes'
 import { stage } from './stage'
 
 /** Сколько шагов в создании проходов, см. stagePasses. Нужно только полосе загрузки: ошибётся — полоса чуть соврёт. */
@@ -25,15 +26,22 @@ function nextFrame() {
   return new Promise<void>((resolve) => {
     if (document.hidden) {
       const { port1, port2 } = new MessageChannel()
-      port1.onmessage = () => resolve()
+      port1.onmessage = () => {
+        port1.close()
+        port2.close()
+        resolve()
+      }
       port2.postMessage(0)
       return
     }
-    const timer = setTimeout(resolve, FRAME_TIMEOUT)
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
       clearTimeout(timer)
       resolve()
     })
+    const timer = setTimeout(() => {
+      cancelAnimationFrame(frame)
+      resolve()
+    }, FRAME_TIMEOUT)
   })
 }
 

@@ -1,22 +1,10 @@
-import { generateChunk, generatedTile, sampleTerrain, type GeneratorConfig, type Peak } from './terrainGeneration'
-import { Biome, CHUNK_SIZE, CLIFF_BIT, DUNE_SHIFT, Dunes, FOOT_BIT, PEAK_RADIUS_SCALE, STEP_BIT, TILE_BYTES, Terrain, tileKey } from './terrainTile'
+import type { GeneratorConfig } from './generatorConfig'
+import { chunkIndex, tileOffset, type LandArea } from './landArea'
+import { DERIVE_MARGIN, deriveChunk } from './terrainRelief'
+import { generateChunk, sampleTerrain } from './terrainGeneration'
+import { Biome, CHUNK_SIZE, CLIFF_BIT, DUNE_SHIFT, Dunes, FOOT_BIT, PEAK_RADIUS_SCALE, TILE_BYTES, Terrain, peakOffset, radiusByte, tileKey, writeStoredTile } from './terrainTile'
 
 const MAX_CACHED_CHUNKS = 4096
-
-/** Что в байте рельефа выводится из соседей и не хранится. */
-export const DERIVED_BITS = STEP_BIT | FOOT_BIT
-/** Окно соседей для STEP_BIT: сверху больше — туда смотрит стенка обрыва. */
-const STEP_UP = 2
-const STEP_DOWN = 1
-const STEP_SIDE = 1
-
-/** Прямоугольник чанков: левый верхний чанк и размер, в чанках. */
-export interface LandArea {
-  left: number
-  top: number
-  width: number
-  height: number
-}
 
 /** Внутри area чанки принадлежат миру и сохраняются. За её краем хранится кэш генератора. */
 export interface Land {
@@ -44,28 +32,6 @@ export function createLand(config: GeneratorConfig, area: LandArea | null = null
   return { config, area, owned, chunks: new Map(), last: null, lastKey: 0, revision: 0, revisions: new Map() }
 }
 
-/** Чанки, покрывающие прямоугольник тайлов [left, right) × [top, bottom). */
-export function areaOf({ left, top, right, bottom }: { left: number; top: number; right: number; bottom: number }): LandArea {
-  const fromX = Math.floor(left / CHUNK_SIZE)
-  const fromY = Math.floor(top / CHUNK_SIZE)
-  return { left: fromX, top: fromY, width: Math.ceil(right / CHUNK_SIZE) - fromX, height: Math.ceil(bottom / CHUNK_SIZE) - fromY }
-}
-
-/** Номер чанка в области или -1, если чанк вне её. */
-function ownedIndex(land: Land, chunkX: number, chunkY: number) {
-  const area = land.area
-  if (!area) return -1
-  const x = chunkX - area.left
-  const y = chunkY - area.top
-  return x >= 0 && y >= 0 && x < area.width && y < area.height ? y * area.width + x : -1
-}
-
-function tileOffset(x: number, y: number, chunkX: number, chunkY: number) {
-  const localX = x - chunkX * CHUNK_SIZE
-  const localY = y - chunkY * CHUNK_SIZE
-  return (localY * CHUNK_SIZE + localX) * TILE_BYTES
-}
-
 export function isBuildable(terrain: Terrain): boolean {
   return terrain === Terrain.Rock
 }
@@ -79,126 +45,17 @@ export function isPassable(terrain: Terrain): boolean {
 export function sampleLand(land: Land, x: number, y: number): { terrain: Terrain; biome: Biome } {
   const chunkX = Math.floor(x / CHUNK_SIZE)
   const chunkY = Math.floor(y / CHUNK_SIZE)
-  const chunk = land.owned[ownedIndex(land, chunkX, chunkY)]
+  const chunk = land.owned[chunkIndex(land.area, chunkX, chunkY)]
   if (!chunk) return sampleTerrain(land.config, x, y)
   const index = tileOffset(Math.floor(x), Math.floor(y), chunkX, chunkY)
   return { terrain: chunk[index] as Terrain, biome: (chunk[index + 1] >> 6) as Biome }
-}
-
-/** На сколько тайлов от края песков барханы сходят на нет: дальше глубина в песках равна 1. */
-const SAND_REACH = 8
-/** Поле вокруг чанка, которое смотрит deriveChunk: хватает и глубине песков, и STEP_BIT. */
-const DERIVE_MARGIN = Math.max(SAND_REACH, STEP_UP, STEP_DOWN, STEP_SIDE)
-
-/**
- * Тип, ярус и обрывистость кромки соседа (у гор ярус -1: их байт рельефа занят вершиной). Из карты, если его чанк собран, из chunk —
- * если сосед в самом досчитываемом чанке, иначе из генератора: несобранный чанк карты ещё совпадает с ним. Из генератора —
- * вместе с горами: иначе выводимое у гор на стыке чанков зависело бы от того, какой чанк собран первым.
- * За краем карты для её чанков — ближайший тайл карты: так из сохранения выходит то же при любом генераторе.
- */
-function neighbor(land: Land, x: number, y: number, chunk: Uint8Array, chunkX: number, chunkY: number, peaks: Map<number, Peak[]>): [Terrain, number, boolean] {
-  // Карта мира самодостаточна: за её краем для неё продолжается крайний тайл, а не генератор.
-  const area = land.area
-  if (area && ownedIndex(land, chunkX, chunkY) >= 0) {
-    x = Math.max(area.left * CHUNK_SIZE, Math.min((area.left + area.width) * CHUNK_SIZE - 1, x))
-    y = Math.max(area.top * CHUNK_SIZE, Math.min((area.top + area.height) * CHUNK_SIZE - 1, y))
-  }
-  const cx = Math.floor(x / CHUNK_SIZE)
-  const cy = Math.floor(y / CHUNK_SIZE)
-  const tiles = cx === chunkX && cy === chunkY ? chunk : land.owned[ownedIndex(land, cx, cy)]
-  if (!tiles) return generatedTile(land.config, x, y, peaks)
-  const index = tileOffset(x, y, cx, cy)
-  const terrain = tiles[index] as Terrain
-  if (terrain === Terrain.Mountain) return [terrain, -1, false]
-  return [terrain, tiles[index + 3] & 3, (tiles[index + 3] & CLIFF_BIT) !== 0]
-}
-
-/**
- * Досчитывает то, что выводится из соседей: глубину в песках (расстояние до скал и болот, см. SAND_REACH) и
- * STEP_BIT. Горы не трогает: их байты заняты вершиной.
- */
-export function deriveChunk(land: Land, chunk: Uint8Array, chunkX: number, chunkY: number) {
-  const span = CHUNK_SIZE + DERIVE_MARGIN * 2
-  const types = new Uint8Array(span * span)
-  const tiers = new Int8Array(span * span)
-  const cliffs = new Uint8Array(span * span)
-  const peaks = new Map<number, Peak[]>()
-  for (let y = 0; y < span; y++) {
-    for (let x = 0; x < span; x++) {
-      const [terrain, tier, cliff] = neighbor(land, chunkX * CHUNK_SIZE + x - DERIVE_MARGIN, chunkY * CHUNK_SIZE + y - DERIVE_MARGIN, chunk, chunkX, chunkY, peaks)
-      types[y * span + x] = terrain
-      tiers[y * span + x] = tier
-      cliffs[y * span + x] = cliff ? 1 : 0
-    }
-  }
-
-  // Расстояние до ближайшего не-песка: два прохода по сетке с шагами 1 и √2.
-  const distance = new Float32Array(span * span)
-  for (let i = 0; i < span * span; i++) distance[i] = types[i] === Terrain.Sand ? Infinity : 0
-  const relax = (i: number, j: number, cost: number) => {
-    if (distance[j] + cost < distance[i]) distance[i] = distance[j] + cost
-  }
-  for (let y = 0; y < span; y++) {
-    for (let x = 0; x < span; x++) {
-      const i = y * span + x
-      if (x > 0) relax(i, i - 1, 1)
-      if (y > 0) {
-        relax(i, i - span, 1)
-        if (x > 0) relax(i, i - span - 1, Math.SQRT2)
-        if (x < span - 1) relax(i, i - span + 1, Math.SQRT2)
-      }
-    }
-  }
-  for (let y = span - 1; y >= 0; y--) {
-    for (let x = span - 1; x >= 0; x--) {
-      const i = y * span + x
-      if (x < span - 1) relax(i, i + 1, 1)
-      if (y < span - 1) {
-        relax(i, i + span, 1)
-        if (x < span - 1) relax(i, i + span + 1, Math.SQRT2)
-        if (x > 0) relax(i, i + span - 1, Math.SQRT2)
-      }
-    }
-  }
-
-  for (let y = 0; y < CHUNK_SIZE; y++) {
-    for (let x = 0; x < CHUNK_SIZE; x++) {
-      const index = (y * CHUNK_SIZE + x) * TILE_BYTES
-      if (chunk[index] === Terrain.Mountain) continue
-      const at = (y + DERIVE_MARGIN) * span + x + DERIVE_MARGIN
-      // Тайл у самой кромки — 0, на SAND_REACH тайлов вглубь — 1.
-      chunk[index + 2] = Math.round(Math.max(0, Math.min(1, (distance[at] - 0.5) / SAND_REACH)) * 255)
-      const tier = tiers[at]
-      let step = false
-      for (let dy = -STEP_UP; dy <= STEP_DOWN && !step; dy++) {
-        for (let dx = -STEP_SIDE; dx <= STEP_SIDE; dx++) {
-          const other = tiers[at + dy * span + dx]
-          if (other >= 0 && other !== tier) {
-            step = true
-            break
-          }
-        }
-      }
-      let foot = false
-      for (let dy = -1; dy <= 1 && !foot; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const near = at + dy * span + dx
-          if (tiers[near] > tier && cliffs[near]) {
-            foot = true
-            break
-          }
-        }
-      }
-      chunk[index + 3] = (chunk[index + 3] & ~DERIVED_BITS) | (step ? STEP_BIT : 0) | (foot ? FOOT_BIT : 0)
-    }
-  }
 }
 
 /** Возвращает чанк по его координатам (в чанках), собирая при первом обращении. */
 export function getChunk(land: Land, chunkX: number, chunkY: number): Uint8Array {
   const key = tileKey(chunkX, chunkY)
   if (land.last && land.lastKey === key) return land.last
-  const owned = ownedIndex(land, chunkX, chunkY)
+  const owned = chunkIndex(land.area, chunkX, chunkY)
   let chunk = owned >= 0 ? land.owned[owned] : land.chunks.get(key)
   if (!chunk) {
     chunk = generateChunk(land.config, chunkX, chunkY)
@@ -270,10 +127,8 @@ export function setTile(land: Land, x: number, y: number, edit: TileEdit) {
  * от тайла по каждой оси, радиус — до PEAK_RADIUS_SCALE: так они укладываются в байты тайла, см. generateChunk.
  */
 export function setPeakTile(land: Land, x: number, y: number, biome: number, peakX: number, peakY: number, radius: number) {
-  const dx = Math.round((peakX - (x + 0.5)) * 2 + 8)
-  const dy = Math.round((peakY - (y + 0.5)) * 2 + 8)
-  if (dx < 0 || dx > 15 || dy < 0 || dy > 15) return
-  writeTile(land, x, y, [Terrain.Mountain, biome, Math.round((Math.min(radius, PEAK_RADIUS_SCALE) / PEAK_RADIUS_SCALE) * 255), (dx << 4) | dy])
+  const offset = peakOffset(x, y, peakX, peakY)
+  if (offset >= 0) writeTile(land, x, y, [Terrain.Mountain, biome, radiusByte(radius), offset])
 }
 
 /** Вершина горы, частью которой стоит тайл (x, y): центр и радиус в тайлах. null — тайл не гора. */
@@ -290,22 +145,22 @@ export const MAX_PEAK_RADIUS = 2.75
  * Записывает хранимые байты тайла (см. tileBytes). Вне области карты ничего не делает: край мира — из генератора.
  * Пересчитывает глубину в песках и STEP_BIT соседей.
  */
-function writeTile(land: Land, x: number, y: number, bytes: number[]) {
+function writeTile(land: Land, x: number, y: number, bytes: number[], offset = 0) {
   const chunkX = Math.floor(x / CHUNK_SIZE)
   const chunkY = Math.floor(y / CHUNK_SIZE)
-  if (ownedIndex(land, chunkX, chunkY) < 0) return
+  if (chunkIndex(land.area, chunkX, chunkY) < 0) return
   // Соседи, которые выводят что-то из этого тайла, собираются до правки: несобранный посчитал бы его по генератору.
   const touched: [number, number][] = []
   for (let cy = Math.floor((y - DERIVE_MARGIN) / CHUNK_SIZE); cy <= Math.floor((y + DERIVE_MARGIN) / CHUNK_SIZE); cy++) {
     for (let cx = Math.floor((x - DERIVE_MARGIN) / CHUNK_SIZE); cx <= Math.floor((x + DERIVE_MARGIN) / CHUNK_SIZE); cx++) {
-      if (ownedIndex(land, cx, cy) < 0) continue
+      if (chunkIndex(land.area, cx, cy) < 0) continue
       getChunk(land, cx, cy)
       touched.push([cx, cy])
     }
   }
   const chunk = getChunk(land, chunkX, chunkY)
   const index = tileOffset(x, y, chunkX, chunkY)
-  for (let plane = 0; plane < TILE_BYTES; plane++) chunk[index + plane] = bytes[plane]
+  for (let plane = 0; plane < TILE_BYTES; plane++) chunk[index + plane] = bytes[offset + plane]
   land.revision++
   if (land.pending) for (const [cx, cy] of touched) land.pending.set(tileKey(cx, cy), [cx, cy])
   else derive(land, touched)
@@ -314,7 +169,7 @@ function writeTile(land: Land, x: number, y: number, bytes: number[]) {
 /** Пересчитывает выводимое у чанков карты и отмечает их правку. */
 function derive(land: Land, chunks: Iterable<[number, number]>) {
   for (const [cx, cy] of chunks) {
-    deriveChunk(land, land.owned[ownedIndex(land, cx, cy)]!, cx, cy)
+    deriveChunk(land, land.owned[chunkIndex(land.area, cx, cy)]!, cx, cy)
     land.revisions.set(tileKey(cx, cy), land.revision)
   }
 }
@@ -345,13 +200,14 @@ export function tileBytes(land: Land, x: number, y: number): number[] {
   const chunkY = Math.floor(y / CHUNK_SIZE)
   const chunk = getChunk(land, chunkX, chunkY)
   const index = tileOffset(x, y, chunkX, chunkY)
-  const mountain = chunk[index] === Terrain.Mountain
-  return [chunk[index], chunk[index + 1], mountain ? chunk[index + 2] : 0, mountain ? chunk[index + 3] : chunk[index + 3] & ~DERIVED_BITS]
+  const bytes = new Array<number>(TILE_BYTES)
+  writeStoredTile(chunk, index, bytes, 0, 1)
+  return bytes
 }
 
 /** Накладывает правки: x, y и хранимые байты тайла (см. tileBytes) подряд. */
 export function applyEdits(land: Land, edits: number[]) {
   batchLand(land, () => {
-    for (let i = 0; i + 5 < edits.length; i += 6) writeTile(land, edits[i], edits[i + 1], edits.slice(i + 2, i + 6))
+    for (let i = 0; i + 5 < edits.length; i += 6) writeTile(land, edits[i], edits[i + 1], edits, i + 2)
   })
 }

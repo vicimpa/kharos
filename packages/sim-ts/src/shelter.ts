@@ -1,4 +1,5 @@
 import { Player } from './components'
+import { findPlayer } from './common'
 import type { Sim } from './sim'
 
 /**
@@ -24,8 +25,8 @@ export function unprotect(sim: Sim, player: number) {
 
 /** Сколько тиков защиты новичка осталось у игрока; ноль — её нет. */
 export function protectionLeft(sim: Sim, player: number) {
-  for (const [, info] of sim.world.query(Player)) if (info.id === player) return Math.max(0, (info.safe ?? 0) - sim.time.tick)
-  return 0
+  const found = findPlayer(sim.world, player)
+  return found ? Math.max(0, (found.account.safe ?? 0) - sim.time.tick) : 0
 }
 
 /** Игроки под защитой новичка. */

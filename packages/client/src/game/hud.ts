@@ -6,11 +6,11 @@ import { knownReserve } from './knownReserve'
 import { seesDeposit } from '@kharos/sim-ts/deposits'
 import { textOf } from '@kharos/i18n'
 import {
-  Building, Owner, Player, Position, Site, Unit, BUILDABLE, BUILDINGS, CORE, DEPOSIT_SIZE,
+  Building, Owner, Player, Position, Site, BUILDABLE, BUILDINGS, CORE, DEPOSIT_SIZE,
   DIG_RESEARCH, PAVE_RESEARCH, RELIEF_BELOW, RESEARCH_FOR, allyHeadIn, buildingSpec, creditsOf,
   depositNear, economyOf, freeCredits, giftable, gridOf, gridsOf, hasResearch, idlePowerOf,
   isDefeated, isOwn, isPipe, isUnlocked, networkOf, overloadOf, powerOf, protectionLeft, rewardsOf,
-  stockOf, stockOfZone, zoneEconomies, type BuildingType, type Economy, type Sim, type UnitType,
+  stockOf, stockOfZone, zoneEconomies, type Economy, type Sim,
 } from '@kharos/sim-ts'
 import { currentStep, stepTarget, stepsDone } from './firstSteps'
 import { paveStrokeOf, placementOf } from './placing'
@@ -18,6 +18,9 @@ import type { Scene } from './scene'
 import type { HudState, ModeState } from './hudState'
 import { selectionHud, truckMenuOf } from './selectionHud'
 import { productionOf } from './productionHud'
+import { groupsOf } from './controlGroups'
+
+export { GROUP_DIGITS } from './controlGroups'
 
 export type { GridState } from './buildingHud'
 export type { TechState, TopicView } from './researchHud'
@@ -79,37 +82,6 @@ function protectionOf({ sim, player }: Scene) {
 }
 
 /** Собирает состояние интерфейса из симуляции и выделения. */
-/** Цифры групп в порядке клавиш. */
-export const GROUP_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] as const
-
-/** Группы игрока для панели: живые свои в каждой и кого в ней больше всех. */
-function groupsOf(scene: Scene): HudState['groups'] {
-  const { sim, player, selection } = scene
-  const { world } = sim
-  const groups: HudState['groups'] = []
-  for (const digit of GROUP_DIGITS) {
-    const members = (scene.groups.get(digit) ?? []).filter((entity) => isOwn(sim, player, entity) && (world.has(entity, Unit) || world.has(entity, Building) || world.has(entity, Site)))
-    if (!members.length) continue
-    const units = new Map<UnitType, number>()
-    const buildings = new Map<BuildingType, number>()
-    for (const entity of members) {
-      const unit = world.get(entity, Unit)?.type
-      const building = world.get(entity, Building)?.type ?? world.get(entity, Site)?.type
-      if (unit) units.set(unit, (units.get(unit) ?? 0) + 1)
-      else if (building) buildings.set(building, (buildings.get(building) ?? 0) + 1)
-    }
-    const most = <T,>(counts: Map<T, number>) => [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
-    groups.push({
-      digit,
-      count: members.length,
-      unit: most(units),
-      building: units.size ? null : most(buildings),
-      selected: members.length === selection.size && members.every((entity) => selection.has(entity)),
-    })
-  }
-  return groups
-}
-
 export function readHud(scene: Scene): HudState {
   const { sim, player, selection } = scene
   const credits = creditsOf(sim, player)

@@ -1,6 +1,9 @@
-import { generateChunk, type GeneratorConfig } from './terrainGeneration'
-import { CHUNK_SIZE, TILE_BYTES, Terrain } from './terrainTile'
-import { createLand, DERIVED_BITS, deriveChunk, getChunk, type Land, type LandArea } from './land'
+import type { GeneratorConfig } from './generatorConfig'
+import { generateChunk } from './terrainGeneration'
+import { CHUNK_SIZE, TILE_BYTES, writeStoredTile } from './terrainTile'
+import { createLand, getChunk, type Land } from './land'
+import { chunkIndex, tileOffset, type LandArea } from './landArea'
+import { deriveChunk } from './terrainRelief'
 
 const LAND_FORMAT = 1
 const LAND_HEADER = 1 + 4 * 4
@@ -18,18 +21,13 @@ function readArea(bytes: Uint8Array): LandArea {
 
 /** Подменяет тайл (x, y) в байтах saveLand хранимыми байтами tile. Тайл вне карты пропускает. */
 export function patchSavedTile(bytes: Uint8Array, x: number, y: number, tile: number[]) {
-  const { left, top, width, height } = readArea(bytes)
+  const area = readArea(bytes)
   const chunkX = Math.floor(x / CHUNK_SIZE)
   const chunkY = Math.floor(y / CHUNK_SIZE)
-  const cx = chunkX - left
-  const cy = chunkY - top
-  if (cx < 0 || cy < 0 || cx >= width || cy >= height) return
-
-  const chunkStart = (cy * width + cx) * TILES_PER_CHUNK
-  const localX = x - chunkX * CHUNK_SIZE
-  const localY = y - chunkY * CHUNK_SIZE
-  const at = chunkStart + localY * CHUNK_SIZE + localX
-  const tiles = width * height * TILES_PER_CHUNK
+  const n = chunkIndex(area, chunkX, chunkY)
+  if (n < 0) return
+  const at = n * TILES_PER_CHUNK + tileOffset(x, y, chunkX, chunkY) / TILE_BYTES
+  const tiles = area.width * area.height * TILES_PER_CHUNK
   for (let plane = 0; plane < TILE_BYTES; plane++) bytes[LAND_HEADER + tiles * plane + at] = tile[plane]
 }
 
@@ -62,12 +60,7 @@ export function saveLand(land: Land): Uint8Array {
     for (let cx = 0; cx < area.width; cx++) {
       const chunk = getChunk(land, area.left + cx, area.top + cy)
       for (let i = 0; i < TILES_PER_CHUNK; i++, at++) {
-        const index = i * TILE_BYTES
-        const mountain = chunk[index] === Terrain.Mountain
-        bytes[LAND_HEADER + at] = chunk[index]
-        bytes[LAND_HEADER + tiles + at] = chunk[index + 1]
-        bytes[LAND_HEADER + tiles * 2 + at] = mountain ? chunk[index + 2] : 0
-        bytes[LAND_HEADER + tiles * 3 + at] = mountain ? chunk[index + 3] : chunk[index + 3] & ~DERIVED_BITS
+        writeStoredTile(chunk, i * TILE_BYTES, bytes, LAND_HEADER + at, tiles)
       }
     }
   }

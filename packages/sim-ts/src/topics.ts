@@ -114,6 +114,11 @@ export function pathTo(topic: Topic, done: readonly string[]): Topic[] {
   return path
 }
 
+/** Тема ещё не изучена и все её предшественники уже известны игроку. */
+export function canResearchTopic(topic: string, known: readonly string[]): topic is Topic {
+  return isTopic(topic) && !known.includes(topic) && topicsBefore(topic).every(before => known.includes(before))
+}
+
 /**
  * Темы плана игрока, которые можно вести сейчас, в порядке плана: ещё не открытые, с открытыми предшественниками.
  * Первая — головная: за неё лаборатории берутся прежде остальных.
@@ -122,7 +127,7 @@ export function openTopics(sim: Sim, player: number): Topic[] {
   const entity = playerEntity(sim, player)
   if (entity === undefined) return []
   const { plan, research: known } = sim.world.get(entity, Player)!
-  return plan.filter((topic): topic is Topic => isTopic(topic) && !known.includes(topic) && topicsBefore(topic).every((before) => known.includes(before)))
+  return plan.filter((topic): topic is Topic => canResearchTopic(topic, known))
 }
 
 /**
@@ -145,8 +150,7 @@ export function setPick(sim: Sim, player: number, topic: Topic | undefined) {
  * открытая, у которой сырьё есть (см. pickTopic); undefined — вести нечего. Правило одно на всех: по нему работают
  * лаборатории, возят грузовики и показывает интерфейс.
  */
-export function currentTopic(sim: Sim, player: number): Topic | undefined {
-  const open = openTopics(sim, player)
+export function currentTopic(sim: Sim, player: number, open = openTopics(sim, player)): Topic | undefined {
   const pick = picks.get(sim)?.get(player)
   return pick !== undefined && open.includes(pick) ? pick : open[0]
 }
@@ -157,11 +161,12 @@ export function currentTopic(sim: Sim, player: number): Topic | undefined {
  * а вернуться к ней было бы не с чем. Пусто — темы нет.
  */
 export function researchNeeds(sim: Sim, player: number): Amounts {
-  const current = currentTopic(sim, player)
+  const open = openTopics(sim, player)
+  const current = currentTopic(sim, player, open)
   if (!current) return {}
   const { progress } = sim.world.get(playerEntity(sim, player)!, Player)!
   const needs: Amounts = {}
-  for (const topic of new Set([openTopics(sim, player)[0], current])) {
+  for (const topic of new Set([open[0], current])) {
     const left = 1 - (progress[topic] ?? 0)
     for (const [good, amount] of entriesOf(topicPrice(sim, topic).materials)) needs[good] = (needs[good] ?? 0) + amount * left
   }

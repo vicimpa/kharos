@@ -662,7 +662,6 @@
     "labLacks": "Falta na rede do laboratório: {name}",
     "labSpeed": "Velocidade dos laboratórios selecionados: ×{speed}",
     "army": "Exército: {used} de {limit}",
-    "groups": "Grupos",
     "groupTip": "Grupo {digit}: selecionar, de novo para levar a câmera, com Shift para somar à seleção. Clique direito ou toque longo põe a seleção aqui; com este grupo selecionado, esvazia a casa. Tecla {digit}",
     "groupPutTip": "Casa {digit}: clique para pôr a seleção aqui. Igual a Ctrl+{digit}",
     "groupEmptyTip": "Casa {digit} vazia: selecione unidades e clique nela ou use Ctrl+{digit}",
@@ -1209,6 +1208,7 @@
     "terrainHelp": " · semente {seed} · mouse, roda, WASD · R — nova semente · G — grade"
   },
   "errors": {
+    "languageLoad": "Não foi possível mudar o idioma para {language}.",
     "notSave": "Isto não é um arquivo de jogo salvo",
     "saveTooOld": "O jogo salvo é de uma versão antiga demais do jogo",
     "saveTooNew": "O jogo salvo é de uma versão mais nova do jogo",

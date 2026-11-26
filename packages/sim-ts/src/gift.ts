@@ -1,13 +1,12 @@
 import type { Entity } from '@kharos/ecs'
 import { allied } from './allies'
 import { isOwn } from './common'
-import { Attached, Builds, Doomed, Fetch, Hauler, Owner, Path, Unit } from './components'
-import { cancelDeploy } from './conversion'
-import { carriedBy, releaseHauler } from './haulers'
+import { Attached, Doomed, Hauler, Owner, Unit } from './components'
+import { carriedBy } from './haulers'
 import { clearOrders } from './orderQueue'
 import type { Sim } from './sim'
-import { clearTactics } from './tactics'
-import { stopAttack, turretsOf } from './turrets'
+import { turretsOf } from './turrets'
+import { stopUnit } from './unitAssignments'
 
 /**
  * Передача своих юнитов союзнику: выбранные юниты переходят под его управление там же, где стоят, — это приказ,
@@ -30,18 +29,12 @@ export function handOver(sim: Sim, player: number, to: number, units: readonly E
   if (!taken.length) return 0
   const { world } = sim
   for (const entity of taken) {
-    cancelDeploy(sim, player, entity)
-    world.remove(entity, Builds)
-    world.remove(entity, Fetch)
-    releaseHauler(sim, entity)
+    stopUnit(sim, player, entity)
     // Груз остаётся в кузове и едет с юнитом: дальше его сгружает уже перевозка нового хозяина.
     const carried = carriedBy(sim, entity)
     const hauler = world.get(entity, Hauler)
     if (hauler && carried) Object.assign(hauler, { resource: carried, full: true })
-    stopAttack(sim, entity)
-    clearTactics(sim, entity)
     clearOrders(sim, [entity])
-    world.remove(entity, Path)
     for (const turret of turretsOf(sim, entity)) world.set(turret, Owner, { player: to })
     world.set(entity, Owner, { player: to })
   }

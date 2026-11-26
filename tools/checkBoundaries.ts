@@ -1,7 +1,7 @@
 // Проверяет рабочие пакеты приложений, включая воркеры, независимо от того, дошёл ли до них конкретный тест.
 import { dirname, relative, resolve, sep } from 'node:path'
 import { isBuiltin } from 'node:module'
-import { parseAst } from 'vite'
+import { parseAst, Visitor, type ESTree } from 'vite'
 
 const layers = [
   ['base', 'data', 'ecs', 'i18n'],
@@ -18,14 +18,9 @@ const graph = new Map<string, Set<string>>()
 const errors = new Set<string>()
 const parser = new Bun.Transpiler({ loader: 'ts' })
 
-// Статический импорт, реэкспорт, import('…') и его вариант в типе имеют поле source с литералом пути.
-function collectImports(node: unknown, imports: Set<string>) {
-  if (!node || typeof node !== 'object') return
-  if ('source' in node) {
-    const source = node.source
-    if (source && typeof source === 'object' && 'value' in source && typeof source.value === 'string') imports.add(source.value)
-  }
-  for (const child of Object.values(node)) collectImports(child, imports)
+function isModuleUrl(node: ESTree.Argument | undefined) {
+  return node?.type === 'MemberExpression' && !node.computed && node.property.name === 'url' &&
+    node.object.type === 'MetaProperty' && node.object.meta.name === 'import' && node.object.property.name === 'meta'
 }
 
 interface Package {
@@ -56,8 +51,21 @@ async function checkModule(pkg: Package, file: string) {
   const source = await Bun.file(file).text()
   const runtime = parser.scanImports(source)
   const imports = new Set(runtime.map(spec => spec.path))
-  // Транспилятор стирает импорты типов. Для границ пакета они тоже существенны.
-  collectImports(parseAst(source, { lang: 'ts' }, file).body, imports)
+  // Типы стираются при исполнении, а URL воркера начинает отдельный граф Vite.
+  // Оба пути обязаны соблюдать границы пакета, но не образуют синхронного цикла.
+  const addSource = (node: { source: ESTree.Expression | null }) => {
+    if (node.source?.type === 'Literal' && typeof node.source.value === 'string') imports.add(node.source.value)
+  }
+  new Visitor({
+    ImportDeclaration: addSource, ExportAllDeclaration: addSource, ExportNamedDeclaration: addSource,
+    ImportExpression: addSource, TSImportType: addSource,
+    NewExpression({ callee, arguments: [url] }) {
+      if (callee.type !== 'Identifier' || (callee.name !== 'Worker' && callee.name !== 'SharedWorker')) return
+      if (url?.type !== 'NewExpression' || url.callee.type !== 'Identifier' || url.callee.name !== 'URL') return
+      const [path, base] = url.arguments
+      if (isModuleUrl(base) && path?.type === 'Literal' && typeof path.value === 'string' && path.value.startsWith('.')) imports.add(path.value)
+    },
+  }).visit(parseAst(source, { lang: 'ts' }, file))
   for (const spec of imports) checkImport(pkg, file, spec)
 
   const edges = new Set<string>()
@@ -74,6 +82,7 @@ async function checkPackage(dir: string) {
   if (owner === 'tests' || owner === 'tsconfig') return
   if (!level.has(owner)) errors.add(`Укажите слой нового пакета ${name}`)
   const pkg = { name, owner, dir, dependencies }
+  for (const spec of Object.keys(dependencies)) checkImport(pkg, resolve(dir, 'package.json'), spec)
   for (const entry of new Bun.Glob('**/*.ts').scanSync(dir)) {
     if (entry.split(sep).some(part => part === 'node_modules' || part === 'dist')) continue
     await checkModule(pkg, resolve(dir, entry))

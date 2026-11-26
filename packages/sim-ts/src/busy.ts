@@ -1,5 +1,5 @@
 import type { Entity } from '@kharos/ecs'
-import { cycleSeconds, hasRoom, recipeOf } from './assembly'
+import { canStartAssembly, cycleSeconds, hasRoom } from './assembly'
 import { BUILDINGS, type BuildingSpec } from './buildings'
 import { NONE } from './common'
 import { Armed, Assembly, Building, Busy, Converting, Interceptor, Inventory, Producer, Repair, Research, Shield, Silo, Site, Trade, Transfer } from './components'
@@ -39,7 +39,7 @@ function working(sim: Sim, entity: Entity, spec: BuildingSpec) {
   if (assembly) {
     if (assembly.progress > 0) return assembly.progress < cycleSeconds(assembly.recipe) - EPSILON || hasRoom(sim, entity)
     const inventory = world.get(entity, Inventory)
-    return !!inventory && hasRoom(sim, entity) && recipeOf(assembly.recipe).every(([good, amount]) => amountOf(inventory, good) >= amount - EPSILON)
+    return !!inventory && canStartAssembly(assembly.recipe, inventory, EPSILON)
   }
   // Производство: заказ начат или его материалы на месте.
   if (spec.produces) {

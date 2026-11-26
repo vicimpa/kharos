@@ -1,13 +1,14 @@
 import { toned, type Pixmap } from '../../render/pixmap'
+import { TEXELS_PER_TILE } from '../../render/tileScale'
 import type { TurretType, UnitType } from '@kharos/sim-ts'
 
 /**
- * Векторные чертежи юнитов, вид сверху. Рисуются на Pixmap в пикселях будущего спрайта, 16 пикселей на тайл;
- * начало координат — центр юнита. Каждый чертёж рисуется заново для каждого направления: повёрнутый
+ * Векторные чертежи юнитов, вид сверху. Рисуются на Pixmap в пикселях спрайта от центра юнита.
+ * Каждый чертёж рисуется заново для каждого направления: повёрнутый
  * чертёж растеризуется чище, чем повёрнутая картинка.
  */
 
-/** Сторона кадра в пикселях: два тайла. */
+/** Сторона кадра в пикселях. */
 export const UNIT_FRAME = 32
 /**
  * Сколько кадров поворота у юнита. Нулевой — вправо, дальше по часовой стрелке. Симуляция угол не ограничивает;
@@ -58,28 +59,27 @@ export const GAIT_PHASES = 4
  * Сколько тайлов пути проходит юнит за кадр анимации. Колёса и гусеницы сдвигаются на пиксель за пиксель пути:
  * верх гусеницы бежит относительно корпуса с той же скоростью, с какой корпус — по земле. Ноги шагают реже.
  */
-export const GAIT_STEP: Record<Gait, number> = { tracks: 1 / 16, wheels: 1 / 16, legs: 0.2, air: Infinity }
+export const GAIT_STEP: Record<Gait, number> = { tracks: 1 / TEXELS_PER_TILE, wheels: 1 / TEXELS_PER_TILE, legs: 0.2, air: Infinity }
 
-/**
- * Следы юнита на земле: колеи от колёс и гусениц или отпечатки ног. sides — где они лежат, в пикселях спрайта вправо
- * от оси юнита; width — их ширина в пикселях. Совпадают с колёсами, гусеницами и ступнями на чертеже.
- */
-export const UNIT_TRACES: Partial<Record<UnitType, { sides: number[]; width: number }>> = {
-  mcv: { sides: [-8, 8], width: 5 },
-  builder: { sides: [-4, 4], width: 3 },
-  infantry: { sides: [-1.5, 1.5], width: 1.4 },
-  truck: { sides: [-4.5, 4.5], width: 3 },
-  rocketeer: { sides: [-1.5, 1.5], width: 1.4 },
-  buggy: { sides: [-4.5, 4.5], width: 3 },
-  flamer: { sides: [-1.5, 1.5], width: 1.4 },
-  flak: { sides: [-4.5, 4.5], width: 3 },
-  lancer: { sides: [-4.5, 4.5], width: 3 },
-  tank: { sides: [-7.5, 7.5], width: 4 },
-  artillery: { sides: [-6, 6], width: 3 },
-  tesla: { sides: [-7.5, 7.5], width: 4 },
-  carrier: { sides: [-9, 9], width: 3.2 },
-  supplier: { sides: [-7, 7], width: 3.4 },
+interface Track {
+  sides: number[]
+  width: number
 }
+
+/** Колея в пикселях спрайта: эти поперечные координаты используют и чертёж, и следы на земле. */
+function track(side: number, width: number): Track {
+  return { sides: [-side, side], width }
+}
+
+const footsteps = track(1.5, 1.4)
+const lightWheels = track(4.5, 3)
+const heavyTracks = track(7.5, 4)
+const groundTracks = {
+  mcv: track(8, 5), builder: track(4, 3), infantry: footsteps, truck: lightWheels, rocketeer: footsteps,
+  buggy: lightWheels, flamer: footsteps, flak: lightWheels, lancer: lightWheels, tank: heavyTracks,
+  artillery: track(6, 3), tesla: heavyTracks, carrier: track(9, 3.2), supplier: track(7, 3.4),
+}
+export const UNIT_TRACES: Partial<Record<UnitType, Track>> = groundTracks
 
 const INK = 0x0b111b
 const STEEL = [0x1c2b3e, 0x2d4560, 0x41617f, 0x6184a3, 0x9bb9d1] as const
@@ -137,7 +137,7 @@ function tire(p: Pen, along: number, across: number, half: number, width: number
 function legs(p: Pen, phase: number) {
   const stride = phase === 1 ? 2.6 : phase === 3 ? -2.6 : 0
   if (!stride) return
-  for (const across of [-1.5, 1.5]) {
+  for (const across of footsteps.sides) {
     const along = across < 0 ? stride : -stride
     p.dot(along, across, 1.3, INK)
     p.dot(along, across, 0.7, IRON[2])
@@ -147,10 +147,10 @@ function legs(p: Pen, phase: number) {
 /** MCV: широкая гусеничная машина с кабиной спереди и пушкой будущего ядра на крыше. */
 const mcv: UnitArt = (g, angle, team, phase) => {
   const p = pen(g, angle)
-  for (const side of [-8, 8]) {
+  for (const side of groundTracks.mcv.sides) {
     p.bar(-13, 13, side, 7, INK)
-    p.bar(-12, 12, side, 5, IRON[1])
-    treads(p, -12, 12, side, 2.5, phase, IRON[0])
+    p.bar(-12, 12, side, groundTracks.mcv.width, IRON[1])
+    treads(p, -12, 12, side, groundTracks.mcv.width / 2, phase, IRON[0])
   }
   p.bar(-11, 12, 0, 14, INK)
   p.bar(-10, 11, 0, 12, STEEL[1])
@@ -163,9 +163,7 @@ const mcv: UnitArt = (g, angle, team, phase) => {
 /** Строитель: небольшая колёсная машина со стрелой. */
 const builder: UnitArt = (g, angle, team, phase) => {
   const p = pen(g, angle)
-  for (const side of [-4, 4]) {
-    for (const wheel of [-3.5, 3.5]) tire(p, wheel, side, 2, 3, phase)
-  }
+  wheels(p, groundTracks.builder, 3.5, phase)
   p.bar(-6, 6, 0, 8, INK)
   p.bar(-5, 5, 0, 6, HAZARD[1])
   p.bar(-5, 5, -2.5, 1, HAZARD[2])
@@ -189,8 +187,8 @@ const infantry: UnitArt = (g, angle, team, phase) => {
 /** Грузовик: кабина спереди и открытый кузов с рудой. */
 const truck: UnitArt = (g, angle, team, phase) => {
   const p = pen(g, angle)
-  for (const side of [-4.5, 4.5]) {
-    for (const wheel of [-5, 0, 5]) tire(p, wheel, side, 1.5, 3, phase)
+  for (const side of lightWheels.sides) {
+    for (const wheel of [-5, 0, 5]) tire(p, wheel, side, 1.5, lightWheels.width, phase)
   }
   p.bar(-8, 8, 0, 9, INK)
   // Кузов: борта и руда внутри.
@@ -241,20 +239,24 @@ const flamer: UnitArt = (g, angle, team, phase) => {
 }
 
 /** Колёса лёгкой машины: по два с каждого борта. */
-function wheels(p: Pen, side: number, spread: number, phase: number) {
-  for (const across of [-side, side]) {
-    for (const wheel of [-spread, spread]) tire(p, wheel, across, 2, 3, phase)
+function wheels(p: Pen, track: Track, spread: number, phase: number) {
+  for (const across of track.sides) {
+    for (const wheel of [-spread, spread]) tire(p, wheel, across, 2, track.width, phase)
   }
+}
+
+function lightHull(p: Pen, team: TeamColors, phase: number) {
+  wheels(p, lightWheels, 4.5, phase)
+  p.bar(-7, 6, 0, 8, INK)
+  p.bar(-6, 5, 0, 6, STEEL[1])
+  p.bar(-6, 5, -2.5, 1, STEEL[3])
+  p.bar(-6, -4, 0, 6, team[0])
 }
 
 /** Зенитка: лёгкое колёсное шасси с поворотной платформой и спаренной автопушкой, задранной вверх. */
 const flak: UnitArt = (g, angle, team, phase) => {
   const p = pen(g, angle)
-  wheels(p, 4.5, 4.5, phase)
-  p.bar(-7, 6, 0, 8, INK)
-  p.bar(-6, 5, 0, 6, STEEL[1])
-  p.bar(-6, 5, -2.5, 1, STEEL[3])
-  p.bar(-6, -4, 0, 6, team[0])
+  lightHull(p, team, phase)
   // Платформа и два ствола.
   p.dot(-0.5, 0, 3.6, INK)
   p.dot(-0.5, 0, 2.8, STEEL[2])
@@ -268,7 +270,7 @@ const flak: UnitArt = (g, angle, team, phase) => {
 /** Багги: узкая быстрая машина с дугой безопасности. Пассажира с миниганом рисует gunnerTurret поверх. */
 const buggy: UnitArt = (g, angle, team, phase) => {
   const p = pen(g, angle)
-  wheels(p, 4.5, 4, phase)
+  wheels(p, lightWheels, 4, phase)
   p.bar(-6, 7, 0, 7, INK)
   p.bar(-5, 6, 0, 5, IRON[2])
   p.bar(-5, 6, -2, 1, IRON[3])
@@ -283,11 +285,7 @@ const buggy: UnitArt = (g, angle, team, phase) => {
 /** Лазерная машина: излучатель на шасси. */
 const lancer: UnitArt = (g, angle, team, phase) => {
   const p = pen(g, angle)
-  wheels(p, 4.5, 4.5, phase)
-  p.bar(-7, 6, 0, 8, INK)
-  p.bar(-6, 5, 0, 6, STEEL[1])
-  p.bar(-6, 5, -2.5, 1, STEEL[3])
-  p.bar(-6, -4, 0, 6, team[0])
+  lightHull(p, team, phase)
   p.bar(-2, 8, 0, 3.4, INK)
   p.bar(-1, 7, 0, 1.6, STEEL[4])
   p.dot(8, 0, 1.6, 0xff4d6d)
@@ -297,10 +295,10 @@ const lancer: UnitArt = (g, angle, team, phase) => {
 
 /** Гусеницы и корпус тяжёлой машины. */
 function heavyHull(p: Pen, team: TeamColors, phase: number) {
-  for (const side of [-7.5, 7.5]) {
+  for (const side of heavyTracks.sides) {
     p.bar(-11, 11, side, 6, INK)
-    p.bar(-10, 10, side, 4, IRON[1])
-    treads(p, -10, 10, side, 2, phase, IRON[0])
+    p.bar(-10, 10, side, heavyTracks.width, IRON[1])
+    treads(p, -10, 10, side, heavyTracks.width / 2, phase, IRON[0])
   }
   p.bar(-9, 10, 0, 12, INK)
   p.bar(-8, 9, 0, 10, STEEL[1])
@@ -331,7 +329,7 @@ const artillery: UnitArt = (g, angle, team, phase) => {
   p.line(-1, 3, -11.5, 5.8, 1, IRON[2])
   p.beam(-12, -7.5, -4.5, 1.6, IRON[3])
   p.beam(-12, 4.5, 7.5, 1.6, IRON[3])
-  for (const along of [-3, 3]) for (const across of [-6, 6]) tire(p, along, across, 2.2, 3, phase)
+  for (const along of [-3, 3]) for (const across of groundTracks.artillery.sides) tire(p, along, across, 2.2, groundTracks.artillery.width, phase)
   // Лафет.
   p.bar(-6, 5, 0, 9, INK)
   p.bar(-5, 4, 0, 7, STEEL[1])
@@ -365,11 +363,11 @@ const tesla: UnitArt = (g, angle, team, phase) => {
  */
 const carrier: UnitArt = (g, angle, team, phase) => {
   const p = pen(g, angle)
-  for (const side of [-9, 9]) {
+  for (const side of groundTracks.carrier.sides) {
     for (const wheel of [-8, 0, 8]) {
       p.bar(wheel - 3, wheel + 3, side, 4.6, INK)
-      p.bar(wheel - 2.3, wheel + 2.3, side, 3.2, IRON[1])
-      treads(p, wheel - 2.3, wheel + 2.3, side, 1.6, phase, IRON[3])
+      p.bar(wheel - 2.3, wheel + 2.3, side, groundTracks.carrier.width, IRON[1])
+      treads(p, wheel - 2.3, wheel + 2.3, side, groundTracks.carrier.width / 2, phase, IRON[3])
     }
   }
   p.bar(-12, 12, 0, 15, INK)
@@ -386,8 +384,8 @@ const carrier: UnitArt = (g, angle, team, phase) => {
  */
 const supplier: UnitArt = (g, angle, team, phase) => {
   const p = pen(g, angle)
-  for (const side of [-7, 7]) {
-    for (const wheel of [-8, -2.5, 6]) tire(p, wheel, side, 2, 3.4, phase)
+  for (const side of groundTracks.supplier.sides) {
+    for (const wheel of [-8, -2.5, 6]) tire(p, wheel, side, 2, groundTracks.supplier.width, phase)
   }
   p.bar(-12, 11, 0, 11, INK)
   p.bar(-11, 10, 0, 9, STEEL[1])

@@ -4,7 +4,7 @@ import { PRODUCT_SPECS, type Product, type ProductSpec } from '@kharos/base/prod
 import type { Amounts, Good, Ware } from '@kharos/base/cargo'
 
 export { RESOURCE_SPECS, type ResourceSpec, type Resource } from '@kharos/base/resources'
-export { PRODUCT_SPECS, type ProductSpec, type Product } from '@kharos/base/products'
+export { PRODUCT_SPECS, stockedFor, type ProductSpec, type Product } from '@kharos/base/products'
 export type { Ore } from '@kharos/base/ores'
 export type { Amounts, Good, Ware } from '@kharos/base/cargo'
 
@@ -20,13 +20,6 @@ export const ORE_OF = Object.fromEntries(ORES.map((ore) => [ORE_SPECS[ore].resou
 
 export const PRODUCTS = Object.keys(PRODUCT_SPECS) as Product[]
 export const productSpec = (product: Product): ProductSpec => PRODUCT_SPECS[product]
-
-/** На сколько сборок цех держит сырьё про запас: больше он у зоны не просит. */
-const STOCKED_CYCLES = 4
-
-/** Сколько какого сырья цех держит под рецепт: столько он и заказывает у зоны. */
-export const stockedFor = (product: Product): Amounts =>
-  Object.fromEntries(Object.entries(productSpec(product).recipe).map(([resource, amount]) => [resource, amount * STOCKED_CYCLES]))
 
 /** Готовое: ресурсы и изделия. Его хранят хранилища и тратят стройки и производство. */
 export const WARES: Ware[] = [...RESOURCES, ...PRODUCTS]
@@ -45,4 +38,8 @@ export const entriesOf = (amounts: Amounts) =>
   (Object.entries(amounts) as [Good, number][]).filter(([, amount]) => amount > 0)
 
 /** Сколько всего в amounts, всего груза вместе. */
-export const totalOf = (amounts: Amounts) => entriesOf(amounts).reduce((sum, [, amount]) => sum + amount, 0)
+export function totalOf(amounts: Amounts) {
+  let total = 0
+  for (const amount of Object.values(amounts)) if (amount > 0) total += amount
+  return total
+}

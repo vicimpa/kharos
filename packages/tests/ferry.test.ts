@@ -126,12 +126,11 @@ test('корабль долетает: деньги и груз — получа
   expect(spill).toHaveLength(1)
   expect(amountOf(sim.world.get(spill[0], Inventory)!, 'metal')).toBe(100)
   expect(sim.world.get(spill[0], Position)).toMatchObject({ x: transfer.x, y: transfer.y })
-  expect(transfer.done).toBe(true)
-  expect(transfer.credits).toBe(0)
-  // Долетевший корабль больше ничего не везёт и не отсчитывает.
+  expect(sim.world.has(port, Transfer)).toBe(false)
+  expect(canFerry(sim, 1, port)).toBe(true)
+  expect(sim.events).toContainEqual({ type: 'ferryArrived', player: 1, to: 2 })
   seconds(sim, 1)
-  expect(sim.world.get(port, Transfer)).toMatchObject({ done: true, credits: 0, left: 0 })
-  expect(sim.world.get(port, Transfer)!.goods).toEqual({})
+  expect(sim.events).toBeEmpty()
 })
 
 test('недолёт переживает сохранение: после загрузки корабль довозит и деньги, и груз', () => {
@@ -156,7 +155,31 @@ test('недолёт переживает сохранение: после за�
   seconds(loaded, left * STEP + STEP)
   expect(creditsOf(loaded, 2)).toBeGreaterThanOrEqual(before + 40)
   expect(amountOf(loaded.world.get(theirYard, Inventory)!, 'metal')).toBe(60)
-  expect(loaded.world.get(port, Transfer)!.done).toBe(true)
+  expect(canFerry(loaded, 1, port)).toBe(true)
+})
+
+test('загрузка двух рейсов сохраняет порядок событий за несколько тиков и не повторяет состоявшуюся выгрузку', () => {
+  const sim = createSim(options)
+  const departing = placeBuilding(sim.world, 'spaceport', 0, 0, 1)
+  const inFlight = placeBuilding(sim.world, 'spaceport', 8, 0, 3)
+  const unloaded = placeBuilding(sim.world, 'spaceport', 16, 0, 4)
+  sim.world.add(departing, Transfer({ to: 2, left: 2, total: 2, credits: 100 }))
+  sim.world.add(inFlight, Transfer({ to: 2, left: 1, total: 8, credits: 20 }))
+  // В старом сохранении доставленный рейс мог ещё ждать удаления хостом.
+  sim.world.add(unloaded, Transfer({ to: 2, done: true }))
+  addCredits(sim, 2, 0)
+  const loaded = createSim(sim.save())
+  expect(loaded.advance(2 * STEP)).toBe(2)
+  expect(loaded.events).toEqual([
+    { type: 'ferryDeparted', player: 1, to: 2 },
+    { type: 'ferryArrived', player: 3, to: 2 },
+    { type: 'ferryArrived', player: 1, to: 2 },
+  ])
+  expect(creditsOf(loaded, 2)).toBe(120)
+  for (const port of [departing, inFlight, unloaded]) expect(loaded.world.has(port, Transfer)).toBe(false)
+  loaded.advance(STEP)
+  expect(loaded.events).toBeEmpty()
+  expect(creditsOf(loaded, 2)).toBe(120)
 })
 
 const random = Math.random

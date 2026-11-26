@@ -1,11 +1,9 @@
 import { expect, test } from 'bun:test'
-import type { Audio } from '@kharos/client/audio/audio'
 import type { LoopName } from '@kharos/client/audio/synth'
 import { createMachines } from '@kharos/client/game/machines'
 import { Camera } from '@kharos/client/game/camera'
-import type { Scene } from '@kharos/client/game/scene'
 import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
-import { createSim } from '@kharos/sim-ts'
+import { Assembly, Inventory, createSim } from '@kharos/sim-ts'
 import { placeBuilding } from '@kharos/sim-ts/buildings'
 
 /** Звук работы над миром без браузера: камера в (0, 0), звук записывает, что ему велели. */
@@ -17,9 +15,9 @@ function setup() {
   camera.zoomTo(32)
   camera.centerOn(0, 0)
   const levels = new Map<LoopName, number>()
-  const audio = { loop: (name: LoopName, volume: number) => levels.set(name, volume) } as unknown as Audio
-  const machines = createMachines({ sim, player: 1, camera, weather: { precipitation: 0 } } as unknown as Scene, audio)
-  return { sim, levels, update: () => machines.update(1) }
+  const audio = { loop: (name: LoopName, volume: number) => levels.set(name, volume) }
+  const machines = createMachines({ sim, player: 1, camera }, audio)
+  return { sim, levels, update: (seconds = 1) => machines.update(seconds) }
 }
 
 test('своя электростанция гудит, чужая — нет', () => {
@@ -30,4 +28,28 @@ test('своя электростанция гудит, чужая — нет', 
   placeBuilding(sim.world, 'generator', -4, 4, 1)
   update()
   expect(levels.get('hum')).toBeGreaterThan(0)
+})
+
+test('шахта и цех затихают через 0.6 секунды после своего последнего изменения', () => {
+  const { sim, levels, update } = setup()
+  const mine = placeBuilding(sim.world, 'mine', -3, 0, 1)
+  const plant = placeBuilding(sim.world, 'blockPlant', 2, 0, 1)
+  update(0)
+  expect(levels.get('drill')).toBe(0)
+  expect(levels.get('machinery')).toBe(0)
+
+  sim.world.get(mine, Inventory)!.items.metalOre = 1
+  update(0.25)
+  expect(levels.get('drill')).toBeGreaterThan(0)
+  expect(levels.get('machinery')).toBe(0)
+
+  sim.world.get(plant, Assembly)!.progress = 1
+  update(0.5)
+  expect(levels.get('drill')).toBeGreaterThan(0)
+  expect(levels.get('machinery')).toBeGreaterThan(0)
+  update(0.25)
+  expect(levels.get('drill')).toBe(0)
+  expect(levels.get('machinery')).toBeGreaterThan(0)
+  update(0.5)
+  expect(levels.get('machinery')).toBe(0)
 })

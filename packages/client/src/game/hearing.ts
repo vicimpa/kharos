@@ -5,6 +5,7 @@ import type { Scene } from './scene'
 import type { SoundName } from '../audio/sounds'
 
 export type SoundScene = Pick<Scene, 'player' | 'camera'> & { sim: Sim & Partial<Pick<Replica, 'chat'>> }
+/** Как далеко за краем экрана слышен обычный источник, в долях полуширины экрана. */
 export const HEARING = 0.6
 export const NOTICE_VOLUME = 0.4
 

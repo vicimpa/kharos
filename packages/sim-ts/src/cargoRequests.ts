@@ -1,12 +1,13 @@
 import type { Entity } from '@kharos/ecs'
-import { inputsOf } from './assembly'
+import { STOCK_CYCLES } from '@kharos/base/products'
+import { inputsOf, recipeOf } from './assembly'
 import { isStore, buildingSpec, feedOf, isReady, type BuildingSpec } from './buildings'
 import { availableIn, flowsOf, spareOf, type Flows } from './cargoFlows'
 import { isOwn } from './common'
 import { Assembly, Building, Converting, Drop, Inventory, Off, Owner, Position, Producer, Site, Trade, Unit, Wanted } from './components'
 import { depositAt } from './deposits'
 import { centerOf, deliveredTo } from './inventory'
-import { entriesOf, GOODS, isOre, isProduct, ORE_OF, WARES, stockedFor, type Amounts, type Good, type Ore, type Resource, type Ware } from './resources'
+import { entriesOf, GOODS, isOre, isProduct, ORE_OF, WARES, type Amounts, type Good, type Ore, type Resource, type Ware } from './resources'
 import type { Sim } from './sim'
 import { amountOf, roomFor } from './storage'
 import { researchNeeds } from './topics'
@@ -282,8 +283,8 @@ export function requestsOf(sim: Sim, player: number, flows = flowsOf(sim)): Requ
   // Включённые заводы изделий: сырьё рецепта, сколько его держат про запас.
   for (const [entity, assembly, inventory, owner] of world.query(Assembly, Inventory, Owner)) {
     if (owner.player !== player || !assembly.on || !isReady(sim, player, entity)) continue
-    for (const [resource, amount] of entriesOf(stockedFor(assembly.recipe))) {
-      need(entity, resource, amount - amountOf(inventory, resource), PRIORITY.production)
+    for (const [resource, amount] of recipeOf(assembly.recipe)) {
+      need(entity, resource, STOCK_CYCLES * amount - amountOf(inventory, resource), PRIORITY.production)
     }
   }
   // Турели и реакторы: патроны и стержни, когда израсходована четверть запаса. Оборону ставят и вне зон — её кормит

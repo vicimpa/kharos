@@ -1,15 +1,7 @@
 import type { Component, ComponentInput, Entity } from './component'
 import { ComponentStore } from './componentStore'
-import { queryComponents } from './query'
-
-/** Данные компонентов запроса, в том же порядке. */
-export type DataOf<C extends Component[]> = { [K in keyof C]: C[K] extends Component<infer T> ? T : never }
-
-/** Строка запроса: сущность и данные её компонентов. */
-export type Row<C extends Component[]> = [Entity, ...DataOf<C>]
-
-/** То, что возвращает наблюдатель: необязательная функция очистки. */
-export type Cleanup = void | (() => void)
+import { queryComponents, type DataOf, type Row } from './query'
+import { ComponentObservers, type Cleanup } from './observers'
 
 export type ChangeListener = (entity: Entity) => void
 
@@ -38,19 +30,12 @@ export type JournalOp =
 /** Копия данных компонента. Данные сохраняемых компонентов обязаны переживать JSON. */
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 
-interface Observer {
-  components: Component[]
-  enter: (entity: Entity, ...data: object[]) => Cleanup
-  /** Сущности, для которых наблюдатель сейчас запущен, и их очистка. */
-  active: Map<Entity, Cleanup>
-}
-
 export class World {
   private nextEntity = 1
   private readonly entities = new Set<Entity>()
   /** Хранилища, наблюдатели и слушатели — по номеру компонента. */
   private readonly stores: (ComponentStore<object> | undefined)[] = []
-  private readonly observers: (Observer[] | undefined)[] = []
+  private readonly observers = new ComponentObservers(this.stores)
   private readonly listeners: (Set<ChangeListener> | undefined)[] = []
   private changed = new Map<Component, Set<Entity>>()
   /** Сколько запросов сейчас обходится. Пока идёт обход, состав сущностей не меняется. */
@@ -120,8 +105,7 @@ export class World {
     this.journal?.(['add', entity, component.key, JSON.stringify(data)])
     this.mark(entity, component)
 
-    const observers = this.observers[component.id]
-    if (observers) for (const observer of observers) if (!observer.active.has(entity)) this.activate(observer, entity)
+    this.observers.added(entity, component)
   }
 
   /** Убирает компонент. Во время обхода запроса откладывается до его конца. */
@@ -133,15 +117,7 @@ export class World {
     const store = this.stores[component.id]
     if (!store?.has(entity)) return
 
-    const observers = this.observers[component.id]
-    if (observers) {
-      for (const observer of observers) {
-        if (!observer.active.has(entity)) continue
-        const cleanup = observer.active.get(entity)
-        observer.active.delete(entity)
-        cleanup?.()
-      }
-    }
+    this.observers.removing(entity, component)
     store.remove(entity)
     this.journal?.(['remove', entity, component.key])
     this.mark(entity, component)
@@ -225,18 +201,7 @@ export class World {
    * Возвращает отписку; она вызывает очистку для всех сущностей, за которыми наблюдатель ещё следит.
    */
   observe<C extends Component[]>(components: [...C], enter: (entity: Entity, ...data: DataOf<C>) => Cleanup) {
-    const observer: Observer = { components, enter: enter as Observer['enter'], active: new Map() }
-    for (const component of components) (this.observers[component.id] ??= []).push(observer)
-    for (const [entity] of this.query(...components)) this.activate(observer, entity)
-
-    return () => {
-      for (const component of components) {
-        this.observers[component.id] = this.observers[component.id]?.filter((other) => other !== observer)
-      }
-      const cleanups = [...observer.active.values()]
-      observer.active.clear()
-      for (const cleanup of cleanups) cleanup?.()
-    }
+    return this.observers.watch<C>(components, enter, this.query(...components))
   }
 
   /**
@@ -278,35 +243,22 @@ export class World {
     const rank = new Map<Entity, number>()
     for (const entity of this.entities) {
       if (keep && !keep(entity)) continue
-      const data: Record<string, object> = {}
-      let found = false
+      let data: Record<string, object> | undefined
       for (const component of components) {
         const value = this.stores[component.id]?.get(entity)
         if (value === undefined) continue
+        data ??= {}
         data[component.key] = copy(value)
-        found = true
       }
-      if (found) {
+      if (data) {
         rank.set(entity, entities.length)
         entities.push([entity, data])
       }
     }
     const snapshot: WorldSnapshot = { next: this.nextEntity, entities }
     for (const component of components) {
-      const members = this.stores[component.id]?.entities
-      if (!members) continue
-      let previous = -1
-      for (const entity of members) {
-        const index = rank.get(entity)
-        if (index === undefined) continue
-        if (index < previous) {
-          // keep исключает скрытые сущности также из порядка обхода.
-          const order = (snapshot.order ??= {})
-          order[component.key] = members.filter((id) => rank.has(id))
-          break
-        }
-        previous = index
-      }
+      const order = this.stores[component.id]?.snapshotOrder(rank)
+      if (order) (snapshot.order ??= {})[component.key] = order
     }
     return snapshot
   }
@@ -407,16 +359,6 @@ export class World {
     let entities = this.changed.get(component)
     if (!entities) this.changed.set(component, (entities = new Set()))
     entities.add(entity)
-  }
-
-  private activate(observer: Observer, entity: Entity) {
-    const data: object[] = []
-    for (const component of observer.components) {
-      const value = this.stores[component.id]?.get(entity)
-      if (value === undefined) return
-      data.push(value)
-    }
-    observer.active.set(entity, observer.enter(entity, ...data))
   }
 
   private applyDeferred() {

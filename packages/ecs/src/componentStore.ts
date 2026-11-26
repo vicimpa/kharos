@@ -27,6 +27,17 @@ export class ComponentStore<T extends object> {
     this.data[this.index.get(entity)!] = value
   }
 
+  /** Порядок для снимка нужен, только когда он отличается от порядка включённых сущностей. */
+  snapshotOrder(rank: ReadonlyMap<Entity, number>) {
+    let previous = -1
+    for (const entity of this.entities) {
+      const index = rank.get(entity)
+      if (index === undefined) continue
+      if (index < previous) return this.entities.filter(id => rank.has(id))
+      previous = index
+    }
+  }
+
   /** Восстанавливает очередность без повторной рассылки изменений наблюдателям. */
   restoreOrder(order: number[]) {
     let nextIndex = 0

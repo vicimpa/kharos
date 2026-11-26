@@ -54,9 +54,9 @@ export function setWorking(sim: Sim, player: number, entity: Entity, on: boolean
 export function assemble(sim: Sim, time: Time) {
   const { world } = sim
   const working: Entity[] = []
-  for (const [entity, assembly] of world.query(Assembly, Inventory)) {
+  for (const [entity, assembly, inventory] of world.query(Assembly, Inventory)) {
     if (world.has(entity, Site)) continue
-    if (assembly.progress > 0 || (assembly.on && canStart(sim, entity))) working.push(entity)
+    if (assembly.progress > 0 || (assembly.on && canStartAssembly(assembly.recipe, inventory))) working.push(entity)
   }
   if (!working.length) return
   // Считается недёшево, поэтому только когда есть что собирать, и один раз за тик.
@@ -70,8 +70,9 @@ export function assemble(sim: Sim, time: Time) {
       // Сырьё ушло в работу — сборка начата, даже если энергии сейчас нет.
       assembly.progress = EPSILON
     }
-    assembly.progress = Math.min(cycleSeconds(assembly.recipe), assembly.progress + time.step * (supply.get(entity) ?? 0))
-    if (assembly.progress < cycleSeconds(assembly.recipe) - EPSILON) continue
+    const seconds = cycleSeconds(assembly.recipe)
+    assembly.progress = Math.min(seconds, assembly.progress + time.step * (supply.get(entity) ?? 0))
+    if (assembly.progress < seconds - EPSILON) continue
     // Готовому некуда лечь — сборка ждёт, пока грузовики не освободят склад.
     if (roomFor(inventory, assembly.recipe) < spec.yield - EPSILON) continue
     put(inventory, assembly.recipe, spec.yield)
@@ -109,13 +110,16 @@ export function productStock(sim: Sim, entity: Entity) {
 /** Есть ли у цеха место под готовое одной сборки: нет — хранилища полны, и цех стоит. */
 export function hasRoom(sim: Sim, entity: Entity) {
   const assembly = sim.world.get(entity, Assembly)!
-  return roomFor(sim.world.get(entity, Inventory)!, assembly.recipe) >= productSpec(assembly.recipe).yield - EPSILON
+  return roomForBatch(assembly.recipe, sim.world.get(entity, Inventory)!)
 }
 
-/** Можно ли начать сборку: сырьё на месте и под готовое есть место. */
-function canStart(sim: Sim, entity: Entity) {
-  const assembly = sim.world.get(entity, Assembly)!
-  const inventory = sim.world.get(entity, Inventory)!
-  if (!hasRoom(sim, entity)) return false
-  return recipeOf(assembly.recipe).every(([resource, amount]) => amountOf(inventory, resource) >= amount - EPSILON)
+type FactoryStock = ReturnType<typeof Inventory.create>
+
+function roomForBatch(product: Product, inventory: FactoryStock) {
+  return roomFor(inventory, product) >= productSpec(product).yield - EPSILON
+}
+
+/** Хватает ли места и сырья на одну сборку. Метка занятости допускает округление в остатках сырья. */
+export function canStartAssembly(product: Product, inventory: FactoryStock, inputTolerance = EPSILON) {
+  return roomForBatch(product, inventory) && recipeOf(product).every(([resource, amount]) => amountOf(inventory, resource) >= amount - inputTolerance)
 }

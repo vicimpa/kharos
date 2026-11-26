@@ -1,20 +1,25 @@
 import type { Component, Entity } from './component'
 import type { ComponentStore } from './componentStore'
-import type { Row, World } from './world'
+import type { World } from './world'
+
+/** Данные компонентов запроса, в том же порядке. */
+export type DataOf<C extends Component[]> = { [K in keyof C]: C[K] extends Component<infer T> ? T : never }
+
+/** Строка запроса: сущность и данные её компонентов. */
+export type Row<C extends Component[]> = [Entity, ...DataOf<C>]
 
 export function queryComponents<C extends Component[]>(
   world: World, components: C, available: readonly (ComponentStore<object> | undefined)[],
 ): IterableIterator<Row<C>> {
   const stores: ComponentStore<object>[] = []
+  let driver: ComponentStore<object> | undefined
   for (const component of components) {
     const store = available[component.id]
     if (!store) return EMPTY
+    if (!driver || store.entities.length < driver.entities.length) driver = store
     stores.push(store)
   }
-  if (!stores.length) return EMPTY
-  let driver = stores[0]
-  for (const store of stores) if (store.entities.length < driver.entities.length) driver = store
-  return new Query<Row<C>>(world, stores, driver)
+  return driver ? new Query<Row<C>>(world, stores, driver) : EMPTY
 }
 
 const EMPTY: IterableIterator<never> = {
@@ -27,8 +32,7 @@ const EMPTY: IterableIterator<never> = {
 /** Обход запроса. Массив строки и объект результата одни на весь обход. */
 class Query<R extends unknown[]> implements IterableIterator<R> {
   private at = 0
-  private started = false
-  private done = false
+  private phase: 'ready' | 'reading' | 'done' = 'ready'
   private readonly row: R
   private readonly result: IteratorResult<R> & { value: R }
   private readonly data: unknown[]
@@ -52,11 +56,12 @@ class Query<R extends unknown[]> implements IterableIterator<R> {
   next(): IteratorResult<R> {
     const { entities, data, stores, driver, row } = this
     // Как у генератора: обход начинается с первого шага, а не когда запрос создан.
-    if (!this.started && !this.done) {
-      this.started = true
+    if (this.phase !== 'reading') {
+      if (this.phase === 'done') return { done: true, value: undefined }
+      this.phase = 'reading'
       this.world.enter()
     }
-    next: while (!this.done && this.at < entities.length) {
+    next: while (this.at < entities.length) {
       const i = this.at++
       const entity = entities[i]
       row[0] = entity
@@ -77,10 +82,9 @@ class Query<R extends unknown[]> implements IterableIterator<R> {
   }
 
   private finish(): IteratorResult<R> {
-    if (!this.done) {
-      this.done = true
-      if (this.started) this.world.leave()
-    }
+    const reading = this.phase === 'reading'
+    this.phase = 'done'
+    if (reading) this.world.leave()
     return { done: true, value: undefined }
   }
 }

@@ -5,7 +5,7 @@ import type { SoundName } from '../audio/sounds'
 import type { Entity } from '@kharos/ecs'
 import { Owner, Position, Unit, unitSpec, wrap, type UnitType } from '@kharos/sim-ts'
 import { HANDLING, createDrive, driveSound, stepDrive, wakeDrive, type Drive, type Handling } from './drive'
-import { nearness, sideOf } from './hearing'
+import { HEARING, nearness, sideOf } from './hearing'
 import type { Scene } from './scene'
 
 /** Какой мотор у юнита; у пехоты мотора нет — она шагает. */
@@ -25,8 +25,6 @@ const HANDLINGS: Record<MotorName, Handling> = { petrol: HANDLING.petrol, diesel
 const VOICES = 6
 /** Звучащая машина держит голос, пока её не перекричат во столько раз: голоса не перескакивают туда-сюда. */
 const KEEP = 1.4
-/** За краем экрана мотор стихает на этом расстоянии, в долях полуширины экрана. */
-const HEARING = 0.6
 /**
  * Толпа: сколько вблизи едущих набирают полную громкость — десять танков громче одного, но не вдесятеро.
  * Громкость — 1 − e^(−сумма/SATURATE). Толпа звучит глуше и тише своих голосов.

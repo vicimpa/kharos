@@ -22,7 +22,6 @@ export function startFrames(frame: (seconds: number, hidden: boolean) => void, o
     cancelAnimationFrame(handle)
     clearInterval(timer)
   }
-  /** Отдаёт кадр игре; false — кадры остановлены ошибкой. */
   const step = (now: number, hidden: boolean) => {
     // Вкладка была в фоне — кадр «длился» минуты. Игре такой скачок ни к чему.
     const seconds = last === undefined ? 0 : Math.max(0, Math.min((now - last) / 1000, MAX_FRAME_SECONDS))
@@ -33,21 +32,18 @@ export function startFrames(frame: (seconds: number, hidden: boolean) => void, o
       stop()
       if (!onError) throw error
       onError(error)
-      return false
     }
-    return true
   }
   const tick = (now: number) => {
     const fps = limit?.() ?? 0
+    // Обработчик кадра может сам остановить игру. К этому моменту следующий кадр уже можно отменить.
+    handle = requestAnimationFrame(tick)
     if (fps > 0 && last !== undefined) {
-      if (now < due - SLACK_MS) {
-        handle = requestAnimationFrame(tick)
-        return
-      }
+      if (now < due - SLACK_MS) return
       const interval = 1000 / fps
       due = Math.max(due, now - interval) + interval
     }
-    if (step(now, false)) handle = requestAnimationFrame(tick)
+    step(now, false)
   }
   handle = requestAnimationFrame(tick)
   if (background) timer = setInterval(() => document.hidden && step(performance.now(), true), BACKGROUND_MS)

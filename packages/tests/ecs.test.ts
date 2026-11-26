@@ -240,6 +240,22 @@ describe('журнал', () => {
   const Name = component('Name', { value: '' }, { tracked: true })
   const byKey = new Map([Position, Velocity, Name].map((c) => [c.key, c] as const))
 
+  test('снимок сохраняет отдельный порядок только для вошедших в него сущностей', () => {
+    const world = new World()
+    const first = world.spawn(Position)
+    const hidden = world.spawn(Position, Velocity)
+    const last = world.spawn(Position, Velocity)
+    world.add(first, Velocity)
+
+    const snapshot = world.snapshot([Position, Velocity], entity => entity !== hidden)
+    expect(snapshot.entities.map(([id]) => id)).toEqual([first, last])
+    expect(snapshot.order).toEqual({ Velocity: [last, first] })
+
+    const restored = new World()
+    restored.restore(snapshot, [Position, Velocity])
+    expect(Array.from(restored.query(Velocity), ([id]) => id)).toEqual([last, first])
+  })
+
   test('повтор журнала даёт тот же мир и тот же порядок обхода', () => {
     const world = new World()
     const ops: Parameters<NonNullable<World['journal']>>[0][] = []

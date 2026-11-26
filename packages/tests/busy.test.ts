@@ -99,6 +99,19 @@ test('метку Busy получает потребитель, у которог
   expect(busy).toEqual(Object.fromEntries(names.map((name) => [name, CASES[name].busy])))
 })
 
+test('метка занятости допускает округление сырья, а новая сборка ждёт полной партии', () => {
+  const { sim, buildings: [plant] } = run([{
+    type: 'blockPlant',
+    set(sim, entity) {
+      assembly(sim, entity, 0)
+      items(sim, entity, { metal: 2 - 1e-7, silicon: 1 })
+    },
+    busy: true,
+  }], BUSY_TICKS)
+  expect(sim.world.has(plant, Busy)).toBe(true)
+  expect(sim.world.get(plant, Assembly)!.progress).toBe(0)
+})
+
 test('метку ставят раз в BUSY_TICKS; кончив дело, здание держит её HOLD секунд, а выключенное теряет сразу', () => {
   const sim = createSim({ generator: DEFAULT_SETTINGS.generator, size: 256 })
   const [idle, off] = [0, 1].map((i) => placeBuilding(sim.world, 'smelter', -120 + i * 6, -120, 1))

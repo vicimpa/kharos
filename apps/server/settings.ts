@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { DEFAULT_CONFIG, type GeneratorConfig } from '@kharos/shared/terrain'
 import { DEFAULT_LIMITS, type ConnectLimits } from '@kharos/host/limits'
-import type { Lang } from '@kharos/i18n'
+import type { Lang } from '@kharos/i18n/catalog'
 import { DEFAULT_SEND_RATE } from '@kharos/host'
 import { DEFAULT_PORT } from '@kharos/protocol'
 import { SESSION_RULES, type Rules } from '@kharos/data/rules'

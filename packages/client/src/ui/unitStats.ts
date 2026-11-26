@@ -1,22 +1,6 @@
 import { t } from '@kharos/i18n';
-import { WEAPONS, turretSpec, unitSight, unitSpec, type UnitType } from '@kharos/sim-ts';
-
-type WeaponType = keyof typeof WEAPONS;
-type Target = 'infantry' | 'vehicle' | 'heavy' | 'air' | 'building';
-
-/** Оружие как его читает карточка: необязательные поля есть не у каждого вида. */
-interface Weapon {
-  range: number;
-  damage: number;
-  reload: number;
-  splash?: number;
-  chain?: number;
-  minRange?: number;
-  lob?: boolean;
-  air: boolean;
-  onlyAir?: boolean;
-  vs?: Partial<Record<Target, number>>;
-}
+import { turretSpec, unitSight, unitSpec, type UnitType } from '@kharos/sim-ts';
+import { WEAPONS, type Armor, type WeaponType } from '@kharos/sim-ts/weapons';
 
 /** Строка параметров юнита: что это (key — для тех, кому нужны не все строки), подпись и значение. */
 export interface StatRow {
@@ -55,7 +39,7 @@ export function unitStats(type: UnitType): StatRow[] {
   if (repair) row('repair', tidy(repair));
 
   for (const [name, count] of weapons) {
-    const weapon: Weapon = WEAPONS[name];
+    const weapon = WEAPONS[name];
     row('damage', count > 1 ? `${weapon.damage} ×${count}` : weapon.damage);
     row('reload', t('stats.seconds', { n: tidy(weapon.reload) }));
     row('dps', tidy((weapon.damage * count) / weapon.reload));
@@ -65,8 +49,8 @@ export function unitStats(type: UnitType): StatRow[] {
     const targets = t(weapon.onlyAir ? 'stats.air' : weapon.air ? 'stats.both' : 'stats.ground');
     row('targets', weapon.lob ? `${targets}, ${t('stats.overWalls')}` : targets);
     // По кому оружие бьёт заметно иначе: сначала самое сильное отличие.
-    const factors = Object.entries(weapon.vs ?? {}) as [Target, number][];
-    const list = (items: [Target, number][]) => items.map(([target, factor]) => `${t(`stats.vs.${target}`)} ×${factor}`).join(', ');
+    const factors = Object.entries(weapon.vs ?? {}) as [Armor, number][];
+    const list = (items: [Armor, number][]) => items.map(([target, factor]) => `${t(`stats.vs.${target}`)} ×${factor}`).join(', ');
     const strong = factors.filter(([, factor]) => factor > 1).sort((a, b) => b[1] - a[1]);
     const weak = factors.filter(([, factor]) => factor < 1).sort((a, b) => a[1] - b[1]);
     if (strong.length) row('strong', list(strong));
@@ -75,11 +59,12 @@ export function unitStats(type: UnitType): StatRow[] {
   return rows;
 }
 
+const BRIEF: ReadonlySet<StatRow['key']> = new Set(['hp', 'speed', 'sight', 'cargo', 'damage', 'range']);
+const rowsOf = (unit: UnitType | readonly StatRow[]) => typeof unit === 'string' ? unitStats(unit) : unit;
+
 /** Параметры одним текстом, строка на параметр: для всплывающей подсказки. */
-export const unitStatsText = (type: UnitType) => unitStats(type).map(({ label, value }) => `${label}: ${value}`).join('\n');
+export const unitStatsText = (unit: UnitType | readonly StatRow[]) => rowsOf(unit).map(({ label, value }) => `${label}: ${value}`).join('\n');
 
 /** Главное одной строкой — для панели выбранного: прочность, скорость, обзор, урон и дальность каждого оружия. */
-export function unitStatsLine(type: UnitType) {
-  const brief: StatRow['key'][] = ['hp', 'speed', 'sight', 'cargo', 'damage', 'range'];
-  return unitStats(type).filter(({ key }) => brief.includes(key)).map(({ label, value }) => `${label} ${value}`).join(' · ');
-}
+export const unitStatsLine = (unit: UnitType | readonly StatRow[]) =>
+  rowsOf(unit).filter(({ key }) => BRIEF.has(key)).map(({ label, value }) => `${label} ${value}`).join(' · ');

@@ -1,3 +1,4 @@
+import { tilesAround } from './tileRings'
 import type { Entity } from '@kharos/ecs'
 import { driveBattle, randomArmy, spawnBattle } from './battle'
 import { BUILDINGS, buildingSpec, canPlace, placeBuilding, type BuildingType } from './buildings'
@@ -24,18 +25,9 @@ export interface Scene {
   drive?(sim: Sim, player: number, seconds: number): boolean
 }
 
-/** Тайлы вокруг (x, y) по расширяющимся квадратам, до radius включительно. */
-function* around(x: number, y: number, radius: number) {
-  for (let ring = 0; ring <= radius; ring++) {
-    for (let dy = -ring; dy <= ring; dy++) {
-      for (let dx = -ring; dx <= ring; dx++) if (Math.max(Math.abs(dx), Math.abs(dy)) === ring) yield { x: x + dx, y: y + dy }
-    }
-  }
-}
-
 /** Ближайшее к началу мира место, где встаёт здание type с проходом gap вокруг. */
 function openSpot(sim: Sim, type: BuildingType, gap: number, radius = 40) {
-  for (const tile of around(0, 0, radius)) if (canPlace(sim, type, tile.x, tile.y, gap)) return tile
+  for (const tile of tilesAround(0, 0, radius)) if (canPlace(sim, type, tile.x, tile.y, gap)) return tile
   return undefined
 }
 
@@ -96,7 +88,7 @@ function construction(): Scene {
       const builders: Entity[] = []
       for (const [entity, unit, owner] of sim.world.query(Unit, Owner)) if (owner.player === player && unit.type === 'builder') builders.push(entity)
       const type = PLAN[step++]
-      for (const tile of around(core.x, core.y, 12)) {
+      for (const tile of tilesAround(core.x, core.y, 12)) {
         if (Math.abs(tile.x - core.x) < 4 && Math.abs(tile.y - core.y) < 4) continue
         if (!canPlace(sim, type, tile.x, tile.y, 1)) continue
         if (orderBuild(sim, player, type, tile.x, tile.y, builders) !== undefined) break

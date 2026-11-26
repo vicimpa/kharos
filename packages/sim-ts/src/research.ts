@@ -8,7 +8,7 @@ import { powerSupply } from './income'
 import { networkOf } from './zones'
 import { RESOURCES, entriesOf, type Amounts, type Good } from './resources'
 import type { Sim } from './sim'
-import { PAVE_RESEARCH, TOPICS, currentTopic, isTopic, isTrigger, openTopics, pathTo, playerEntity, setPick, topicPrice, topicSpec, topicsBefore, type Topic } from './topics'
+import { PAVE_RESEARCH, TOPICS, canResearchTopic, currentTopic, isTopic, isTrigger, openTopics, pathTo, playerEntity, setPick, topicPrice, topicSpec, topicsBefore, type Topic } from './topics'
 import { UNIT_TYPES, unitSpec } from './units'
 import { networkStock, takeFromNetwork } from './upgrades'
 
@@ -225,14 +225,14 @@ export function pickTopic(sim: Sim, player: number): Topic | undefined {
   const { tick, step } = sim.time
   const last = byPlayer.get(player)
   const same = last?.head === head
-  if (same && tick >= last.checked && (tick - last.checked) * step < PICK_SECONDS) return currentTopic(sim, player)
+  if (same && tick >= last.checked && (tick - last.checked) * step < PICK_SECONDS) return currentTopic(sim, player, open)
   const labs: Entity[] = []
   for (const [entity] of sim.world.query(Building)) if (isLab(sim, player, entity) && !sim.world.has(entity, Off)) labs.push(entity)
   const since = supplied(sim, head, labs) ? -1 : same && last.since >= 0 && last.since <= tick ? last.since : tick
   byPlayer.set(player, { head, since, checked: tick })
   const stalled = since >= 0 && (tick - since) * step >= STALL_SECONDS
   setPick(sim, player, stalled ? open.slice(1).find((topic) => supplied(sim, topic, labs)) : undefined)
-  return currentTopic(sim, player)
+  return currentTopic(sim, player, open)
 }
 
 /** Раз в тик: лаборатории ведут нынешнюю тему своего хозяина — головную тему плана или ту, что её подменяет, — и платят за сделанное. */
@@ -267,6 +267,7 @@ export function research(sim: Sim, time: Time) {
     }
     supply ??= powerSupply(sim)
     const price = topicPrice(sim, topic)
+    const materials = entriesOf(price.materials)
     const ticks = Math.max(1, price.seconds / time.step)
     let done = world.get(entity, Player)!.progress[topic] ?? 0
     for (const lab of list) {
@@ -293,7 +294,7 @@ export function research(sim: Sim, time: Time) {
       const needs: Amounts = {}
       const stock = world.get(lab, Inventory)
       const network = stockOf(lab)
-      for (const [good, amount] of entriesOf(price.materials)) {
+      for (const [good, amount] of materials) {
         const need = amount * share
         // Сначала — привезённое на склад лаборатории, потом — что отдают склады её сети.
         const have = (stock ? amountOf(stock, good) : 0) + (network[good] ??= networkStock(sim, lab, good))
@@ -329,7 +330,7 @@ export function research(sim: Sim, time: Time) {
 function nextTopic(sim: Sim, entity: Entity): Topic | undefined {
   const { plan, research: known } = sim.world.get(entity, Player)!
   let skip = 0
-  while (skip < plan.length && (!isTopic(plan[skip]) || known.includes(plan[skip]) || !topicsBefore(plan[skip] as Topic).every((before) => known.includes(before)))) skip++
+  while (skip < plan.length && !canResearchTopic(plan[skip], known)) skip++
   if (skip) sim.world.set(entity, Player, { plan: plan.slice(skip) })
   return skip < plan.length ? (plan[skip] as Topic) : undefined
 }

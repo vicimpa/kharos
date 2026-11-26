@@ -1,6 +1,6 @@
 import { allied, alliesOf, breakAlliance, exitAlliance, offerAlliance } from '@kharos/sim-ts'
-import { PLAYER_ARG } from '@kharos/protocol/chatCommands'
-import { hostText, type Text } from '@kharos/i18n'
+import { PLAYER_ARG } from '@kharos/protocol'
+import { hostText, type Text } from '@kharos/i18n/messages'
 import { addCredits, pay } from '@kharos/sim-ts/economy'
 import { usage, type CommandPlayers, type HostCommand } from './commandRegistry'
 

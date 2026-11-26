@@ -31,8 +31,6 @@ const ORDER_SOUNDS: Partial<Record<Command['type'], SoundName>> = {
 
 /** Событие окна: нажата клавиша сетки команд. Сетка шлёт его, звук слушает — так им не нужно знать друг о друге. */
 export const GRID_PRESS = 'kharos:grid-press'
-/** Событие окна: игрок пытался сделать нельзя — например, строить на запретном месте. */
-export const DENIED = 'kharos:denied'
 export interface GridPress {
   disabled: boolean
   /** Клавиша открывает раздел, а не действие. */
@@ -41,13 +39,12 @@ export interface GridPress {
 
 /**
  * Звуки интерфейса: щелчок по кнопке, касание кнопки при наведении, вход в раздел, отказ у недоступной кнопки,
- * подтверждение приказов и выделение юнитов и зданий. Кнопки слушаются одним обработчиком на документе — компонентам
- * не нужно о них знать; приказы — обёрткой отправки команд игрока; выделение — сверкой раз в кадр.
+ * подтверждение приказов и выделение юнитов и зданий. Сцена передаёт приказы и отказы. Смена выделения
+ * определяется при обновлении кадра.
  */
 export function createInterfaceSounds(sim: Sim, audio: Audio) {
   const play = (name: SoundName, volume = VOLUME) => audio.play(name, volume, 0)
 
-  const denied = () => play('deny')
   const key = (event: Event) => {
     const { disabled, group } = (event as CustomEvent<GridPress>).detail
     play(disabled ? 'deny' : group ? 'open' : 'click')
@@ -59,22 +56,18 @@ export function createInterfaceSounds(sim: Sim, audio: Audio) {
   }
   window.addEventListener(GRID_PRESS, key)
   window.addEventListener(GUI_PRESS, gui)
-  window.addEventListener(DENIED, denied)
-
-  // Приказ звучит, когда уходит хосту: так одинаково для мыши, горячих клавиш и мини-карты.
-  const send = sim.send.bind(sim)
-  // Приказ точкой звучит тем, во что он выльется: по врагу — атакой, по стройке — закладкой, иначе — движением.
-  sim.send = (player, command) => {
-    let sound = ORDER_SOUNDS[command.type]
-    if (command.type === 'order') sound = ORDER_SOUNDS[resolveOrder(sim, player, command.units as Entity[], command, undefined, false)[0]?.type ?? 'move'] ?? 'order'
-    if (sound) play(sound)
-    return send(player, command)
-  }
 
   let selected = ''
   let clock = 0
   let selectedAt = -Infinity
   return {
+    denied: () => play('deny'),
+    command(player: number, command: Command) {
+      // Контекстный приказ звучит по своей цели: атака, строительство или движение.
+      let sound = ORDER_SOUNDS[command.type]
+      if (command.type === 'order') sound = ORDER_SOUNDS[resolveOrder(sim, player, command.units as Entity[], command, undefined, false)[0]?.type ?? 'move'] ?? 'order'
+      if (sound) play(sound)
+    },
     /** Раз в кадр: выделение сменилось и в нём что-то есть — щелчок, у юнитов один, у здания другой. Снятое молчит. */
     update(seconds: number, selection: ReadonlySet<Entity>) {
       clock += seconds
@@ -88,8 +81,6 @@ export function createInterfaceSounds(sim: Sim, audio: Audio) {
     destroy() {
       window.removeEventListener(GRID_PRESS, key)
       window.removeEventListener(GUI_PRESS, gui)
-      window.removeEventListener(DENIED, denied)
-      sim.send = send
     },
   }
 }

@@ -107,18 +107,16 @@ export interface Hud {
  * Интерфейс игрока: один на игру. actions — игра (зовётся лениво: HUD заводится раньше, чем игра готова), gui —
  * DOM-интерфейс: по нему видно, что в поле ввода набирают текст.
  */
-export function createHud(actions: () => HudActions, gui: Gui): Hud {
+export function createHud(actions: () => HudActions, gui: Gui, openMenu: () => void): Hud {
   // Страница сетки строителя, сделка космопорта и подарок союзнику — сбрасываются, когда выбрано другое.
   let page: Page = 'root'
   let deal: Deal | null = null
   let ferry: FerryDraft | null = null
   let selectionKey = ''
   let insets: Hud['insets'] = null
-  let mapOpen = false
-  let groupsOpen = false
+  let touchPanel: 'map' | 'groups' | null = null
   let compactSteps = false
-  let detail: number | null = null
-  let detailLabel: string | undefined
+  let detail: { index: number; label?: string } | null = null
   let slots: (Slot | null)[] = []
   let techOpen = false
   /** Список игроков: показан, пока зажат Tab, и пока под ним мышь, когда Tab уже отпущен. */
@@ -128,10 +126,9 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
   let overRoster = false
   /** Всплывающие сообщения: награды и новые темы — с временем, до которого видны. */
   let rewardsSeen = 0
-  let rewardsReady = false
+  let toastsReady = false
   const rewards: { key: string; until: number }[] = []
-  let topicsSeen: Set<string> | null = null
-  let topicsReady = false
+  let topicsSeen = new Set<string>()
   const learned: { view: TopicView; until: number }[] = []
   /** Когда уведомление показано впервые: оно гаснет от этого времени. */
   const alertSince = new Map<number, number>()
@@ -193,15 +190,17 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
 
   /** Всплывающие награды и темы: новые с прошлого опроса — на TOAST_SECONDS. Что было до входа в мир — не новое. */
   const toasts = (state: HudState, now: number) => {
-    if (rewardsReady) for (const key of state.rewards.slice(rewardsSeen)) rewards.push({ key, until: now + TOAST_SECONDS * 1000 })
-    rewardsReady = state.loaded
-    // Список стал короче — мир начался заново: считаем с нуля.
-    rewardsSeen = state.rewards.length
     const done = state.tech.topics.filter(({ status }) => status === 'done')
-    if (topicsReady && topicsSeen && done.length >= topicsSeen.size) {
-      for (const view of done) if (!topicsSeen.has(view.topic)) learned.push({ view, until: now + TOAST_SECONDS * 1000 })
+    if (toastsReady) {
+      const until = now + TOAST_SECONDS * 1000
+      for (const key of state.rewards.slice(rewardsSeen)) rewards.push({ key, until })
+      // Уменьшение числа открытых тем означает перезапуск мира.
+      if (done.length >= topicsSeen.size) {
+        for (const view of done) if (!topicsSeen.has(view.topic)) learned.push({ view, until })
+      }
     }
-    topicsReady = state.loaded
+    toastsReady = state.loaded
+    rewardsSeen = state.rewards.length
     topicsSeen = new Set(done.map(({ topic }) => topic))
     for (const list of [rewards, learned]) {
       for (let i = list.length - 1; i >= 0; i--) if (list[i].until <= now) list.splice(i, 1)
@@ -251,9 +250,8 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
       button('zones', t('generator.groups.zones'), () => { scene.touchZones = !scene.touchZones }, scene.touchZones)
       if (online) button('ping', '!', () => { scene.touchPing = !scene.touchPing }, scene.touchPing, t('hud.alerts.allyPing'))
       button('groups', t('hud.groups'), () => {
-        groupsOpen = !groupsOpen
-        if (groupsOpen) mapOpen = false
-      }, groupsOpen)
+        touchPanel = touchPanel === 'groups' ? null : 'groups'
+      }, touchPanel === 'groups')
       if (online) button('chat', '/', () => chat.open(), false, t('hud.touchChat'))
       if (online && state.players.length) button('roster', t('hud.rosterShort'), () => { roster = rosterPinned = !rosterPinned }, rosterPinned)
       if (state.units.length) button('stop', '■', () => game.stopSelection(), false, t('hud.touchStop'))
@@ -552,7 +550,7 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
           }, deal, ferry)
         : []
       toasts(state, ui.now)
-      if (detail !== null && slots[detail]?.label !== detailLabel) detail = null
+      if (detail && slots[detail.index]?.label !== detail.label) detail = null
 
       // Снизу вверх: нижняя панель и то, что над ней, уведомления, сообщения, полоса, подсказки и окна.
       const draft = {
@@ -570,10 +568,9 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
       const mode = state.editor ? null : state.mode
       const modeHeight = mode ? ui.rect('mode')?.height ?? 100 : 0
       const showDetail = (next: number | null) => {
-        detail = next
-        detailLabel = next === null ? undefined : slots[next]?.label
+        detail = next === null ? null : { index: next, label: slots[next]?.label }
       }
-      const frame = floatingBar(ui, state, slots, game, draft, layout, touch, touch && game.scene.touchQueue, detail, showDetail, top, modeHeight)
+      const frame = floatingBar(ui, state, slots, game, draft, layout, touch, touch && game.scene.touchQueue, detail?.index ?? null, showDetail, top, modeHeight)
       if (toolsHeight !== undefined) insets = { top, bottom: frame.bottom, right: frame.right }
       if (mode) {
         detail = null
@@ -588,14 +585,14 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
       if (groupHeight) groups(ui, state, top, game, false)
       const mapTop = top + groupHeight
       ui.box({ id: 'map-panel', anchor: { left: GUTTER, top: mapTop }, direction: 'column', gap: 4 }, () => {
+        const mapOpen = touchPanel === 'map'
         if (collapsed && ui.button('mobile:map', { width: 96, height: 40, active: mapOpen }, () => ui.text(t('hud.map') + (mapOpen ? ' ▴' : ' ▾'), SHADOW))) {
-          mapOpen = !mapOpen
-          if (mapOpen) groupsOpen = false
+          touchPanel = mapOpen ? null : 'map'
         }
-        if (!collapsed || mapOpen) minimapView(ui, side, game, touch ? game.scene : undefined)
+        if (!collapsed || touchPanel === 'map') minimapView(ui, side, game, touch ? game.scene : undefined)
       })
-      if (touch && groupsOpen && !state.editor) groups(ui, state, mapTop + (collapsed ? 44 : side + GUTTER), game, true)
-      const showSteps = !!state.steps && !state.editor && !groupsOpen && !(layout.column && selected)
+      if (touch && touchPanel === 'groups' && !state.editor) groups(ui, state, mapTop + (collapsed ? 44 : side + GUTTER), game, true)
+      const showSteps = !!state.steps && !state.editor && touchPanel !== 'groups' && !(layout.column && selected)
       const stepsVisible = showSteps && steps(ui, state, top, game, ui.width < NARROW_WIDTH ? Math.max(collapsed ? 96 : 0, side) : 0)
       const belowSteps = top + (stepsVisible ? (ui.rect('steps')?.height ?? 44) + GUTTER : 0)
       const belowMap = mapTop + (ui.rect('map-panel')?.height ?? (collapsed ? 40 : side)) + GUTTER
@@ -605,9 +602,9 @@ export function createHud(actions: () => HudActions, gui: Gui): Hud {
       if (!state.editor) allies(ui, state, frame.bottom + 58, game)
       const chatWidth = !layout.portrait && selected ? Math.max(150, ui.width - layout.dockWidth - (layout.beside && !layout.column ? layout.selectionWidth : 0) - 3 * GUTTER) : undefined
       chat.draw(ui, state, GUTTER, layout.portrait ? frame.bottom + GUTTER : GUTTER, touch, chatWidth)
-      topBar(ui, state, techOpen, toggleTech, touch)
-      const slot = detail === null ? null : slots[detail]
-      if (detail !== null && slot && !mode) commandDetails(ui, slot, detail, state.stock?.items ?? [], touch, () => { detail = null })
+      topBar(ui, state, techOpen, toggleTech, touch, openMenu)
+      const slot = detail && slots[detail.index]
+      if (detail && slot && !mode) commandDetails(ui, slot, detail.index, state.stock?.items ?? [], touch, () => { detail = null })
       hoverTips(ui, state, touch)
       if (roster && state.players.length) rosterWindow(ui, state, top, game)
       if (state.truckMenu && state.haul) truckWindow(ui, state, game)

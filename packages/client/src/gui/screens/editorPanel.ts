@@ -4,36 +4,14 @@
 // Перенесено со страницы (packages/client/src/ui/EditorPanel.tsx): та же логика, отрисовка — вызовами ui.
 
 import type { Entity } from '@kharos/ecs'
+import type { Point } from '../../game/camera'
 import type { Game } from '../../game/game'
 import { ordersAt } from '../../game/orders'
 import { placementOf } from '../../game/placing'
 import type { SceneEdit } from '../../game/scene'
-import { hasText, hostText, t, textOf, type Key } from '@kharos/i18n'
+import { hostText, t, textOf, type Key } from '@kharos/i18n'
 import { Biome, Dunes as DUNES_OF, MAX_PEAK_RADIUS, Terrain, type Dunes } from '@kharos/shared/terrain'
-import {
-  Armed,
-  BUILDING_TYPES,
-  Builds,
-  Building,
-  Converting,
-  GOODS,
-  Hauler,
-  Health,
-  Inventory,
-  Orders,
-  Owner,
-  Path,
-  Producer,
-  Site,
-  Tactics,
-  UNIT_TYPES,
-  Unit,
-  creditsOf,
-  type BuildingType,
-  type Command,
-  type Sim,
-  type UnitType,
-} from '@kharos/sim-ts'
+import { BUILDING_TYPES, Owner, UNIT_TYPES, Unit, creditsOf, type BuildingType, type Sim, type UnitType } from '@kharos/sim-ts'
 import { DEPOSIT_KINDS, DEPOSIT_SIZE, DEPOSIT_TYPES, depositAt, reserveLeft, type DepositKind } from '@kharos/sim-ts/deposits'
 import {
   canPutDeposit,
@@ -46,12 +24,11 @@ import {
   moveGhost,
   playerCamera,
   playersOf,
-  turretFacings,
   type Brush,
   type BrushShape,
 } from '@kharos/sim-ts/editor'
 import type { EditOp, EditResult } from '@kharos/sim-ts/editOps'
-import { stanceSlots } from '../../ui/commands'
+import { drawEntityInspector } from './entityInspector'
 import { chips, menuButton, numberField, slider } from '../form'
 import type { Ui } from '../ui'
 import { COLORS } from '../widgets'
@@ -90,7 +67,6 @@ const CLIFFS: [boolean | undefined, Key][] = [
   [true, 'editor.cliff'],
   [false, 'editor.gentle'],
 ]
-const DEGREE = Math.PI / 180
 /** Ширина панели и её содержимого. */
 export const EDITOR_WIDTH = 300
 const INNER = EDITOR_WIDTH - 24
@@ -104,50 +80,10 @@ const nameIn = <T>(options: [T | undefined, Key][], value: T) => {
   return key ? t(key) : '—'
 }
 
-/** Название приказа из очереди; у приказа без названия в словаре — его ключ. */
-const orderName = (type: Command['type']) => {
-  const key = `editor.orders.${type}`
-  return hasText(key) ? t(key) : type
-}
-
-/** Что делает юнит или здание сейчас и что у него в очереди: строки для панели. */
-function tasksOf(sim: Sim, entity: Entity): string[] {
-  const { world } = sim
-  const tasks: string[] = []
-  const nameOf = (target: number) => {
-    const unit = world.get(target as Entity, Unit)?.type
-    const building = world.get(target as Entity, Building)?.type ?? world.get(target as Entity, Site)?.type
-    return unit ? t(`units.${unit}`) : building ? t(`buildings.${building}`) : `#${target}`
-  }
-  const converting = world.get(entity, Converting)
-  if (converting) tasks.push(world.has(entity, Unit) ? t('editor.task.deploying') : t('editor.task.packing'))
-  const producer = world.get(entity, Producer)
-  if (producer?.queue.length) tasks.push(t('editor.task.produces', { list: producer.queue.map((type) => t(`units.${type}`)).join(', ') }))
-  const builds = world.get(entity, Builds)
-  if (builds && world.alive(builds.site as Entity)) tasks.push(t(world.has(builds.site as Entity, Site) ? 'editor.task.builds' : 'editor.task.repairs', { name: nameOf(builds.site) }))
-  const armed = world.get(entity, Armed)
-  if (armed && armed.target >= 0 && world.alive(armed.target as Entity)) tasks.push(t('editor.task.attacks', { name: nameOf(armed.target) }))
-  const hauler = world.get(entity, Hauler)
-  if (hauler) {
-    if (hauler.mine >= 0) tasks.push(t('editor.task.haulsFrom', { mine: hauler.mine }))
-    if (hauler.route.length) tasks.push(t('editor.task.route', { stops: hauler.route.map(nameOf).join(' → ') }))
-    if (hauler.supply >= 0) tasks.push(t('editor.task.supplies', { name: nameOf(hauler.supply) }))
-    if (hauler.pickup >= 0) tasks.push(t('editor.task.pickup'))
-    if (hauler.serve.length) tasks.push(t('editor.task.serves', { list: hauler.serve.map(nameOf).join(', ') }))
-    if (hauler.from >= 0) tasks.push(t('editor.task.carries', { good: t(`goods.${hauler.resource}`), from: nameOf(hauler.from), to: hauler.to >= 0 ? nameOf(hauler.to) : '?' }))
-  }
-  const tactics = world.get(entity, Tactics)
-  if (tactics?.patrol.length) tasks.push(t('editor.task.patrol', { points: tactics.patrol.length / 2 }))
-  const path = world.get(entity, Path)
-  if (path) tasks.push(t('editor.task.goes', { x: path.goalX, y: path.goalY }))
-  for (const { command } of world.get(entity, Orders)?.list ?? []) tasks.push(t('editor.task.queued', { what: orderName(command.type) }))
-  return tasks
-}
-
 export interface EditorPanelOptions {
   /** Мир, по которому панель показывает, что есть: у сетевого редактора — копия мира с хоста. */
   sim: Sim
-  game: Game
+  game: Pick<Game, 'scene' | 'lookAt'>
   /** Применяет правку: локально — сразу и с ответом, в сети — шлёт хосту, и ответ придёт в чат. */
   apply(edit: EditOp): EditResult
   /** Редактор живого мира на сервере: правки доходят через тик, призрака юнита нет, игрок сцены остаётся своим. */
@@ -249,7 +185,8 @@ export function createEditorPanel({ sim, game, apply, remote = false, names, cha
   /** Обработчик кнопок мыши на холсте: что делает инструмент. */
   const createEdit = (): SceneEdit => {
     /** Что тянут мышью: выбранное разом, рамку выделения или рамку камеры игрока. */
-    let dragging: { kind: 'group' | 'box' | 'camera' | 'zoom'; from: { x: number; y: number } } | null = null
+    type Drag = { kind: 'group' | 'box' | 'camera' | 'zoom'; from: Point }
+    let dragging: Drag | null = null
     /** Рамка камеры выбранного игрока: что видно на экране размером с этот, в тайлах. */
     const cameraBox = () => {
       const view = player ? playerCamera(sim, player) : undefined
@@ -259,7 +196,7 @@ export function createEditorPanel({ sim, game, apply, remote = false, names, cha
       return { view, left: view.x - halfWidth, top: view.y - halfHeight, right: view.x + halfWidth, bottom: view.y + halfHeight }
     }
     /** Попала ли точка в рамку камеры: в угол — менять масштаб, в край — двигать. */
-    const cameraHit = (point: { x: number; y: number }) => {
+    const cameraHit = (point: Point) => {
       const box = cameraBox()
       if (!box) return null
       const reach = 10 / scene.camera.zoom
@@ -271,103 +208,123 @@ export function createEditorPanel({ sim, game, apply, remote = false, names, cha
       if ((nearX && withinY) || (nearY && withinX)) return 'camera'
       return null
     }
-    let last = ''
+    const targetAt = (point: Point) => entityAt(sim, point.x, point.y) ?? depositUnder(sim, point.x, point.y)
+    const isSelected = (target: Entity | Point) => typeof target === 'number' ? scene.selection.has(target) : isPicked(target)
+
+    function startSelection(point: Point, shift: boolean) {
+      const handle = cameraHit(point)
+      if (handle) {
+        dragging = { kind: handle, from: point }
+        return
+      }
+      const target = targetAt(point)
+      if (target === null) {
+        if (!shift) clearPicks()
+        dragging = { kind: 'box', from: point }
+        return
+      }
+
+      const chosen = isSelected(target)
+      if (shift && chosen) {
+        if (typeof target === 'number') scene.selection.delete(target)
+        else pickedSpots = pickedSpots.filter(at => at.x !== target.x || at.y !== target.y)
+        return
+      }
+      if (!shift && !chosen) clearPicks()
+      if (typeof target === 'number') scene.selection.add(target)
+      else if (!chosen) pickedSpots.push({ x: target.x, y: target.y })
+      dragging = { kind: 'group', from: { x: Math.floor(point.x), y: Math.floor(point.y) } }
+    }
+
+    function dragCamera(drag: Drag, point: Point) {
+      const view = player ? playerCamera(sim, player) : undefined
+      if (!view) return
+      if (drag.kind === 'camera') {
+        edit({ op: 'camera', player, camera: { ...view, x: view.x + point.x - drag.from.x, y: view.y + point.y - drag.from.y } })
+        drag.from = point
+      } else {
+        const half = Math.max(Math.abs(point.x - view.x) / scene.camera.width, Math.abs(point.y - view.y) / scene.camera.height)
+        edit({ op: 'camera', player, camera: { ...view, zoom: scene.camera.clampZoom(1 / (2 * Math.max(half, 1e-3))) } })
+      }
+    }
+
+    function selectBox(from: Point, point: Point, release: boolean) {
+      const left = Math.min(from.x, point.x)
+      const top = Math.min(from.y, point.y)
+      const right = Math.max(from.x, point.x)
+      const bottom = Math.max(from.y, point.y)
+      const hits = entitiesIn(sim, left, top, right, bottom)
+      if (!release) {
+        scene.selectionBox = { fromX: from.x, fromY: from.y, toX: point.x, toY: point.y, hits }
+        return
+      }
+      scene.selectionBox = null
+      for (const entity of hits) scene.selection.add(entity)
+      for (const spot of depositsInBox(sim, left, top, right, bottom)) {
+        if (!isPicked(spot)) pickedSpots.push({ x: spot.x, y: spot.y })
+      }
+    }
+
+    function moveGroup(drag: Drag, point: Point) {
+      const x = Math.floor(point.x), y = Math.floor(point.y)
+      const dx = x - drag.from.x, dy = y - drag.from.y
+      if (dx === 0 && dy === 0) return
+      if (edit({ op: 'move', entities: [...scene.selection], dx, dy, deposits: [...pickedSpots] })) {
+        pickedSpots = pickedSpots.map(at => ({ x: at.x + dx, y: at.y + dy }))
+        drag.from = { x, y }
+      }
+    }
+
+    function place(tool: 'building' | 'unit' | 'deposit', point: Point) {
+      const x = Math.floor(point.x), y = Math.floor(point.y)
+      if (tool === 'building') {
+        const placement = placementOf(scene)
+        if (placement) edit({ op: 'building', type: placement.type, x: placement.x, y: placement.y, player })
+      } else if (tool === 'unit') {
+        dropGhost()
+        edit({ op: 'unit', type: unit, x, y, player })
+      } else {
+        const at = depositSpot(x, y)
+        edit({ op: 'deposit', x: at.x, y: at.y, kind, reserve })
+      }
+    }
+
+    let lastPaintTile = ''
     return {
       press(point, phase, shift) {
-        const x = Math.floor(point.x)
-        const y = Math.floor(point.y)
-        const tile = `${x},${y}`
         if (ordering && phase === 'down') {
-          // Приказ мышью: выбранным юнитам, как правой кнопкой в игре. Shift — ещё приказ.
           giveOrders(point, shift)
           if (!shift) ordering = false
           return
         }
         if (tool === 'paint') {
-          if (phase === 'up' || (phase === 'drag' && tile === last)) return
-          last = tile
+          const x = Math.floor(point.x), y = Math.floor(point.y)
+          const tile = `${x},${y}`
+          if (phase === 'up' || (phase === 'drag' && tile === lastPaintTile)) return
+          lastPaintTile = tile
           edit({ op: 'paint', x, y, size, brush })
-        } else if (tool === 'building' && phase === 'down') {
-          // Здание встаёт там, где его показывает рамка под указателем.
-          const placement = placementOf(scene)
-          if (placement) edit({ op: 'building', type: placement.type, x: placement.x, y: placement.y, player })
-        } else if (tool === 'unit' && phase === 'down') {
-          // Призрак стоит на месте юнита: убрать его, иначе юнит туда не встанет.
-          dropGhost()
-          edit({ op: 'unit', type: unit, x, y, player })
-        } else if (tool === 'deposit' && phase === 'down') {
-          const at = depositSpot(x, y)
-          edit({ op: 'deposit', x: at.x, y: at.y, kind, reserve })
-        } else if (dragging?.kind === 'camera' || dragging?.kind === 'zoom') {
-          // Рамку камеры игрока тянут за край — двигают, за угол — меняют масштаб: угол идёт за мышью.
-          const box = cameraBox()
-          if (box) {
-            if (dragging.kind === 'camera') {
-              edit({ op: 'camera', player, camera: { ...box.view, x: box.view.x + point.x - dragging.from.x, y: box.view.y + point.y - dragging.from.y } })
-              dragging.from = point
-            } else {
-              const half = Math.max(Math.abs(point.x - box.view.x) / scene.camera.width, Math.abs(point.y - box.view.y) / scene.camera.height)
-              edit({ op: 'camera', player, camera: { ...box.view, zoom: scene.camera.clampZoom(1 / (2 * Math.max(half, 1e-3))) } })
-            }
-          }
-          if (phase === 'up') dragging = null
-        } else if (tool === 'select' && phase === 'down' && cameraHit(point)) {
-          dragging = { kind: cameraHit(point)!, from: point }
-        } else if (tool === 'select') {
-          if (phase === 'down') {
-            const target = entityAt(sim, point.x, point.y)
-            // Мимо юнитов и зданий — может быть, по месторождению: выбирается и тащится с ними наравне.
-            const spot = target === undefined ? depositUnder(sim, point.x, point.y) : null
-            const chosen = target !== undefined ? scene.selection.has(target) : spot ? isPicked(spot) : false
-            if (target === undefined && !spot) {
-              if (!shift) clearPicks()
-              dragging = { kind: 'box', from: point }
-            } else if (shift && chosen) {
-              if (target !== undefined) scene.selection.delete(target)
-              else pickedSpots = pickedSpots.filter((at) => at.x !== spot!.x || at.y !== spot!.y)
-            } else {
-              if (!shift && !chosen) clearPicks()
-              if (target !== undefined) scene.selection.add(target)
-              else if (!chosen) pickedSpots = [...pickedSpots, { x: spot!.x, y: spot!.y }]
-              dragging = { kind: 'group', from: { x, y } }
-            }
-          } else if (dragging?.kind === 'box') {
-            const { from } = dragging
-            const left = Math.min(from.x, point.x)
-            const top = Math.min(from.y, point.y)
-            const right = Math.max(from.x, point.x)
-            const bottom = Math.max(from.y, point.y)
-            const hits = entitiesIn(sim, left, top, right, bottom)
-            scene.selectionBox = phase === 'up' ? null : { fromX: from.x, fromY: from.y, toX: point.x, toY: point.y, hits }
-            if (phase === 'up') {
-              for (const entity of hits) scene.selection.add(entity)
-              for (const spot of depositsInBox(sim, left, top, right, bottom)) if (!isPicked(spot)) pickedSpots = [...pickedSpots, { x: spot.x, y: spot.y }]
-            }
-          } else if (dragging?.kind === 'group' && (x !== dragging.from.x || y !== dragging.from.y)) {
-            // Выбранное тянут мышью вместе: сдвиг целыми тайлами, если всем есть где встать.
-            const dx = x - dragging.from.x
-            const dy = y - dragging.from.y
-            if (edit({ op: 'move', entities: [...scene.selection], dx, dy, deposits: [...pickedSpots] })) {
-              pickedSpots = pickedSpots.map((at) => ({ x: at.x + dx, y: at.y + dy }))
-              dragging.from = { x, y }
-            }
-          }
-          if (phase === 'up') dragging = null
+          return
         }
+        if (phase === 'down' && tool !== 'select') return place(tool, point)
+
+        if (dragging?.kind === 'camera' || dragging?.kind === 'zoom') dragCamera(dragging, point)
+        else if (tool !== 'select') return
+        else if (phase === 'down') startSelection(point, shift)
+        else if (dragging?.kind === 'box') selectBox(dragging.from, point, phase === 'up')
+        else if (dragging?.kind === 'group') moveGroup(dragging, point)
+        if (phase === 'up') dragging = null
       },
       cancel() {
         dragging = null
-        last = ''
+        lastPaintTile = ''
         scene.selectionBox = null
       },
       secondary(point) {
-        // Правый щелчок сносит: по выбранному — всё выбранное, иначе — то, что под указателем.
-        const target = entityAt(sim, point.x, point.y)
-        const spot = target === undefined ? depositUnder(sim, point.x, point.y) : null
-        if (target === undefined && !spot) return
-        if (target !== undefined ? scene.selection.has(target) : isPicked(spot!)) return eraseSelection()
-        if (target !== undefined) edit({ op: 'erase', entities: [target] })
-        else edit({ op: 'removeDeposit', spots: [{ x: spot!.x, y: spot!.y }] })
+        const target = targetAt(point)
+        if (target === null) return
+        if (isSelected(target)) return eraseSelection()
+        if (typeof target === 'number') edit({ op: 'erase', entities: [target] })
+        else edit({ op: 'removeDeposit', spots: [{ x: target.x, y: target.y }] })
       },
       hover(tile) {
         hover = tile
@@ -409,74 +366,6 @@ export function createEditorPanel({ sim, game, apply, remote = false, names, cha
   const choice = <T>(ui: Ui, id: string, title: string, options: [T, string][], value: T): { picked: T } | null => {
     ui.text(title, { color: COLORS.dim })
     return chips(ui, id, options, value, INNER, { small: true })
-  }
-
-  /** Выбранное: владелец, прочность, поворот, задания, склад. Если выбрано несколько — правится каждое. */
-  const inspector = (ui: Ui, entities: Entity[]) => {
-    const { world } = sim
-    const first = entities[0]
-    const type = world.get(first, Unit)?.type
-    const buildingType = world.get(first, Building)?.type
-    const name = type ? t(`units.${type}`) : buildingType ? t(`buildings.${buildingType}`) : '—'
-    const health = world.get(first, Health)
-    const inventory = world.get(first, Inventory)
-    const owner = world.get(first, Owner)?.player ?? 0
-    const players = [0, ...playersOf(sim)]
-    const units = entities.filter((entity) => world.has(entity, Unit))
-    const facing = units.length ? world.get(units[0], Unit)?.facing : undefined
-    // У одного выбранного — ползунок на каждую турель, у нескольких — общий на все.
-    const turrets = entities.length === 1 ? turretFacings(sim, first) : []
-    const turretAt = entities.map((entity) => turretFacings(sim, entity)[0]).find((angle) => angle !== undefined)
-    const stance = world.get(first, Tactics)?.stance
-    const tasks = entities.length === 1 ? tasksOf(sim, first) : []
-    const angleSlider = (id: string, title: string, angle: number, apply: (radians: number) => void) => {
-      ui.text(title, { color: COLORS.dim })
-      const degrees = Math.round(angle / DEGREE)
-      const next = slider(ui, id, degrees, { min: -180, max: 180, step: 15, width: INNER })
-      if (next !== degrees) apply(next * DEGREE)
-    }
-    ui.box({ direction: 'column', gap: 6 }, () => {
-      ui.text(`${name}${entities.length > 1 ? t('editor.andMore', { count: entities.length - 1 }) : ''}`, { color: COLORS.dim })
-      const newOwner = choice(ui, 'editor:owner', t('editor.owner'), players.map((id) => [id, label(id)]), owner)
-      if (newOwner) edit({ op: 'owner', entities, player: newOwner.picked })
-      if (health) {
-        const share = Math.round((health.value / health.max) * 100)
-        ui.text(t('editor.health', { percent: share }), { color: COLORS.dim })
-        const next = slider(ui, 'editor:health', share, { min: 1, max: 100, step: 1, width: INNER })
-        if (next !== share) edit({ op: 'health', entities, share: next / 100 })
-      }
-      if (facing !== undefined) angleSlider('editor:hull', t('editor.hull', { degrees: Math.round(facing / DEGREE) }), facing, (angle) => edit({ op: 'facing', entities, angle }))
-      turrets.forEach((angle, index) =>
-        angleSlider(`editor:turret:${index}`, turrets.length > 1 ? t('editor.turretOf', { index: index + 1, degrees: Math.round(angle / DEGREE) }) : t('editor.turret', { degrees: Math.round(angle / DEGREE) }), angle, (next) => edit({ op: 'turret', entities, angle: next, index })),
-      )
-      if (entities.length > 1 && turretAt !== undefined) angleSlider('editor:turrets', t('editor.turrets', { degrees: Math.round(turretAt / DEGREE) }), turretAt, (angle) => edit({ op: 'turret', entities, angle }))
-      if (units.length) {
-        ui.text(t('editor.tasks'), { color: COLORS.dim })
-        if (entities.length === 1) {
-          if (tasks.length) for (const task of tasks) ui.text(task, { wrap: INNER })
-          else ui.text(t('editor.idle'), { color: COLORS.dim })
-        }
-        if (stance) {
-          const slots = stanceSlots()
-          const picked = chips(ui, 'editor:stance', slots.map((slot) => [slot.stance, slot.label] as const), stance, INNER, { small: true, tips: slots.map((slot) => slot.title) })
-          if (picked) for (const entity of entities) edit({ op: 'order', player: world.get(entity, Owner)?.player ?? 0, command: { type: 'stance', units: [entity], stance: picked.picked } })
-        }
-        ui.box({ direction: 'row', gap: 2 }, () => {
-          if (menuButton(ui, 'editor:ordering', t('editor.mouseOrder'), { active: ordering, height: 24, padding: [2, 6], tip: t('editor.mouseOrderTip') })) ordering = !ordering
-          if (menuButton(ui, 'editor:clear', t('editor.clearTasks'), { height: 24, padding: [2, 6] })) edit({ op: 'clearTasks', entities })
-        })
-      }
-      if (inventory && entities.length === 1) {
-        ui.text(t('editor.stock', { capacity: inventory.capacity }), { color: COLORS.dim })
-        for (const good of GOODS) {
-          ui.box({ direction: 'row', align: 'center', justify: 'between', width: INNER }, () => {
-            ui.text(t(`goods.${good}`))
-            const amount = numberField(ui, `editor:stock:${good}`, inventory.items[good] ?? 0, { width: 90, min: 0, live: true })
-            if (amount !== null) edit({ op: 'stock', entity: first, good, amount })
-          })
-        }
-      }
-    })
   }
 
   return {
@@ -596,7 +485,7 @@ export function createEditorPanel({ sim, game, apply, remote = false, names, cha
               })
             })
           }
-          if (tool === 'select' && selected.length) inspector(ui, selected)
+          if (tool === 'select' && selected.length) ordering = drawEntityInspector(ui, sim, selected, { width: INNER, label, edit, ordering })
           if ((selected.length || spots.length) && tool === 'select' && menuButton(ui, 'editor:erase', t('editor.eraseSelected'), { danger: true })) eraseSelection()
         })
 

@@ -47,7 +47,7 @@ export { AIRBURST, CRUISE, GLARE, LAUNCH_MARK, WARNING, missileLift, interceptor
 export { OVERLOAD_DAMAGE, RELIEF_BELOW, RELIEF_INCOME, coreless, economyOf, idlePower, idlePowerOf, loadedPlants, overloadOf, powerOf, powerStates, powerSupply, shutDown, zoneEconomies } from './income'
 export type { Economy, PowerState } from './income'
 export { QUEUE_LIMIT, armyOf, overLimit, buildTicks, missingRequirements, missingResearch, isPacked, producibleBy } from './production'
-export { DEFAULT_RULES, SAVE_VERSION, boundsOf, createSim } from './sim'
+export { DEFAULT_RULES, SAVE_VERSION, TICKS_PER_SECOND, boundsOf, createSim } from './sim'
 export type { Rules, Sim, SimOptions, SimSave } from './sim'
 export { INFANTRY_REGEN, SUPPLY, UNITS, UNIT_TYPES, unitSpec, isFighter, flies, isWalkable, notWalledIn, spawnStartingUnits } from './units'
 export { WEAPONS } from './weapons'
