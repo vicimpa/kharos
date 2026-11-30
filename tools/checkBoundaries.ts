@@ -3,17 +3,7 @@ import { dirname, relative, resolve, sep } from 'node:path'
 import { isBuiltin } from 'node:module'
 import { parseAst, Visitor, type ESTree } from 'vite'
 
-const layers = [
-  ['base', 'data', 'ecs', 'i18n'],
-  ['shared'],
-  ['sim-ts'],
-  ['protocol'],
-  ['host'],
-  ['client'],
-  ['server', 'web'],
-]
-const portable = new Set(['base', 'data', 'ecs', 'shared', 'sim-ts'])
-const level = new Map(layers.flatMap((names, i) => names.map(name => [name, i] as const)))
+const packages = new Map<string, Package>()
 const graph = new Map<string, Set<string>>()
 const errors = new Set<string>()
 const parser = new Bun.Transpiler({ loader: 'ts' })
@@ -25,7 +15,7 @@ function isModuleUrl(node: ESTree.Argument | undefined) {
 
 interface Package {
   name: string
-  owner: string
+  app: boolean
   dir: string
   dependencies: Record<string, string>
 }
@@ -34,17 +24,19 @@ function checkImport(pkg: Package, file: string, spec: string) {
   const reference = `${relative('.', file)} → ${spec}`
   if (spec.startsWith('.') && !resolve(dirname(file), spec).startsWith(pkg.dir + sep)) {
     errors.add(`${reference}: относительный импорт из другого пакета`)
+    return false
   }
-  if (portable.has(pkg.owner) && (isBuiltin(spec) || spec === 'bun' || spec.startsWith('bun:'))) {
-    errors.add(`${reference}: зависимость от среды выполнения`)
+  if (!pkg.app && (isBuiltin(spec) || spec === 'bun' || spec.startsWith('bun:'))) {
+    errors.add(`${reference}: зависимость библиотеки от среды выполнения`)
+    return false
   }
-  if (!spec.startsWith('@kharos/')) return
-  const target = spec.split('/')[1]
-  if (target === pkg.owner) return
-  const declared = Object.hasOwn(pkg.dependencies, '@kharos/' + target)
-  const lowerLayer = (level.get(target) ?? Infinity) < (level.get(pkg.owner) ?? -1)
-  const platformAllowed = !portable.has(pkg.owner) || portable.has(target)
-  if (!declared || !lowerLayer || !platformAllowed) errors.add(`${reference}: нарушена граница пакета ${pkg.name}`)
+  if (!spec.startsWith('@kharos/')) return true
+  const name = spec.split('/', 2).join('/')
+  if (name === pkg.name) return true
+  const target = packages.get(name)
+  if (target && !target.app && Object.hasOwn(pkg.dependencies, name)) return true
+  errors.add(`${reference}: нарушена граница пакета ${pkg.name}`)
+  return false
 }
 
 async function checkModule(pkg: Package, file: string) {
@@ -66,32 +58,35 @@ async function checkModule(pkg: Package, file: string) {
       if (isModuleUrl(base) && path?.type === 'Literal' && typeof path.value === 'string' && path.value.startsWith('.')) imports.add(path.value)
     },
   }).visit(parseAst(source, { lang: 'ts' }, file))
-  for (const spec of imports) checkImport(pkg, file, spec)
+  const allowed = new Set([...imports].filter(spec => checkImport(pkg, file, spec)))
 
   const edges = new Set<string>()
   for (const spec of runtime) {
-    if (spec.kind !== 'import-statement' || spec.path.includes('?')) continue
+    if (spec.kind !== 'import-statement' || spec.path.includes('?') || !allowed.has(spec.path)) continue
     if (spec.path.startsWith('.') || spec.path.startsWith('@kharos/')) edges.add(Bun.resolveSync(spec.path, dirname(file)))
   }
   graph.set(file, edges)
 }
 
-async function checkPackage(dir: string) {
-  const { name, dependencies = {} } = await Bun.file(resolve(dir, 'package.json')).json()
-  const owner = String(name).replace('@kharos/', '')
-  if (owner === 'tests' || owner === 'tsconfig') return
-  if (!level.has(owner)) errors.add(`Укажите слой нового пакета ${name}`)
-  const pkg = { name, owner, dir, dependencies }
-  for (const spec of Object.keys(dependencies)) checkImport(pkg, resolve(dir, 'package.json'), spec)
-  for (const entry of new Bun.Glob('**/*.ts').scanSync(dir)) {
-    if (entry.split(sep).some(part => part === 'node_modules' || part === 'dist')) continue
-    await checkModule(pkg, resolve(dir, entry))
-  }
+for (const manifest of new Bun.Glob('{apps,packages}/*/package.json').scanSync('.')) {
+  const { name, dependencies = {} } = await Bun.file(manifest).json()
+  const dir = resolve(dirname(manifest))
+  packages.set(name, { name, dir, dependencies, app: dirname(dir) === resolve('apps') })
 }
 
-for (const root of ['apps', 'packages']) {
-  for (const manifest of new Bun.Glob('*/package.json').scanSync(root)) {
-    await checkPackage(resolve(root, dirname(manifest)))
+// Даже две зависимости только по типам не должны замыкать цикл между пакетами.
+for (const pkg of packages.values()) {
+  const manifest = resolve(pkg.dir, 'package.json')
+  const dependencies = new Set<string>()
+  for (const spec of Object.keys(pkg.dependencies)) {
+    checkImport(pkg, manifest, spec)
+    const target = packages.get(spec)
+    if (target) dependencies.add(resolve(target.dir, 'package.json'))
+  }
+  graph.set(manifest, dependencies)
+  for (const entry of new Bun.Glob('**/*.ts').scanSync(pkg.dir)) {
+    if (entry.split(sep).some(part => part === 'node_modules' || part === 'dist')) continue
+    await checkModule(pkg, resolve(pkg.dir, entry))
   }
 }
 
@@ -113,6 +108,6 @@ function checkCycles(file: string) {
 }
 for (const file of graph.keys()) checkCycles(file)
 
-console.log(`Проверено модулей: ${graph.size}. Нарушений: ${errors.size}.`)
+console.log(`Проверено модулей: ${graph.size - packages.size}. Нарушений: ${errors.size}.`)
 for (const message of errors) console.error(message)
 if (errors.size) process.exitCode = 1

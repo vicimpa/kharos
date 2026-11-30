@@ -49,10 +49,10 @@ try {
     const page = await context.newPage()
     await page.goto(url)
     await page.evaluate(async ({ root, address }) => {
-      const { connect, PasswordRequired } = await import(`/@fs${root}/packages/client/src/net/connect.ts`)
-      const { Owner, Unit } = await import(`/@fs${root}/packages/sim-ts/src/components.ts`)
-      const { loadLang } = await import(`/@fs${root}/packages/i18n/src/index.ts`)
-      await loadLang('ru')
+      const { connect, PasswordRequired } = await import(`/@fs${root}/apps/web/net/connect.ts`)
+      const { Owner, Unit } = await import(`/@fs${root}/packages/sim/src/components.ts`)
+      const { loadCatalog } = await import(`/@fs${root}/packages/i18n/src/index.ts`)
+      await loadCatalog('ru')
       window.WebSocket = class extends WebSocket {
         constructor(...args) {
           super(...args)

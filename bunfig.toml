@@ -1,2 +1,2 @@
 [test]
-preload = ["./packages/tests/setup.ts"]
+preload = ["./tests/setup.ts"]

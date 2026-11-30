@@ -15,16 +15,16 @@
  *
  * Сцена ставится на скале: на песке оборона держит лишь 70% прочности, и мерить надо одно и то же.
  */
-import type { Entity } from '@kharos/ecs'
+import type { Entity } from '@kharos/engine/ecs'
 import {
-  BUILDINGS, Inventory, Owner, Shield, UNITS, Unit, durabilityOf, flies, isWalkable, spawnBattle,
+  BUILDINGS, Inventory, Shield, Unit, durabilityOf, flies, isWalkable, spawnBattle,
   type BuildingType, type Sim, type UnitType,
-} from '@kharos/sim-ts'
-import { placeBuilding } from '@kharos/sim-ts/buildings'
-import { addCredits, creditsOf } from '@kharos/sim-ts/economy'
-import { spawnUnit } from '@kharos/sim-ts/units'
+} from '@kharos/sim'
+import { placeBuilding } from '@kharos/sim/buildings'
+import { addCredits, creditsOf } from '@kharos/sim/economy'
+import { spawnUnit } from '@kharos/sim/units'
 import { clock, printTable } from './report'
-import { TICK, buildingAt, newSim } from './scenario'
+import { TICK, buildingAt, newSim, squadCost, unitsOf } from './scenario'
 
 /** Половина стороны кольца: стены стоят на кольце от −3 до 3, внутри 5×5. */
 const RING = 3
@@ -39,7 +39,7 @@ const ORDERS_TICKS = Math.round(ORDERS_EVERY / TICK)
 const DEFENDER = 2
 const REPAIR_CREDITS = 2000
 
-/** Отряд атакующих: имя для таблицы и состав. Все юниты отряда одного вида. */
+/** Имя и состав атакующего отряда. */
 interface Squad {
   name: string
   units: UnitType[]
@@ -137,6 +137,8 @@ function node(guard: Guard) {
 
 /** Итог одного штурма. */
 interface Result {
+  deployed: number
+  cost: number
   /** Секунда, когда стена пала: 0 — не пробили. */
   breach: number
   /** Потери атакующего в юнитах и кредитах. */
@@ -148,26 +150,20 @@ interface Result {
   spend: number
 }
 
-/** Сколько у игрока живых юнитов этого вида. */
-function countUnits(sim: Sim, player: number, type: UnitType) {
-  let count = 0
-  for (const [, unit, owner] of sim.world.query(Unit, Owner)) if (owner.player === player && unit.type === type) count++
-  return count
-}
-
 /** Один штурм: узел, отряд, приказы и замер. */
-function assault(squad: Squad, guard: Guard): Result {
+export function assault(squad: Squad, guard: Guard): Result {
   const { sim, turrets, gate } = node(guard)
   spawnBattle(sim, 1, gate.x, gate.y, squad.units, [], GAP)
-  const kind = squad.units[0]
-  const air = flies(kind)
+  const deployed = unitsOf(sim, 1)
+  const cost = squadCost(sim, deployed)
   const spendBefore = creditsOf(sim, DEFENDER)
 
   let breach = 0
   let killed = 0
   for (let tick = 0; tick < Math.round(LIMIT / TICK); tick++) {
     if (tick % ORDERS_TICKS === 0) {
-      if (countUnits(sim, 1, kind) === 0) break
+      const units = unitsOf(sim, 1)
+      if (!units.length) break
       for (const spot of turrets) {
         const turret = entityAt(sim, spot)
         const ammo = turret === undefined ? undefined : sim.world.get(turret, Inventory)
@@ -176,14 +172,14 @@ function assault(squad: Squad, guard: Guard): Result {
       // Приказ как у игрока: сперва стена, после пролома — ближайшая живая турель. Летящие идут к турели сразу.
       const wall = entityAt(sim, gate)
       const turret = turrets.map((spot) => entityAt(sim, spot)).find((entity) => entity !== undefined)
-      const target = air || wall === undefined ? turret : wall
-      if (target !== undefined) {
-        const units: Entity[] = []
-        for (const [entity, unit, owner] of sim.world.query(Unit, Owner)) {
-          if (owner.player === 1 && unit.type === kind) units.push(entity)
-        }
-        sim.send(1, { type: 'attack', units, target })
+      const ground: Entity[] = []
+      const overWall: Entity[] = []
+      for (const entity of units) {
+        if (wall === undefined || flies(sim.world.get(entity, Unit)!.type)) overWall.push(entity)
+        else ground.push(entity)
       }
+      if (ground.length && wall !== undefined) sim.send(1, { type: 'attack', units: ground, target: wall })
+      if (overWall.length && turret !== undefined) sim.send(1, { type: 'attack', units: overWall, target: turret })
     }
     sim.advance(TICK)
     if (breach === 0 && entityAt(sim, gate) === undefined) breach = (tick + 1) * TICK
@@ -191,11 +187,13 @@ function assault(squad: Squad, guard: Guard): Result {
     if (killed === turrets.length) break
   }
 
-  const lostUnits = squad.units.length - countUnits(sim, 1, kind)
+  const survivors = unitsOf(sim, 1)
   const result: Result = {
     breach,
-    lostUnits,
-    lost: lostUnits * UNITS[kind].cost,
+    deployed: deployed.length,
+    cost,
+    lostUnits: deployed.length - survivors.length,
+    lost: cost - squadCost(sim, survivors),
     killed,
     spend: guard === 'repair' ? Math.round(spendBefore - creditsOf(sim, DEFENDER)) : 0,
   }
@@ -206,7 +204,6 @@ function assault(squad: Squad, guard: Guard): Result {
 /** Итоги по отрядам: строка таблицы и что из неё следует. */
 interface Outcome {
   squad: Squad
-  cost: number
   bare: Result
   repair: Result
   shield: Result
@@ -215,7 +212,6 @@ interface Outcome {
 function outcomes(): Outcome[] {
   return SQUADS.map((squad) => ({
     squad,
-    cost: squad.units.reduce((sum, type) => sum + UNITS[type].cost, 0),
     bare: assault(squad, 'bare'),
     repair: assault(squad, 'repair'),
     shield: assault(squad, 'shield'),
@@ -223,13 +219,13 @@ function outcomes(): Outcome[] {
 }
 
 /** Строка таблицы по одному штурму. */
-function row(squad: Squad, cost: number, result: Result, guard: Guard): (string | number)[] {
+function row(squad: Squad, result: Result, guard: Guard): (string | number)[] {
   const withRepair = guard === 'repair'
   return [
     guard === 'bare' ? squad.name : `${squad.name} /${withRepair ? 'ремонт' : 'щит'}`,
-    cost,
+    result.cost,
     result.breach ? clock(result.breach) : '—',
-    `${result.lostUnits}/${squad.units.length}`,
+    `${result.lostUnits}/${result.deployed}`,
     result.lost,
     withRepair ? result.spend : '—',
     `${result.killed}/3`,
@@ -243,9 +239,9 @@ export function runSiege() {
   const all = outcomes()
   const rows: (string | number)[][] = []
   for (const item of all) {
-    rows.push(row(item.squad, item.cost, item.bare, 'bare'))
-    rows.push(row(item.squad, item.cost, item.repair, 'repair'))
-    rows.push(row(item.squad, item.cost, item.shield, 'shield'))
+    rows.push(row(item.squad, item.bare, 'bare'))
+    rows.push(row(item.squad, item.repair, 'repair'))
+    rows.push(row(item.squad, item.shield, 'shield'))
   }
   printTable(['отряд', 'цена', 'стена', 'потери', 'потери кр', 'ремонт', 'турелей'], rows, 20, 9)
   console.log('  стена — когда пробили кольцо; потери — юнитов и кредитов у атакующего;')

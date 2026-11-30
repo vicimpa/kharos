@@ -1,14 +1,26 @@
-import { tilesAround } from '@kharos/sim-ts/tileRings'
-import type { Entity } from '@kharos/ecs'
-import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
-import { BUILDINGS, Building, Owner, Position, Site, TICKS_PER_SECOND, canPlace, createSim, isWalkable, type BuildingType, type DepositSpot, type Sim } from '@kharos/sim-ts'
-import { placeBuilding } from '@kharos/sim-ts/buildings'
+import { DEFAULT_WORLD_SIZE } from '@kharos/sim/settings'
+import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
+import { tilesAround } from '@kharos/sim/tileRings'
+import type { Entity } from '@kharos/engine/ecs'
+import { BUILDINGS, Building, Owner, Position, Site, TICKS_PER_SECOND, UNITS, Unit, canPlace, createSim, isWalkable, type BuildingType, type DepositSpot, type Sim } from '@kharos/sim'
+import { placeBuilding } from '@kharos/sim/buildings'
 
 export const TICK = 1 / TICKS_PER_SECOND
 
 /** Мир харнесса: карта по умолчанию — та же, на которой играют. */
-export const options = { generator: DEFAULT_SETTINGS.generator, size: DEFAULT_SETTINGS.world.size }
+export const options = { generator: DEFAULT_CONFIG, size: DEFAULT_WORLD_SIZE }
 export const newSim = (): Sim => createSim(options)
+
+/** Участники боя в порядке обхода мира, в том числе в отрядах смешанного состава. */
+export function unitsOf(sim: Sim, player: number) {
+  const units: Entity[] = []
+  for (const [entity, , owner] of sim.world.query(Unit, Owner)) if (owner.player === player) units.push(entity)
+  return units
+}
+
+export function squadCost(sim: Sim, units: readonly Entity[]) {
+  return units.reduce((sum, entity) => sum + UNITS[sim.world.get(entity, Unit)!.type].cost, 0)
+}
 
 /** Прокручивает симуляцию на time секунд. */
 export function seconds(sim: Sim, time: number) {

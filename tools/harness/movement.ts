@@ -12,18 +12,17 @@
  *   crossing  — разношёрстная армия идёт через карту 512×512 по диагонали на нескольких картах: доезжают ли все
  *               и не стоит ли кто-то с приказом вечно. Долгий: около минуты.
  */
-import type { Entity } from '@kharos/ecs'
-import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
-import { Terrain, isCliffFoot, terrainAt } from '@kharos/shared/terrain'
+import type { Entity } from '@kharos/engine/ecs'
+import { DEFAULT_CONFIG, Terrain, isCliffFoot, terrainAt } from '@kharos/engine/terrain'
 import {
   BUILDINGS, Health, Path, Position, Repair, Shot, TRAINING_PLAYER, Unit, createSim, driveBattle, spawnBattle,
   type BuildingType, type Sim, type UnitType,
-} from '@kharos/sim-ts'
-import { orderAttack } from '@kharos/sim-ts/combat'
-import { orderBuild } from '@kharos/sim-ts/construction'
-import { searchedTiles } from '@kharos/sim-ts/path'
-import { setStance } from '@kharos/sim-ts/tactics'
-import { freeTilesNear, isWalkable, openSpawn, orderGroupMove, spawnStartingUnits, spawnUnit, terrainSpeed } from '@kharos/sim-ts/units'
+} from '@kharos/sim'
+import { orderAttack } from '@kharos/sim/combat'
+import { orderBuild } from '@kharos/sim/construction'
+import { searchedTiles } from '@kharos/sim/path'
+import { setStance } from '@kharos/sim/tactics'
+import { freeTilesNear, isWalkable, openSpawn, orderGroupMove, spawnStartingUnits, spawnUnit, terrainSpeed } from '@kharos/sim/units'
 import { printTable, round } from './report'
 import { TICK, newSim, options, seconds } from './scenario'
 
@@ -350,7 +349,7 @@ const CROSSING_LIMIT = 20
 
 /** Переход через карту 512×512 по диагонали на одной карте; seed — зерно карты, undefined — по умолчанию. */
 function cross(seed: number | undefined) {
-  const generator = seed === undefined ? DEFAULT_SETTINGS.generator : { ...DEFAULT_SETTINGS.generator, seed }
+  const generator = seed === undefined ? DEFAULT_CONFIG : { ...DEFAULT_CONFIG, seed }
   const sim = createSim({ generator, size: 512 })
   const { bounds } = sim
   const total = CROSSING_ARMY.reduce((sum, [, count]) => sum + count, 0)

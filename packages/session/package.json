@@ -1,0 +1,25 @@
+{
+  "name": "@kharos/session",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "exports": {
+    "./host": "./src/host/host.ts",
+    "./local": "./src/host/local.ts",
+    "./tokenBucket": "./src/tokenBucket.ts",
+    "./replica": "./src/replica/replica.ts",
+    "./protocol": "./src/protocol.ts",
+    "./codec": "./src/codec.ts",
+    "./wire": "./src/wire.ts",
+    "./chatCommands": "./src/chatCommands.ts",
+    "./save": "./src/save.ts"
+  },
+  "dependencies": {
+    "@kharos/engine": "workspace:*",
+    "@kharos/i18n": "workspace:*",
+    "@kharos/sim": "workspace:*"
+  }
+}

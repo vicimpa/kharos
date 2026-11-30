@@ -1,10 +1,10 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { ServerWebSocket } from 'bun'
-import { NoStartingSite, type Host, type Peer } from '@kharos/host'
-import { clientAddress, createGate, type ConnectLimits } from '@kharos/host/limits'
+import { NoStartingSite, type Host, type Peer } from '@kharos/session/host'
+import { clientAddress, createGate, type ConnectLimits } from './limits'
 import { hostText } from '@kharos/i18n/messages'
 import { textOf } from '@kharos/i18n/catalog'
-import { PROTOCOL_VERSION, type ServerMessage } from '@kharos/protocol'
+import { PROTOCOL_VERSION, type ServerMessage } from '@kharos/session/protocol'
 import type { Certificate } from './tls'
 
 interface SocketData {
@@ -25,12 +25,12 @@ function refuse(socket: ServerWebSocket<SocketData>, cause: string, message: Ref
 
 const digest = (text: string) => createHash('sha256').update(text).digest()
 
-export function createListener(host: Host, port: number, limits: ConnectLimits, password: string, isStopping: () => boolean) {
+export function createListener(host: Host, port: number, limits: ConnectLimits, password: string, isStopping: () => boolean, hostname?: string) {
   const gate = createGate(limits)
   const expectedPassword = password ? digest(password) : undefined
 
   return (certificate?: Certificate) => Bun.serve<SocketData>({
-    port,
+    port, hostname,
     tls: certificate,
     fetch(request, server) {
       if (isStopping()) return new Response('Kharos: сервер останавливается\n', { status: 503 })

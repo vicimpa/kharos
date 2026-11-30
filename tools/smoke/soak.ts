@@ -1,14 +1,14 @@
 // Полчаса локальной экономики со случайными приказами и тремя загрузками KHRS.
 // Повтор при другой частоте кадров должен дать тот же снимок сущностей и тот же баланс.
+import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
-import { decodeSave, encodeSave } from '@kharos/protocol/save'
-import { Building, CORE, Inventory, Owner, Position, Unit, createSim, creditsOf, spawnSandbox } from '@kharos/sim-ts'
+import { decodeSave, encodeSave } from '@kharos/session/save'
+import { Building, CORE, Inventory, Owner, Position, Unit, createSim, creditsOf, spawnSandbox } from '@kharos/sim'
 
 const seconds = 30 * 60
 async function exercise(fps: number) {
-  let sim = createSim({ generator: DEFAULT_SETTINGS.generator, size: 512 })
+  let sim = createSim({ generator: DEFAULT_CONFIG, size: 512 })
   assert.ok(spawnSandbox(sim, 1))
   let seed = 177
   const next = (max: number) => {

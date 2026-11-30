@@ -11,7 +11,7 @@
   "scripts": {
     "dev": "vite apps/web",
     "server": "bun apps/server/main.ts",
-    "typecheck": "bun run --filter '*' typecheck && tsc -p tools",
+    "typecheck": "bun run --filter '*' typecheck && tsc -p tests && tsc -p tools",
     "check:boundaries": "bun tools/checkBoundaries.ts",
     "check": "bun run check:boundaries && bun run typecheck",
     "build": "bun run check && vite build apps/web",
@@ -22,18 +22,15 @@
     "test:browser": "node tools/smoke/gameplay.mjs"
   },
   "devDependencies": {
+    "@kharos/engine": "workspace:*",
+    "@kharos/i18n": "workspace:*",
+    "@kharos/server": "workspace:*",
+    "@kharos/session": "workspace:*",
+    "@kharos/sim": "workspace:*",
+    "@kharos/web": "workspace:*",
     "@types/bun": "^1.4.2",
     "playwright-core": "1.64.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.2"
-  },
-  "dependencies": {
-    "@kharos/ecs": "*",
-    "@kharos/data": "*",
-    "@kharos/shared": "*",
-    "@kharos/sim-ts": "*",
-    "@kharos/protocol": "*",
-    "@kharos/host": "*",
-    "@kharos/client": "*"
   }
 }

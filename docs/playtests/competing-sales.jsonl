@@ -1,0 +1,12 @@
+{"op":"command","command":{"type":"build","building":"spaceport","x":-48,"y":-34,"builders":[56,57]},"ticks":1200}
+{"op":"inspect","id":15}
+{"op":"command","command":{"type":"sell","port":20,"resource":"fuel","amount":30}}
+{"op":"command","command":{"type":"sell","port":73,"resource":"fuel","amount":30}}
+{"op":"wait","ticks":2400}
+{"op":"inspect","id":15}
+{"op":"inspect","id":20}
+{"op":"inspect","id":73}
+{"op":"command","command":{"type":"closeSale","port":20}}
+{"op":"command","command":{"type":"closeSale","port":73},"ticks":500}
+{"op":"inspect","id":20}
+{"op":"inspect","id":73}

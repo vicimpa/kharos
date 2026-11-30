@@ -10,25 +10,22 @@
  * дроп ничей, его увозит любой грузовик, и для нападающего это добыча, — и сколько отряд теряет, если цель
  * стережёт одна турель с полным боезапасом. Набег окупается, когда ущерб и добыча больше потерь.
  */
-import type { Entity } from '@kharos/ecs'
+import type { Entity } from '@kharos/engine/ecs'
 import {
-  BUILDINGS, BUILD_RATE, Building, Drop, Inventory, Owner, Position, RESOURCE_SPECS, UNITS, Unit, WARES, amountOf, isPipe, networkOf, connectAll,
+  BUILDINGS, BUILD_RATE, Building, Drop, Inventory, RESOURCE_SPECS, UNITS, WARES, amountOf, isPipe, networkOf, connectAll,
   spawnBattle, type BuildingType, type Sim, type UnitType,
-} from '@kharos/sim-ts'
-import { placeBuilding } from '@kharos/sim-ts/buildings'
-import { depositIn } from '@kharos/sim-ts'
+} from '@kharos/sim'
+import { placeBuilding } from '@kharos/sim/buildings'
+import { depositIn } from '@kharos/sim'
 import { clock, printTable, round } from './report'
-import { tilesAround } from '@kharos/sim-ts/tileRings'
-import { centerOf } from '@kharos/sim-ts/inventory'
-import { TICK, newSim, placeNear, placeNearMine, seconds } from './scenario'
+import { tilesAround } from '@kharos/sim/tileRings'
+import { centerOf } from '@kharos/sim/inventory'
+import { TICK, newSim, placeNear, placeNearMine, seconds, squadCost, unitsOf } from './scenario'
 
 /** На сколько тайлов от цели встают атакующие. */
 const GAP = 12
 /** Сколько секунд отводится набегу. */
 const LIMIT = 120
-/** Как часто атакующим напоминают цель, в секундах. */
-const ORDERS_EVERY = 0.25
-const ORDERS_TICKS = Math.round(ORDERS_EVERY / TICK)
 /** Разгон линии и окно замера её потока, в секундах. */
 const WARMUP = 60
 const WINDOW = 60
@@ -113,13 +110,6 @@ function lootValue(sim: Sim) {
   return value
 }
 
-/** Живые юниты игрока. */
-function unitsOf(sim: Sim, player: number) {
-  const units: Entity[] = []
-  for (const [entity, , owner] of sim.world.query(Unit, Owner)) if (owner.player === player) units.push(entity)
-  return units
-}
-
 /** Итог одного набега. */
 interface Result {
   /** Поток линии до набега: металла в секунду. */
@@ -143,35 +133,26 @@ function raid(squad: Squad, target: Target, guarded: boolean): Result {
   const flow = (yardMetal(sim, yard) - before) / WINDOW
 
   const aim = target === 'pipe' ? pipe : target === 'mine' ? mine : yard
-  const type = sim.world.get(aim, Building)!.type
-  const place = { ...sim.world.get(aim, Position)! }
   const center = centerOf(sim, aim)
   if (guarded) {
     const turret = placeNear(sim, 'turret', center.x + 2, center.y + 2, DEFENDER)
-    const ammo = turret === undefined ? undefined : sim.world.get(turret, Inventory)
-    if (ammo) ammo.items.ammo = ammo.capacity
+    if (turret === undefined) throw new Error('Не нашлось места под турель у цели набега')
+    const ammo = sim.world.get(turret, Inventory)!
+    ammo.items.ammo = ammo.capacity
   }
   spawnBattle(sim, 1, Math.round(center.x), Math.round(center.y), squad.units, [], GAP)
-  const cost = (units: Entity[]) => units.reduce((sum, entity) => sum + UNITS[sim.world.get(entity, Unit)!.type].cost, 0)
-  const sent = cost(unitsOf(sim, 1))
-  const standing = () => {
-    for (const [entity, building, position] of sim.world.query(Building, Position)) {
-      if (building.type === type && position.x === place.x && position.y === place.y) return entity
-    }
-    return undefined
-  }
+  const units = unitsOf(sim, 1)
+  const sent = squadCost(sim, units)
+  sim.send(1, { type: 'attack', units, target: aim })
   let downAt = 0
-  for (let tick = 0; tick < Math.round(LIMIT / TICK) && !downAt; tick++) {
-    if (tick % ORDERS_TICKS === 0) {
-      const units = unitsOf(sim, 1)
-      const alive = standing()
-      if (!units.length || alive === undefined) break
-      sim.send(1, { type: 'attack', units, target: alive })
-    }
+  for (let tick = 0; tick < Math.round(LIMIT / TICK) && units.some(unit => sim.world.alive(unit)); tick++) {
     sim.advance(TICK)
-    if (standing() === undefined) downAt = (tick + 1) * TICK
+    if (!sim.world.alive(aim)) {
+      downAt = (tick + 1) * TICK
+      break
+    }
   }
-  const lost = sent - cost(unitsOf(sim, 1))
+  const lost = sent - squadCost(sim, unitsOf(sim, 1))
   const loot = lootValue(sim)
   // Двор снесли — мерить поток негде: линия без хранилища стоит.
   let after = 0

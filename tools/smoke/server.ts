@@ -7,10 +7,10 @@
 import { spawn } from 'node:child_process'
 import { mkdirSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
-import type { Entity } from '@kharos/ecs'
-import { Owner, Position, Unit } from '@kharos/sim-ts/components'
-import { decodeServer, PROTOCOL_VERSION } from '@kharos/protocol'
-import { createReplica, type Replica } from '@kharos/client/net/replica'
+import type { Entity } from '@kharos/engine/ecs'
+import { Owner, Position, Unit } from '@kharos/sim/components'
+import { decodeServer, PROTOCOL_VERSION } from '@kharos/session/protocol'
+import { createReplica, type Replica } from '@kharos/session/replica'
 
 const [command, ...args] = process.argv.slice(2)
 if (!command) throw new Error('bun tools/smoke/server.ts <команда сервера...>')

@@ -1,0 +1,13 @@
+{
+  "name": "@kharos/engine",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "exports": {
+    "./ecs": "./src/ecs/index.ts",
+    "./terrain": "./src/terrain/index.ts"
+  }
+}

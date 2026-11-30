@@ -4,8 +4,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { decodeServer, PROTOCOL_VERSION, type ServerMessage } from '@kharos/protocol'
-import { decodeSave } from '@kharos/protocol/save'
+import { decodeServer, PROTOCOL_VERSION, type ServerMessage } from '@kharos/session/protocol'
+import { decodeSave } from '@kharos/session/save'
 
 const dir = mkdtempSync(join(tmpdir(), 'kharos-server-smoke-'))
 const settings = join(dir, 'settings.json')

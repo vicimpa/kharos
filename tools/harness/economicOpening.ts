@@ -1,13 +1,13 @@
-import type { Entity } from '@kharos/ecs'
+import type { Entity } from '@kharos/engine/ecs'
 import {
   TICKS_PER_SECOND, BUILDINGS, Builds, Building, Owner, REWARDS, Site, TRUCK_CAPACITY, Trade, UNITS, Unit,
   canBuild, canPlace, canSell, creditsOf, depositIn, freeCredits, hasResearch, isTrigger, topicsBefore, networkOf,
   pipeRoute, Position, rewardsOf, stockOf, type Topic, type BuildingType, type DepositSpot, type Sim,
   type UnitType,
-} from '@kharos/sim-ts'
-import { spawnStartingUnits } from '@kharos/sim-ts/units'
+} from '@kharos/sim'
+import { spawnStartingUnits } from '@kharos/sim/units'
 import { clock, printTable, round } from './report'
-import { tilesAround } from '@kharos/sim-ts/tileRings'
+import { tilesAround } from '@kharos/sim/tileRings'
 import { TICK, countBuildings, newSim, rectOf, rectsApart, spotNear } from './scenario'
 
 /** Состояние разгона: что уже построено и кто свободен. */

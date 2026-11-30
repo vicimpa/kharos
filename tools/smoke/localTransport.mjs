@@ -31,8 +31,8 @@ try {
     const result = await bounded(page.evaluate(async ({ root, mode }) => {
       if (mode !== 'shared') window.SharedWorker = undefined
       if (mode === 'inProcess') window.Worker = undefined
-      const { openLocalTransport } = await import(`/@fs${root}/packages/host/src/port.ts`)
-      const { DEFAULT_SETTINGS: defaults } = await import(`/@fs${root}/packages/shared/src/settings.ts`)
+      const { openLocalTransport } = await import(`/@fs${root}/apps/web/net/port.ts`)
+      const { DEFAULT_SETTINGS: defaults } = await import(`/@fs${root}/apps/web/settings.ts`)
       const slot = 'transport-' + crypto.randomUUID()
       const active = new Set()
       const nativeSet = window.setInterval.bind(window)
@@ -77,11 +77,11 @@ try {
     await page.route(url + '/transport', route => route.fulfill({ contentType: 'text/html', body: '<title>Kharos</title>' }))
     await page.goto(url + '/transport')
     const credits = await bounded(page.evaluate(async root => {
-      const { connectLocal } = await import(`/@fs${root}/packages/client/src/net/connect.ts`)
-      const { createSlot, storeSave, loadSave } = await import(`/@fs${root}/packages/client/src/game/storage.ts`)
-      const { DEFAULT_SETTINGS } = await import(`/@fs${root}/packages/shared/src/settings.ts`)
-      const { createSim } = await import(`/@fs${root}/packages/sim-ts/src/sim.ts`)
-      const { addCredits, creditsOf } = await import(`/@fs${root}/packages/sim-ts/src/economy.ts`)
+      const { connectLocal } = await import(`/@fs${root}/apps/web/net/connect.ts`)
+      const { createSlot, storeSave, loadSave } = await import(`/@fs${root}/apps/web/game/storage.ts`)
+      const { DEFAULT_SETTINGS } = await import(`/@fs${root}/apps/web/settings.ts`)
+      const { createSim } = await import(`/@fs${root}/packages/sim/src/sim.ts`)
+      const { addCredits, creditsOf } = await import(`/@fs${root}/packages/sim/src/economy.ts`)
       let port
       window.SharedWorker = class extends SharedWorker {
         constructor(...args) { super(...args); port = this.port }
@@ -133,10 +133,10 @@ try {
     await page.goto(url + '/transport')
     if (mode === 'timeout') await page.clock.install()
     const waiting = page.evaluate(async ({ root, mode }) => {
-      const { connectLocal } = await import(`/@fs${root}/packages/client/src/net/connect.ts`)
-      const { DEFAULT_SETTINGS } = await import(`/@fs${root}/packages/shared/src/settings.ts`)
-      const { loadLang } = await import(`/@fs${root}/packages/i18n/src/index.ts`)
-      await loadLang('ru')
+      const { connectLocal } = await import(`/@fs${root}/apps/web/net/connect.ts`)
+      const { DEFAULT_SETTINGS } = await import(`/@fs${root}/apps/web/settings.ts`)
+      const { loadCatalog } = await import(`/@fs${root}/packages/i18n/src/index.ts`)
+      await loadCatalog('ru')
       let worker
       const script = mode === 'sharedFailure' || mode === 'failure' ? 'failure' : 'silent'
       if (mode === 'sharedFailure') {

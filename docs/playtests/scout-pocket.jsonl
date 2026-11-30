@@ -1,0 +1,9 @@
+{"op":"command","command":{"type":"deploy","unit":2},"ticks":180}
+{"op":"command","command":{"type":"produce","producer":11,"unit":"builder"},"ticks":180}
+{"op":"command","command":{"type":"build","building":"generator","x":-40,"y":-3,"builders":[13]},"ticks":400}
+{"op":"command","command":{"type":"build","building":"matter","x":-40,"y":-5,"builders":[13]},"ticks":400}
+{"op":"command","command":{"type":"move","units":[6],"x":-65,"y":-5},"ticks":500}
+{"op":"inspect","id":6}
+{"op":"command","command":{"type":"demolish","building":15,"builders":[13]},"ticks":350}
+{"op":"command","command":{"type":"move","units":[6],"x":-65,"y":-5},"ticks":500}
+{"op":"inspect","id":6}

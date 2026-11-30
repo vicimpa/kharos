@@ -14,14 +14,14 @@
 import {
   TICKS_PER_SECOND, ASSEMBLE_RATE, BUILDINGS, DEPOSIT_KINDS, Inventory, MAX_LEVEL, PRODUCT_SPECS, REFINE_RATIO, RESOURCE_SPECS, TOPICS, amountOf, connectAll, createSim,
   cycleSeconds, depositIn, levelGain, priceOf, tierOf, upgradeCost, type BuildingType, type DepositSpot, type Sim, type Topic,
-} from '@kharos/sim-ts'
-import { setWorking } from '@kharos/sim-ts/assembly'
-import { put } from '@kharos/sim-ts/inventory'
-import { DEPOSIT_CELL, reserveLeft } from '@kharos/sim-ts/deposits'
-import { placeBuilding } from '@kharos/sim-ts/buildings'
-import { DEFAULT_RULES, SESSION_RULES, type Rules } from '@kharos/data/rules'
+} from '@kharos/sim'
+import { setWorking } from '@kharos/sim/assembly'
+import { put } from '@kharos/sim/inventory'
+import { DEPOSIT_CELL, reserveLeft } from '@kharos/sim/deposits'
+import { placeBuilding } from '@kharos/sim/buildings'
+import { DEFAULT_RULES, SESSION_RULES, type Rules } from '@kharos/sim/rules'
 import { printTable, round } from './report'
-import { tilesAround } from '@kharos/sim-ts/tileRings'
+import { tilesAround } from '@kharos/sim/tileRings'
 import { TICK, newSim, options, placeNearMine } from './scenario'
 
 /** Харита на один компонент и кремния на единицу харита — по рецепту цеха. */

@@ -2,6 +2,8 @@
 
 ## Ветка `new-version`
 
+В `packages` находятся четыре библиотеки — `engine`, `sim`, `session` и `i18n`. Платформенный код живёт в `apps/web` и `apps/server`, сквозные тесты — в `tests`.
+
 Страница запускается из `apps/web`, выделенный сервер из `apps/server`. Локальная партия в воркере и сервер используют один хост. Фактические владельцы данных и порядок изменения подсистем описаны в [правилах пакетов](packages/AGENTS.md) и [карте архитектуры](.audit/refactoring/ARCHITECTURE.md).
 
 Из корня запускайте `bun install --frozen-lockfile`, `bun test`, `bun run build`. Сборка включает `bun run check:boundaries` и типизацию приложений, пакетов, тестов и инструментов. Для интерфейса после сборки выполните `bun run test:browser` в headless Chromium. Прогон читает готовый `apps/web/dist`, поэтому пересборку начинайте после его окончания либо укажите отдельный каталог сборки через `KHAROS_WEB_ROOT`.

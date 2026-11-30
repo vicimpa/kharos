@@ -6,10 +6,10 @@
  * сущность, см. Host.sending. Бюджет — как у сервера; 0 мс на тик — без бюджета, для сравнения.
  * bun tools/melee.ts [K] [N] [секунд] [мс на тик] [КБ/с игроку]
  */
-import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
-import { DEFAULT_SEND_RATE, createHost } from '@kharos/host'
-import { createSim, Owner, Unit } from '@kharos/sim-ts'
-import { spawnUnit } from '@kharos/sim-ts/units'
+import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
+import { DEFAULT_SEND_RATE, createHost } from '@kharos/session/host'
+import { createSim, Owner, Unit } from '@kharos/sim'
+import { spawnUnit } from '@kharos/sim/units'
 
 const armies = Number(process.argv[2] ?? 10)
 const n = Number(process.argv[3] ?? 1000)
@@ -19,7 +19,7 @@ const rate = Number(process.argv[6] ?? DEFAULT_SEND_RATE)
 const SPACING = 1.2
 
 // Защита новичка не дала бы армиям стрелять.
-const sim = createSim({ generator: DEFAULT_SETTINGS.generator, size: 1024, rules: { techTree: false, protection: 0 } })
+const sim = createSim({ generator: DEFAULT_CONFIG, size: 1024, rules: { techTree: false, protection: 0 } })
 const TICK = sim.time.step
 const host = createHost(sim, undefined, undefined, { budget: { ms, bytes: ms === Infinity ? undefined : rate * 1024 } })
 let bytes = 0

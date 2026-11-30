@@ -20,9 +20,9 @@ try {
     const page = await context.newPage()
     await page.goto(url)
     const slot = await page.evaluate(async ({ root, id }) => {
-      const storage = await import(`/@fs${root}/packages/client/src/game/storage.ts`)
-      const { openLocalTransport } = await import(`/@fs${root}/packages/host/src/port.ts`)
-      const { DEFAULT_SETTINGS } = await import(`/@fs${root}/packages/shared/src/settings.ts`)
+      const storage = await import(`/@fs${root}/apps/web/game/storage.ts`)
+      const { openLocalTransport } = await import(`/@fs${root}/apps/web/net/port.ts`)
+      const { DEFAULT_SETTINGS } = await import(`/@fs${root}/packages/sim/src/settings.ts`)
       const slot = id || storage.createSlot('Общий слот', 96, 7).id
       const save = await storage.loadSave(slot)
       function waitForReply() {
@@ -138,7 +138,7 @@ try {
   await assert.rejects(other.evaluate(() => window.saveProbe.load()))
   await reopened.reload()
   await reopened.evaluate(async ({ root, slot }) => {
-    const { deleteSave, listSaves } = await import(`/@fs${root}/packages/client/src/game/storage.ts`)
+    const { deleteSave, listSaves } = await import(`/@fs${root}/apps/web/game/storage.ts`)
     if (!listSaves().find(item => item.id === slot)?.deleting) throw new Error('Потерян маркер удаления')
     await deleteSave(slot)
   }, { root: resolve('.'), slot })

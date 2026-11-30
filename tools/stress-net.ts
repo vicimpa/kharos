@@ -3,15 +3,15 @@
  * Печатает время тика хоста вместе с рассылкой и сколько байт в секунду уходит игроку. Туман выключен: игрок видит всё.
  * bun tools/stress-net.ts [N] [игроков]
  */
-import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
-import { createHost } from '@kharos/host'
-import { createSim, Unit, Owner } from '@kharos/sim-ts'
+import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
+import { createHost } from '@kharos/session/host'
+import { createSim, Unit, Owner } from '@kharos/sim'
 import { marchOpposingArmies } from './harness/opposingArmies'
 
 const n = Number(process.argv[2] ?? 1000)
 /** Сколько игроков подключено; армии — у первых двух, остальные смотрят. */
 const players = Number(process.argv[3] ?? 2)
-const sim = createSim({ generator: DEFAULT_SETTINGS.generator, size: 1024, rules: { techTree: false, protection: 0 }, fog: false })
+const sim = createSim({ generator: DEFAULT_CONFIG, size: 1024, rules: { techTree: false, protection: 0 }, fog: false })
 const host = createHost(sim)
 let bytes = 0
 host.join((text) => (bytes += Buffer.byteLength(text)))

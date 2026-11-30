@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
-import { decodeSave, readJson } from '@kharos/protocol/save'
+import { decodeSave, readJson } from '@kharos/session/save'
 
 const dir = await mkdtemp(join(tmpdir(), 'kharos-file-'))
 const file = join(dir, 'world.kharos')
-const source = Buffer.from(await readFile('packages/tests/fixtures/legacy-v22.b64', 'utf8'), 'base64')
+const source = Buffer.from(await readFile('tests/fixtures/legacy-v22.b64', 'utf8'), 'base64')
 const original = await decodeSave(source)
 const http = await createServer({ root: 'apps/web', server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' })
 let browser, server

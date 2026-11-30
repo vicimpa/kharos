@@ -1,6 +1,6 @@
 {
   "//": "Инструменты запускаются под Bun и входят в корневую проверку типов.",
-  "extends": "../packages/tsconfig/bun.json",
+  "extends": "../config/ts/bun.json",
   "include": [
     "."
   ]

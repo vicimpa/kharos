@@ -1,11 +1,12 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { DEFAULT_CONFIG, type GeneratorConfig } from '@kharos/shared/terrain'
-import { DEFAULT_LIMITS, type ConnectLimits } from '@kharos/host/limits'
+import { DEFAULT_CONFIG, type GeneratorConfig } from '@kharos/engine/terrain'
+import { DEFAULT_LIMITS, type ConnectLimits } from './limits'
 import type { Lang } from '@kharos/i18n/catalog'
-import { DEFAULT_SEND_RATE } from '@kharos/host'
-import { DEFAULT_PORT } from '@kharos/protocol'
-import { SESSION_RULES, type Rules } from '@kharos/data/rules'
-import { DEFAULT_WEATHER, type WeatherOptions } from '@kharos/sim-ts/weather'
+import { DEFAULT_SEND_RATE } from '@kharos/session/host'
+import { DEFAULT_PORT } from '@kharos/session/protocol'
+import { DEFAULT_WORLD_SIZE } from '@kharos/sim/settings'
+import { SESSION_RULES, type Rules } from '@kharos/sim/rules'
+import { DEFAULT_WEATHER, type WeatherOptions } from '@kharos/sim/weather'
 import { DEFAULT_TLS, type TlsSettings } from './tls'
 
 /** Настройки сервера из settings.json. */
@@ -17,7 +18,7 @@ export interface ServerSettings {
   password: string
   /** Пароль режима администратора, /admin в чате; пустой — режима нет. */
   admin: string
-  /** Файл сохранения мира, двоичный, см. packages/protocol/src/save.ts. */
+  /** Файл сохранения мира, двоичный, см. packages/session/src/save.ts. */
   save: string
   /**
    * Сторона карты в тайлах. Как и generator, fog и weather, действует только на новый мир. Меньше 1024 при правилах
@@ -36,7 +37,7 @@ export interface ServerSettings {
   limits: ConnectLimits
   /**
    * Сколько КБ в секунду сервер шлёт одному игроку: в большом бою то, что не влезло, приходит реже — сначала то, что
-   * у игрока на экране, см. рассылку в packages/host/src/host.ts. Ноль снимает ограничение.
+   * у игрока на экране, см. рассылку в packages/session/src/host/host.ts. Ноль снимает ограничение.
    */
   sendRate: number
 }
@@ -48,7 +49,7 @@ export const defaultSettings = (): ServerSettings => ({
   password: '',
   admin: '',
   save: 'save.kharos',
-  size: 1024,
+  size: DEFAULT_WORLD_SIZE,
   fog: true,
   generator: { ...DEFAULT_CONFIG, seed: Math.floor(Math.random() * 2 ** 31) },
   weather: { ...DEFAULT_WEATHER },

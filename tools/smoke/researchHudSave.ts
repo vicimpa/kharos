@@ -1,9 +1,9 @@
-import { encodeSave } from '@kharos/protocol/save'
-import { DEFAULT_CONFIG } from '@kharos/shared/terrain'
-import { Player, createSim, topicsBefore } from '@kharos/sim-ts'
-import { placeBuilding } from '@kharos/sim-ts/buildings'
-import { addPlayer } from '@kharos/sim-ts/editor'
-import { playerEntity } from '@kharos/sim-ts/topics'
+import { encodeSave } from '@kharos/session/save'
+import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
+import { Player, createSim, topicsBefore } from '@kharos/sim'
+import { placeBuilding } from '@kharos/sim/buildings'
+import { addPlayer } from '@kharos/sim/editor'
+import { playerEntity } from '@kharos/sim/topics'
 
 // Без лаборатории готовность остаётся на 26%, пока браузер меняет ширину окна.
 const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 96 })

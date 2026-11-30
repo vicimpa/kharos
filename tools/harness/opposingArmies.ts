@@ -1,5 +1,5 @@
-import type { Sim } from '@kharos/sim-ts'
-import { spawnUnit } from '@kharos/sim-ts/units'
+import type { Sim } from '@kharos/sim'
+import { spawnUnit } from '@kharos/sim/units'
 
 /** Одна сцена для сравнения стоимости тика в симуляции, на хосте и в разных средах JS. */
 export function marchOpposingArmies(sim: Sim, count: number, gap = 120) {

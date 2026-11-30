@@ -1,0 +1,6 @@
+{
+  "extends": "../../config/ts/bun.json",
+  "include": [
+    "src"
+  ]
+}

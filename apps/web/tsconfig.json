@@ -1,6 +1,6 @@
 {
-  "extends": "../../packages/tsconfig/dom.json",
+  "extends": "../../config/ts/dom.json",
   "include": [
-    "main.ts"
+    "."
   ]
 }

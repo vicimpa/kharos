@@ -1,0 +1,6 @@
+{
+  "extends": "../../config/ts/base.json",
+  "include": [
+    "src"
+  ]
+}

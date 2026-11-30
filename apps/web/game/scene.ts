@@ -1,0 +1,133 @@
+import type { Alerts } from './alerts'
+import type { Replica } from '@kharos/session/replica'
+import type { Entity } from '@kharos/engine/ecs'
+import type { MapSettings } from '../settings'
+import { weatherAt, type BuildingType, type Command, type DepositKind, type DigKind, type Good, type PaveKind, type Sim, type Weather } from '@kharos/sim'
+import { Camera, type Point } from './camera'
+
+/** Прямоугольник в тайлах, заданный двумя противоположными углами. */
+export interface Box {
+  fromX: number
+  fromY: number
+  toX: number
+  toY: number
+}
+
+/** Рамка выделения, которую тянут: углы и кого она выберет, если отпустить сейчас. */
+export interface SelectionBox extends Box {
+  hits: Entity[]
+}
+
+/** Ручной приказ грузовикам, который игрок набирает: 'source' — откуда взять; иначе — что и откуда везти; null — ничего. */
+export type CarryPick = 'source' | { from: number; resource: Good; amount: number } | null
+
+/** Приказ, для которого ещё нужна точка на карте. У маршрута важен порядок остановок. */
+export type Targeting =
+  | { type: 'place'; building: BuildingType }
+  | { type: 'pave'; tool: PaveTool; from: Point | null }
+  | { type: 'route' | 'serve'; buildings: Entity[] }
+  | { type: 'carry'; pick: NonNullable<CarryPick> }
+  | { type: 'patrol' }
+  | { type: 'aim'; silo: Entity }
+  | { type: 'deploy'; unit: Entity }
+
+/**
+ * Состояние клиента, общее для проходов отрисовки и управления.
+ * Сама игра живёт в sim; клиент её только читает, а меняет — командами через sim.send().
+ */
+export interface Scene {
+  /** Симуляция. Заменяется целиком, когда мир начинается заново, — не сохраняй ссылку, читай каждый кадр. */
+  sim: Sim & Partial<Pick<Replica, 'generation' | 'chat' | 'commands' | 'admin' | 'editor' | 'players' | 'views'>>
+  /** Номер игрока, за которого играет этот клиент. */
+  player: number
+  /** Отклик текущего матча на действия игрока. */
+  feedback?: {
+    command(player: number, command: Command): void
+    denied(): void
+  }
+  /** Уведомления игрока; у витрины их нет. */
+  alerts?: Alerts
+  camera: Camera
+  /** Настройки мира: генератор, размер, отрисовка. */
+  settings: MapSettings
+  /** Выбранные юниты. Это состояние клиента: симуляция о выделении не знает. */
+  selection: Set<Entity>
+  /**
+   * Группы по цифрам 1–9 и 0: Ctrl+цифра или кнопка «Группа» в сетке команд запоминает выделенных, цифра или кнопка
+   * группы над нижней панелью выбирает их. Юнит может быть в нескольких группах. Тоже состояние клиента.
+   */
+  groups: Map<string, Entity[]>
+  /** Рамка выделения, пока игрок тянет её мышью. */
+  selectionBox: SelectionBox | null
+  targeting: Targeting | null
+  /** Здание, по которому открыто окно приказа выбранным грузовикам (правый щелчок); null — окна нет. */
+  truckMenu: Entity | null
+  /** Показывать ли сетку тайлов. */
+  grid: boolean
+  /** Границы зон строительства видны и без выбора места, пока зажат Alt. */
+  zonesHeld: boolean
+  touch: boolean
+  touchQueue: boolean
+  touchZones: boolean
+  touchPing: boolean
+  /** То же — пока курсор стоит на кнопке здания в меню стройки, в том числе недоступной. */
+  zonesHover: boolean
+  /** Пометки редактора рамками: выбранные месторождения, кисть карты. В отличие от рамки выделения, камеру у края не двигают. */
+  marks?: Box[]
+  /** Призрак месторождения под указателем в редакторе: какое встанет по щелчку; blocked — встать ему там нельзя. */
+  depositGhost?: { x: number; y: number; kind: DepositKind; blocked: boolean } | null
+  /** Редактор сохранений: левая кнопка — его инструмент, а не выделение и приказы. Нет — обычная игра. */
+  edit?: SceneEdit
+  /** Погода в этом кадре: её считает симуляция по времени мира, игра обновляет каждый кадр. */
+  weather: Weather
+}
+
+/** Состояние клиента для мира sim: ничего не выбрано, никаких режимов. */
+export function createScene(sim: Scene['sim'], player: number, settings: MapSettings, camera = new Camera()): Scene {
+  return {
+    sim,
+    player,
+    camera,
+    settings,
+    selection: new Set(),
+    groups: new Map(),
+    selectionBox: null,
+    targeting: null,
+    truckMenu: null,
+    grid: false,
+    zonesHeld: false,
+    touch: false,
+    touchQueue: false,
+    touchZones: false,
+    touchPing: false,
+    zonesHover: false,
+    weather: weatherAt(sim.options, sim.time.elapsed),
+  }
+}
+
+/** Один путь отправки для панели, клавиатуры и действий над картой, включая игрока, выбранного в редакторе. */
+export function sendCommand(scene: Scene, command: Command) {
+  scene.feedback?.command(scene.player, command)
+  scene.sim.send(scene.player, command)
+}
+
+/** Новый приказ с выбором цели заменяет весь предыдущий незавершённый приказ. */
+export function setTargeting(scene: Scene, targeting: Targeting | null) {
+  scene.targeting = targeting
+  scene.truckMenu = null
+  scene.touchPing = false
+}
+
+/** Инструмент редактора на холсте: нажатие, протяжка и отпускание левой кнопки, указатель — каждый кадр. Точки — в тайлах. */
+export interface SceneEdit {
+  press(point: { x: number; y: number }, phase: 'down' | 'drag' | 'up', shift: boolean): void
+  /** Протяжку бросили, ничего не отдав: окно потеряло фокус, вкладка скрылась, протяжку прервал браузер или нажат Esc. */
+  cancel(): void
+  /** Щелчок правой кнопкой без протяжки. */
+  secondary(point: { x: number; y: number }): void
+  hover(tile: { x: number; y: number } | null): void
+}
+
+/** Инструмент протяжки: покрытие, его снятие, наземная труба, пара колодцев или стена. */
+export type PaveTool = PaveKind | DigKind | 'remove' | 'pipe' | 'well' | 'wall' | 'gate'
+

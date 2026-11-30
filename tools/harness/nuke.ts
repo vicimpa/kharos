@@ -9,15 +9,15 @@
  *
  * Раздел отвечает на вопрос: окупается ли удар и хватает ли одного перехватчика.
  */
-import type { Entity } from '@kharos/ecs'
+import type { Entity } from '@kharos/engine/ecs'
 import {
   BUILDINGS, BUILDING_TYPES, Building, Health, Interceptor, Missile, Owner, PRODUCT_SPECS, RESOURCE_SPECS, Silo, UNITS, Unit, buildingHp, canPlace, createSim, entriesOf,
   type Amounts, type BuildingType, type Good, type Sim,
-} from '@kharos/sim-ts'
-import { placeBuilding } from '@kharos/sim-ts/buildings'
-import { addCredits } from '@kharos/sim-ts/economy'
-import { connectAll } from '@kharos/sim-ts/piping'
-import { spawnSandbox } from '@kharos/sim-ts/sandbox'
+} from '@kharos/sim'
+import { placeBuilding } from '@kharos/sim/buildings'
+import { addCredits } from '@kharos/sim/economy'
+import { connectAll } from '@kharos/sim/piping'
+import { spawnSandbox } from '@kharos/sim/sandbox'
 import { printTable, round } from './report'
 import { options, placeNear, seconds, until } from './scenario'
 

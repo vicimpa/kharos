@@ -4,13 +4,13 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 
 const modules = await Bun.build({
-  entrypoints: ['packages/client/src/gui/ui.ts', 'packages/client/src/gui/bar.ts'],
+  entrypoints: ['apps/web/gui/ui.ts', 'apps/web/gui/bar.ts'],
   target: 'browser', format: 'esm',
 })
 if (!modules.success) throw new AggregateError(modules.logs, 'Не удалось собрать виджет')
 const assets = new Map()
 for (const module of modules.outputs) assets.set(module.path.split('/').pop(), await module.text())
-const style = await Bun.file('packages/client/src/style.css').text()
+const style = await Bun.file('apps/web/style.css').text()
 const browser = await chromium.launch({ executablePath: process.env.CHROME })
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })

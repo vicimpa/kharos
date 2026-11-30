@@ -1,6 +1,6 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
-import type { HostSave } from '@kharos/host'
-import { decodeSave, encodeSave, extraSections, jsonSection, readJson, type Sections } from '@kharos/protocol/save'
+import type { HostSave } from '@kharos/session/host'
+import { decodeSave, encodeSave, extraSections, jsonSection, readJson, type Sections } from '@kharos/session/save'
 
 /** Записи одного мира выполняются по порядку. Ошибку получает вызывающий, следующая запись может повториться. */
 export function createWorldWriter(path: string, extras?: Sections) {

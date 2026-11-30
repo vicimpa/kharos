@@ -11,18 +11,18 @@
  *
  * Раздел отвечает на главный вопрос стабилизации: сколько линий добычи кормит одну производственную.
  */
-import { productSpec } from '@kharos/sim-ts/resources'
-import type { Entity } from '@kharos/ecs'
+import { productSpec } from '@kharos/sim/resources'
+import type { Entity } from '@kharos/engine/ecs'
 import {
   TICKS_PER_SECOND, BUILDINGS, BUILDING_TYPES, DEPOSIT_KINDS, DEPOSIT_TYPES, Inventory, PRODUCTS, PRODUCT_SPECS,
   REFINE_RATE, RESOURCE_SPECS, TRUCK_CAPACITY, TURRETS, Trade, WEAPONS, amountOf, buildingSpec, canSell, creditsOf,
   cycleSeconds, recipeOf, depositIn, economyOf, entriesOf, isProduct, stockOf, totalOf, unitSpec, type Amounts,
   type Resource, type Sim, type TurretSpec, type WeaponSpec,
-} from '@kharos/sim-ts'
-import { placeBuilding } from '@kharos/sim-ts/buildings'
-import { connectAll } from '@kharos/sim-ts/piping'
+} from '@kharos/sim'
+import { placeBuilding } from '@kharos/sim/buildings'
+import { connectAll } from '@kharos/sim/piping'
 import { clock, printTable, round } from './report'
-import { tilesAround } from '@kharos/sim-ts/tileRings'
+import { tilesAround } from '@kharos/sim/tileRings'
 import { TICK, countBuildings, newSim, placeNearMine } from './scenario'
 import { printOpening } from './economicOpening'
 

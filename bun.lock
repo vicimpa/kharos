@@ -4,16 +4,13 @@
   "workspaces": {
     "": {
       "name": "kharos",
-      "dependencies": {
-        "@kharos/client": "*",
-        "@kharos/data": "*",
-        "@kharos/ecs": "*",
-        "@kharos/host": "*",
-        "@kharos/protocol": "*",
-        "@kharos/shared": "*",
-        "@kharos/sim-ts": "*",
-      },
       "devDependencies": {
+        "@kharos/engine": "workspace:*",
+        "@kharos/i18n": "workspace:*",
+        "@kharos/server": "workspace:*",
+        "@kharos/session": "workspace:*",
+        "@kharos/sim": "workspace:*",
+        "@kharos/web": "workspace:*",
         "@types/bun": "^1.4.2",
         "playwright-core": "1.64.1",
         "typescript": "^7.0.2",
@@ -24,12 +21,10 @@
       "name": "@kharos/server",
       "version": "0.1.0",
       "dependencies": {
-        "@kharos/data": "*",
-        "@kharos/host": "*",
-        "@kharos/i18n": "*",
-        "@kharos/protocol": "*",
-        "@kharos/shared": "*",
-        "@kharos/sim-ts": "*",
+        "@kharos/engine": "workspace:*",
+        "@kharos/i18n": "workspace:*",
+        "@kharos/session": "workspace:*",
+        "@kharos/sim": "workspace:*",
         "acme-client": "^5.4.0",
       },
     },
@@ -37,118 +32,47 @@
       "name": "@kharos/web",
       "version": "0.1.0",
       "dependencies": {
-        "@kharos/client": "workspace:*",
+        "@kharos/engine": "workspace:*",
+        "@kharos/i18n": "workspace:*",
+        "@kharos/session": "workspace:*",
+        "@kharos/sim": "workspace:*",
       },
     },
-    "packages/base": {
-      "name": "@kharos/base",
+    "packages/engine": {
+      "name": "@kharos/engine",
       "version": "0.1.0",
-    },
-    "packages/client": {
-      "name": "@kharos/client",
-      "version": "0.1.0",
-      "dependencies": {
-        "@kharos/ecs": "*",
-        "@kharos/host": "*",
-        "@kharos/i18n": "*",
-        "@kharos/protocol": "*",
-        "@kharos/shared": "*",
-        "@kharos/sim-ts": "*",
-      },
-    },
-    "packages/data": {
-      "name": "@kharos/data",
-      "version": "0.1.0",
-    },
-    "packages/ecs": {
-      "name": "@kharos/ecs",
-      "version": "0.1.0",
-    },
-    "packages/host": {
-      "name": "@kharos/host",
-      "version": "0.1.0",
-      "dependencies": {
-        "@kharos/ecs": "*",
-        "@kharos/i18n": "*",
-        "@kharos/protocol": "*",
-        "@kharos/shared": "*",
-        "@kharos/sim-ts": "*",
-      },
     },
     "packages/i18n": {
       "name": "@kharos/i18n",
       "version": "0.1.0",
     },
-    "packages/protocol": {
-      "name": "@kharos/protocol",
+    "packages/session": {
+      "name": "@kharos/session",
       "version": "0.1.0",
       "dependencies": {
-        "@kharos/ecs": "*",
-        "@kharos/i18n": "*",
-        "@kharos/sim-ts": "*",
+        "@kharos/engine": "workspace:*",
+        "@kharos/i18n": "workspace:*",
+        "@kharos/sim": "workspace:*",
       },
     },
-    "packages/shared": {
-      "name": "@kharos/shared",
+    "packages/sim": {
+      "name": "@kharos/sim",
       "version": "0.1.0",
       "dependencies": {
-        "@kharos/data": "*",
+        "@kharos/engine": "workspace:*",
       },
-    },
-    "packages/sim-ts": {
-      "name": "@kharos/sim-ts",
-      "version": "0.1.0",
-      "dependencies": {
-        "@kharos/base": "*",
-        "@kharos/data": "*",
-        "@kharos/ecs": "*",
-        "@kharos/shared": "*",
-      },
-    },
-    "packages/tests": {
-      "name": "@kharos/tests",
-      "version": "0.1.0",
-      "dependencies": {
-        "@kharos/base": "*",
-        "@kharos/client": "*",
-        "@kharos/ecs": "*",
-        "@kharos/host": "*",
-        "@kharos/i18n": "*",
-        "@kharos/protocol": "*",
-        "@kharos/server": "*",
-        "@kharos/shared": "*",
-        "@kharos/sim-ts": "*",
-      },
-    },
-    "packages/tsconfig": {
-      "name": "@kharos/tsconfig",
-      "version": "0.1.0",
     },
   },
   "packages": {
-    "@kharos/base": ["@kharos/base@workspace:packages/base"],
-
-    "@kharos/client": ["@kharos/client@workspace:packages/client"],
-
-    "@kharos/data": ["@kharos/data@workspace:packages/data"],
-
-    "@kharos/ecs": ["@kharos/ecs@workspace:packages/ecs"],
-
-    "@kharos/host": ["@kharos/host@workspace:packages/host"],
+    "@kharos/engine": ["@kharos/engine@workspace:packages/engine"],
 
     "@kharos/i18n": ["@kharos/i18n@workspace:packages/i18n"],
 
-    "@kharos/protocol": ["@kharos/protocol@workspace:packages/protocol"],
-
     "@kharos/server": ["@kharos/server@workspace:apps/server"],
 
-    "@kharos/shared": ["@kharos/shared@workspace:packages/shared"],
+    "@kharos/session": ["@kharos/session@workspace:packages/session"],
 
-    "@kharos/sim-ts": ["@kharos/sim-ts@workspace:packages/sim-ts"],
-
-    "@kharos/tests": ["@kharos/tests@workspace:packages/tests"],
-
-    "@kharos/tsconfig": ["@kharos/tsconfig@workspace:packages/tsconfig"],
+    "@kharos/sim": ["@kharos/sim@workspace:packages/sim"],
 
     "@kharos/web": ["@kharos/web@workspace:apps/web"],
 

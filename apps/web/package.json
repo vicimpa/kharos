@@ -6,7 +6,13 @@
   "scripts": {
     "typecheck": "tsc -p ."
   },
+  "exports": {
+    "./*": "./*.ts"
+  },
   "dependencies": {
-    "@kharos/client": "*"
+    "@kharos/engine": "workspace:*",
+    "@kharos/i18n": "workspace:*",
+    "@kharos/session": "workspace:*",
+    "@kharos/sim": "workspace:*"
   }
 }

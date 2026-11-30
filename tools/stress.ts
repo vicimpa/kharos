@@ -2,14 +2,14 @@
  * Нагрузка: две армии по N юнитов сходятся в бою. Печатает время тика с приказом и обычного тика.
  * bun run stress [N] [расстояние]
  */
-import { DEFAULT_SETTINGS } from '@kharos/shared/settings'
-import { createSim, Path, Position, Unit, Owner } from '@kharos/sim-ts'
+import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
+import { createSim, Path, Position, Unit, Owner } from '@kharos/sim'
 import { marchOpposingArmies } from './harness/opposingArmies'
 
 const n = Number(process.argv[2] ?? 500)
 /** Расстояние между армиями в тайлах. */
 const gap = Number(process.argv[3] ?? 120)
-const sim = createSim({ generator: DEFAULT_SETTINGS.generator, size: 1024, rules: { techTree: false } })
+const sim = createSim({ generator: DEFAULT_CONFIG, size: 1024, rules: { techTree: false } })
 marchOpposingArmies(sim, n, gap)
 
 const t0 = performance.now()

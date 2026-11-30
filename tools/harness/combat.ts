@@ -9,8 +9,8 @@
 import {
   UNITS, UNIT_TYPES, WEAPONS, createSim, driveBattle, isFighter, spawnBattle, unitSpec, Unit, Owner,
   type TurretSpec, type UnitType, type WeaponSpec, type WeaponType,
-} from '@kharos/sim-ts'
-import { turretSpec } from '@kharos/sim-ts/turrets'
+} from '@kharos/sim'
+import { turretSpec } from '@kharos/sim/turrets'
 import { pad, printTable, round } from './report'
 import { arena, options } from './scenario'
 
