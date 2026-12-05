@@ -22,7 +22,7 @@ try {
     const slot = await page.evaluate(async ({ root, id }) => {
       const storage = await import(`/@fs${root}/apps/web/game/storage.ts`)
       const { openLocalTransport } = await import(`/@fs${root}/apps/web/net/port.ts`)
-      const { DEFAULT_SETTINGS } = await import(`/@fs${root}/packages/sim/src/settings.ts`)
+      const { DEFAULT_SETTINGS } = await import(`/@fs${root}/apps/web/settings.ts`)
       const slot = id || storage.createSlot('Общий слот', 96, 7).id
       const save = await storage.loadSave(slot)
       function waitForReply() {

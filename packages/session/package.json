@@ -7,15 +7,15 @@
     "typecheck": "tsc -p ."
   },
   "exports": {
-    "./host": "./src/host/host.ts",
+    "./host": "./src/host/index.ts",
     "./local": "./src/host/local.ts",
     "./tokenBucket": "./src/tokenBucket.ts",
-    "./replica": "./src/replica/replica.ts",
+    "./replica": "./src/replica/index.ts",
     "./protocol": "./src/protocol.ts",
     "./codec": "./src/codec.ts",
     "./wire": "./src/wire.ts",
-    "./chatCommands": "./src/chatCommands.ts",
-    "./save": "./src/save.ts"
+    "./chatCommands": "./src/commands/complete.ts",
+    "./save": "./src/save/index.ts"
   },
   "dependencies": {
     "@kharos/engine": "workspace:*",

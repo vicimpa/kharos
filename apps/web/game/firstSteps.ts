@@ -1,21 +1,13 @@
 import type { Entity } from '@kharos/engine/ecs'
-import { BUILDINGS, Building, CORE, DEPOSIT_CELL, DEPOSIT_SIZE, Owner, Position, Site, Unit, depositAt, depositsIn, hasResearch, missingBuildings, rewardsOf, type BuildingType, type DepositKind, type Sim, type Topic, type UnitType } from '@kharos/sim'
-import { isReady } from '@kharos/sim/buildings'
-import { knowsDeposit } from '@kharos/sim/deposits'
-import { knownReserve } from '@kharos/sim/depositView'
+import type { GameView } from '@kharos/sim'
+import { BUILDINGS, type BuildingType, CORE, isReady, missingBuildings } from '@kharos/sim/base'
+import { Building, Owner, Position, Site, Unit } from '@kharos/sim/components'
+import { type Topic, hasResearch, rewardsOf } from '@kharos/sim/economy'
+import { DEPOSIT_CELL, DEPOSIT_SIZE, type DepositKind, depositAt, depositsIn, knowsDeposit } from '@kharos/sim/terrain'
+import type { UnitType } from '@kharos/sim/units'
+import { knownReserve } from '@kharos/sim/vision'
 
-/**
- * Первые шаги новичка вместо туториала: список с галочками по настоящей цепочке экономики. Шаг отмечается сам, по миру,
- * а не по сценарию: есть готовое здание, открыта тема, получена награда. Поэтому переделка зданий ломает только
- * тексты, а не обучение. Цепочка: MCV разворачивается в главное здание, оно выпускает строителя; электростанция даёт
- * энергию, генератор материи — первый доход; шахта ставится на металлическую руду, грузовик возит её руду в лабораторию
- * (здания вплотную связывает только одинаковые, а трубы — после плавки), лаборатория исследует плавку; тогда
- * открывается плавильня, металл из неё нужно куда-то складывать — иначе она забьётся и встанет; первый металл открывает
- * космопорт, а продажа — главный доход.
- *
- * У шага есть место на карте (stepTarget): где его делать — месторождение металла, шахта, рядом с которой ставить,
- * космопорт, который продаёт. Кнопка «Показать» ведёт туда камеру, а на карте оно обведено.
- */
+/** Шаг связывает подсказку и подсветку действия с состоянием партии. */
 export interface StepSpec {
   key: StepKey
   /** Что подсветить в сетке, пока шаг текущий: кнопку здания (и её раздел), заказ юнита или разворот MCV. */
@@ -28,7 +20,7 @@ export interface StepSpec {
   sell?: true
 }
 
-export type StepKey = 'deploy' | 'builder' | 'generator' | 'matter' | 'mine' | 'truck' | 'lab' | 'metalOre' | 'smelter' | 'metalYard' | 'spaceport' | 'sale'
+type StepKey = 'deploy' | 'builder' | 'generator' | 'matter' | 'mine' | 'truck' | 'lab' | 'metalOre' | 'smelter' | 'metalYard' | 'spaceport' | 'sale'
 
 export const STEPS: readonly StepSpec[] = [
   { key: 'deploy', deploy: true },
@@ -46,7 +38,7 @@ export const STEPS: readonly StepSpec[] = [
 ]
 
 /** Есть ли у игрока свой юнит этого вида. */
-function hasUnit(sim: Sim, player: number, type: UnitType) {
+function hasUnit(sim: GameView, player: number, type: UnitType) {
   for (const [, unit, owner] of sim.world.query(Unit, Owner)) if (unit.type === type && owner.player === player) return true
   return false
 }
@@ -55,7 +47,7 @@ function hasUnit(sim: Sim, player: number, type: UnitType) {
  * Какие шаги пройдены, по шагу. Пройденный дальше отмечает и все до него: строитель мог погибнуть, а главное здание —
  * свернуться в MCV, но новичку уже не надо учиться их заказывать и разворачивать.
  */
-export function stepsDone(sim: Sim, player: number): boolean[] {
+export function stepsDone(sim: GameView, player: number): boolean[] {
   const rewards = rewardsOf(sim, player)
   const built = (type: BuildingType) => missingBuildings(sim, player, [type]).length === 0
   const met: Record<StepKey, boolean> = {
@@ -67,10 +59,8 @@ export function stepsDone(sim: Sim, player: number): boolean[] {
     mine: minesOn(sim, player, 'metal').length > 0,
     // Грузовик возит руду с шахты в лабораторию: вплотную связаны только одинаковые здания, а трубы — после плавки.
     truck: hasUnit(sim, player, 'truck'),
-    // Научный метод открывается, когда достроена лаборатория. Без дерева технологий темы открыты все — шаги о них
-    // пройдены сразу.
-    lab: built('lab') || hasResearch(sim, player, 'science'),
-    metalOre: hasResearch(sim, player, 'metalOre'),
+    lab: sim.rules.techTree && (built('lab') || hasResearch(sim, player, 'science')),
+    metalOre: sim.rules.techTree && hasResearch(sim, player, 'metalOre'),
     // Торговля открывается первым готовым ресурсом — значит, плавильня уже поработала.
     smelter: built('smelter') || (sim.rules.techTree && hasResearch(sim, player, 'trade')),
     metalYard: rewards.includes('metalYard') || built('metalYard'),
@@ -79,11 +69,13 @@ export function stepsDone(sim: Sim, player: number): boolean[] {
   }
   const done = STEPS.map(({ key }) => met[key])
   for (let i = done.length - 2; i >= 0; i--) done[i] ||= done[i + 1]
-  return done
+  // Пропуск исследования не означает, что добыча уже налажена.
+  if (sim.rules.techTree) return done
+  return STEPS.map(({ key }, i) => done[i] || key === 'lab' || key === 'metalOre')
 }
 
 /** Готовые шахты игрока на месторождениях этого вида. */
-function minesOn(sim: Sim, player: number, kind: DepositKind): Entity[] {
+function minesOn(sim: GameView, player: number, kind: DepositKind): Entity[] {
   const found: Entity[] = []
   for (const [entity, building, position] of sim.world.query(Building, Position)) {
     if (building.type === 'mine' && isReady(sim, player, entity) && depositAt(sim, position.x, position.y)?.kind === kind) found.push(entity)
@@ -92,7 +84,7 @@ function minesOn(sim: Sim, player: number, kind: DepositKind): Entity[] {
 }
 
 /** Своё здание этого вида — готовое или на стройке; undefined — нет. */
-function ownBuilding(sim: Sim, player: number, type: BuildingType): Entity | undefined {
+function ownBuilding(sim: GameView, player: number, type: BuildingType): Entity | undefined {
   let site: Entity | undefined
   for (const [entity, building, owner] of sim.world.query(Building, Owner)) {
     if (building.type !== type || owner.player !== player) continue
@@ -111,14 +103,14 @@ export interface StepTarget {
 }
 
 /** Основание здания как цель. */
-function footprint(sim: Sim, entity: Entity | undefined): StepTarget | undefined {
+function footprint(sim: GameView, entity: Entity | undefined): StepTarget | undefined {
   const position = entity === undefined ? undefined : sim.world.get(entity, Position)
   const type = entity === undefined ? undefined : sim.world.get(entity, Building)?.type
   return position && type !== undefined ? { x: position.x, y: position.y, width: BUILDINGS[type].width, height: BUILDINGS[type].height } : undefined
 }
 
 /** Свой юнит этого вида как цель: тайл под ним. */
-function unitTarget(sim: Sim, player: number, type: UnitType): StepTarget | undefined {
+function unitTarget(sim: GameView, player: number, type: UnitType): StepTarget | undefined {
   for (const [, unit, owner, position] of sim.world.query(Unit, Owner, Position)) {
     if (unit.type === type && owner.player === player) return { x: Math.floor(position.x) - 1, y: Math.floor(position.y) - 1, width: 3, height: 3 }
   }
@@ -129,7 +121,7 @@ function unitTarget(sim: Sim, player: number, type: UnitType): StepTarget | unde
 const DEPOSIT_SEARCH = 80
 
 /** Ближайшее к базе известное игроку свободное месторождение этого вида, где ещё есть руда. */
-function nearestDeposit(sim: Sim, player: number, kind: DepositKind, from: { x: number; y: number }): StepTarget | undefined {
+function nearestDeposit(sim: GameView, player: number, kind: DepositKind, from: { x: number; y: number }): StepTarget | undefined {
   let best: StepTarget | undefined
   let bestDistance = Infinity
   const reach = Math.ceil(DEPOSIT_SEARCH / DEPOSIT_CELL)
@@ -155,7 +147,7 @@ function nearestDeposit(sim: Sim, player: number, kind: DepositKind, from: { x: 
  * грузовики), плавильня — склад металла, склад — космопорт, космопорт — продавать. undefined — показать нечего:
  * исследование, или нужное ещё не найдено.
  */
-export function stepTarget(sim: Sim, player: number, key: StepKey): StepTarget | undefined {
+export function stepTarget(sim: GameView, player: number, key: StepKey): StepTarget | undefined {
   const core = footprint(sim, ownBuilding(sim, player, CORE))
   const metalMine = () => footprint(sim, minesOn(sim, player, 'metal')[0])
   switch (key) {

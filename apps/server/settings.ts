@@ -1,16 +1,16 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { DEFAULT_CONFIG, type GeneratorConfig } from '@kharos/engine/terrain'
 import { DEFAULT_LIMITS, type ConnectLimits } from './limits'
-import type { Lang } from '@kharos/i18n/catalog'
+import { isLang, type Lang } from '@kharos/i18n/catalog'
 import { DEFAULT_SEND_RATE } from '@kharos/session/host'
 import { DEFAULT_PORT } from '@kharos/session/protocol'
+import { type Rules, SESSION_RULES } from '@kharos/sim/rules'
 import { DEFAULT_WORLD_SIZE } from '@kharos/sim/settings'
-import { SESSION_RULES, type Rules } from '@kharos/sim/rules'
-import { DEFAULT_WEATHER, type WeatherOptions } from '@kharos/sim/weather'
+import { DEFAULT_WEATHER, type WeatherOptions } from '@kharos/sim/terrain'
 import { DEFAULT_TLS, type TlsSettings } from './tls'
 
 /** Настройки сервера из settings.json. */
-export interface ServerSettings {
+interface ServerSettings {
   port: number
   /** Язык самого сервера: ответы в его консоли, «Игрок N» и подпись /say. Сообщения в чате каждый игрок читает на своём. */
   lang: Lang
@@ -18,12 +18,9 @@ export interface ServerSettings {
   password: string
   /** Пароль режима администратора, /admin в чате; пустой — режима нет. */
   admin: string
-  /** Файл сохранения мира, двоичный, см. packages/session/src/save.ts. */
+  /** Файл сохранения мира, двоичный, см. packages/session/src/save/index.ts. */
   save: string
-  /**
-   * Сторона карты в тайлах. Как и generator, fog и weather, действует только на новый мир. Меньше 1024 при правилах
-   * сессии брать не стоит: на 256 харита не хватает на одно дерево исследований.
-   */
+  /** Сторона новой карты в тайлах. Обеспеченность ресурсами проверяет `bun run balance research`. */
   size: number
   /** Туман войны. */
   fog: boolean
@@ -37,7 +34,7 @@ export interface ServerSettings {
   limits: ConnectLimits
   /**
    * Сколько КБ в секунду сервер шлёт одному игроку: в большом бою то, что не влезло, приходит реже — сначала то, что
-   * у игрока на экране, см. рассылку в packages/session/src/host/host.ts. Ноль снимает ограничение.
+   * у игрока на экране, см. рассылку в packages/session/src/host/index.ts. Ноль снимает ограничение.
    */
   sendRate: number
 }
@@ -59,6 +56,15 @@ export const defaultSettings = (): ServerSettings => ({
   sendRate: DEFAULT_SEND_RATE,
 })
 
+function validNumber(name: string, value: number) {
+  if (!Number.isFinite(value)) return false
+  if (name === 'port') return Number.isInteger(value) && value >= 0 && value <= 65535
+  if (name === 'size') return Number.isSafeInteger(value) && value > 0
+  if (name.startsWith('limits.')) return Number.isSafeInteger(value) && value >= 0
+  if (name === 'sendRate') return value >= 0
+  return true
+}
+
 /**
  * Накладывает прочитанное из файла на значения по умолчанию. Берёт только известные ключи того же типа, что
  * и по умолчанию; про остальное пишет в warnings, чтобы опечатка не пропала молча.
@@ -72,13 +78,11 @@ export function mergeSettings(defaults: ServerSettings, source: unknown, warning
     const result = { ...base } as Record<string, unknown>
     for (const [key, item] of Object.entries(value)) {
       const name = path ? `${path}.${key}` : key
-      if (!(key in base)) warnings.push(`${name}: неизвестный параметр`)
-      // Списки в настройках — строк.
-      else if (Array.isArray(result[key])) {
-        if (Array.isArray(item) && item.every((entry) => typeof entry === 'string')) result[key] = item
-        else warnings.push(`${name}: ожидался список строк`)
-      } else if (typeof result[key] === 'object') result[key] = merge(result[key] as object, item, name)
-      else if (typeof item !== typeof result[key] || (typeof item === 'number' && !Number.isFinite(item))) warnings.push(`${name}: ожидалось ${typeof result[key]}`)
+      if (!Object.hasOwn(base, key)) warnings.push(`${name}: неизвестный параметр`)
+      else if (name === 'lang' && !isLang(item)) warnings.push('lang: неизвестный язык')
+      else if (typeof item === 'number' && !validNumber(name, item)) warnings.push(`${name}: недопустимое число`)
+      else if (typeof result[key] === 'object') result[key] = merge(result[key] as object, item, name)
+      else if (typeof item !== typeof result[key]) warnings.push(`${name}: ожидалось ${typeof result[key]}`)
       else result[key] = item
     }
     return result as T

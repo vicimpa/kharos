@@ -5,7 +5,7 @@ import type { MountSpec, TurretType } from './turrets'
 import type { UnitType } from './units'
 import type { Topic } from './research'
 
-/** Что симуляция знает о виде здания. Как оно выглядит, знает клиент: см. game/buildings/buildingArt.ts. */
+/** Что симуляция знает о виде здания. Как оно выглядит, знает клиент: см. render/buildings/art.ts. */
 export interface BuildingSpec<RequiredBuilding extends string = BuildingType> {
   /** Сколько тайлов здание занимает на земле. */
   width: number
@@ -25,7 +25,7 @@ export interface BuildingSpec<RequiredBuilding extends string = BuildingType> {
   hp?: number
   /** Турели на здании: каждая — отдельная прикреплённая сущность, см. turrets.ts. */
   mounts?: readonly MountSpec[]
-  /** Сколько тайлов от центра видит готовое здание; без поля — на BUILDING_SIGHT от края. См. vision.ts. */
+  /** Сколько тайлов от центра видит готовое здание; без поля — на BUILDING_SIGHT от края. См. vision/sources.ts. */
   sight?: number
   /** Ворота: открыты, пока рядом нет чужих, см. gates.ts. */
   gate?: boolean
@@ -77,7 +77,7 @@ export interface BuildingSpec<RequiredBuilding extends string = BuildingType> {
   rearms?: boolean
   /**
    * Станция запроса: держит у себя то, что заказал игрок (Wanted), — грузовики и трубы довозят недостающее, лишнее
-   * увозят в хранилища. Отдаёт запас нуждам своей сети, как хранилище, но не другим станциям. См. logistics.ts.
+   * увозят в хранилища. Отдаёт запас нуждам своей сети, как хранилище, но не другим станциям. См. logistics/dispatch.ts.
    */
   requester?: boolean
   /** Через это здание продают ресурсы: грузовики свозят их сюда из хранилищ его зоны, см. trade.ts. */
@@ -316,7 +316,7 @@ const definitions = {
     menu: 30,
   },
   lab: {
-    about: 'Лаборатория ведёт исследования: они открывают переработку, цеха, армию и уровни зданий. Нужна с самого начала — до плавильни, — поэтому дешёвая и без материалов; несколько лабораторий исследуют одну тему вместе, быстрее. Склад — под сырьё нынешней темы: его подвозят грузовики и трубы, см. requestsOf в logistics.ts.',
+    about: 'Лаборатория ведёт исследования: они открывают переработку, цеха, армию и уровни зданий. Нужна с самого начала — до плавильни, — поэтому дешёвая и без материалов; несколько лабораторий исследуют одну тему вместе, быстрее. Склад — под сырьё нынешней темы: его подвозят грузовики и трубы, см. requestsOf в logistics/requests.ts.',
     width: 2,
     height: 2,
     cost: 300,

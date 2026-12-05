@@ -32,7 +32,7 @@ export interface Component<T extends object = object> {
 export type ComponentInput<T extends object = object> = Component<T> | ComponentInit<T>
 
 /** Данные компонентов-меток общие: хранить в них нечего. */
-const TAG = Object.freeze({})
+const EMPTY_TAG = Object.freeze({})
 
 let nextId = 0
 
@@ -53,16 +53,16 @@ export function component(key: string, defaults?: object | (() => object), optio
   const tracked = options.tracked ?? false
 
   const create = (init?: object): object => {
-    if (defaults === undefined) return TAG
+    if (defaults === undefined) return EMPTY_TAG
     const data = typeof defaults === 'function' ? Object.assign(defaults(), init) : { ...defaults, ...init }
     return tracked ? Object.freeze(data) : data
   }
 
-  const result: Component = Object.assign((init?: object): ComponentInit => ({ component: result, init }), {
+  const descriptor: Component = Object.assign((init?: object): ComponentInit => ({ component: descriptor, init }), {
     id: nextId++,
     key,
     tracked,
     create,
   })
-  return result
+  return descriptor
 }

@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict'
 import type { Entity } from '@kharos/engine/ecs'
 import { batchLand, DEFAULT_CONFIG, setTile, Terrain } from '@kharos/engine/terrain'
+import { type GameView, createSim } from '@kharos/sim'
+import { BUILDINGS, type BuildingType, placeBuilding } from '@kharos/sim/base'
+import { ammoOf, isEmpty } from '@kharos/sim/combat'
 import {
-  BUILDINGS, Building, Ghost, Health, Inventory, Mark, Orders, Owner, Path, Position, Producer, Tactics, Unit,
-  allied, ammoOf, createSim, creditsOf, flies, isDefeated, isEmpty, isFighter, spawnStartingUnits, unitSpec,
-  type Amounts, type BuildingType, type Command, type Sim, type UnitType,
-} from '@kharos/sim'
-import { placeBuilding } from '@kharos/sim/buildings'
-import { addCredits } from '@kharos/sim/economy'
-import { spawnUnit } from '@kharos/sim/units'
+  Building, Ghost, Health, Inventory, Mark, Orders, Owner, Path, Position, Producer, Tactics, Unit,
+} from '@kharos/sim/components'
+import { type Amounts, addCredits, creditsOf } from '@kharos/sim/economy'
+import type { PlayerCommand } from '@kharos/sim/orders'
+import { allied, isDefeated } from '@kharos/sim/players'
+import { type UnitType, flies, isFighter, spawnStartingUnits, spawnUnit, unitSpec } from '@kharos/sim/units'
 import { battleStats } from './battleStats'
 import { network, until } from './network'
 
@@ -60,7 +62,7 @@ const match = network(sim, {
 })
 type Client = Awaited<ReturnType<typeof match.join>>
 
-function observed(view: Sim, player: number) {
+function observed(view: GameView, player: number) {
   const result = []
   for (const [id, body, owner, at] of view.world.query(Unit, Owner, Position)) {
     if (owner.player === player && isFighter(body.type)) result.push({ id, type: body.type, x: at.x, y: at.y })
@@ -83,7 +85,7 @@ const orders = names.map((): Record<string, number> => ({}))
 const stats = battleStats(sim, match, names, player => report('поражение', { player }))
 const { advance, defeats, losses, production } = stats
 
-async function send(client: Client, command: Command) {
+async function send(client: Client, command: PlayerCommand) {
   await client.command(command)
   const sent = orders[client.player - 1]
   sent[command.type] = (sent[command.type] ?? 0) + 1

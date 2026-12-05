@@ -1,6 +1,6 @@
 import { DEFAULT_CONFIG, type GeneratorConfig } from '@kharos/engine/terrain'
 import { DEFAULT_RULES, type Rules } from '@kharos/sim/rules'
-import { DEFAULT_BATTLE_CONFIG, DEFAULT_WORLD_SIZE, type BattleConfig } from '@kharos/sim/settings'
+import { type BattleConfig, DEFAULT_BATTLE_CONFIG, DEFAULT_WORLD_SIZE } from '@kharos/sim/settings'
 
 /** Параметры отрисовки: меняют только картинку, мир при этом не перегенерируется. */
 const DEFAULT_RENDER_CONFIG = {

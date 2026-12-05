@@ -1,4 +1,8 @@
-import { BUILDINGS, Building, Ghost, Owner, Path, Position, Producer, Site, creditsOf, flies, isEmpty, isFighter, unitSpec, type UnitType } from '@kharos/sim'
+import { BUILDINGS } from '@kharos/sim/base'
+import { isEmpty } from '@kharos/sim/combat'
+import { Building, Ghost, Owner, Path, Position, Producer, Site } from '@kharos/sim/components'
+import { creditsOf } from '@kharos/sim/economy'
+import { type UnitType, flies, isFighter, unitSpec } from '@kharos/sim/units'
 import type { CampaignBase } from './campaignBase'
 
 type Quota = Partial<Record<UnitType, number>>

@@ -10,7 +10,7 @@ export { TEXELS_PER_TILE } from './tileScale'
  * текселя (земля, свет, погода), выглядит так же, как нарисованное прямо на экране. Издалека, когда тексель мельче
  * closeFrom пикселей экрана, карта совпадает с экраном.
  */
-export interface TexelGrid {
+interface TexelGrid {
   /** Карта в сетке местности; иначе — в пикселях экрана. */
   close: boolean
   width: number

@@ -1,9 +1,9 @@
-import { GUI_PRESS, type GuiPress } from '../gui/ui'
+import { GUI_PRESS, type Press } from '../ui/press'
 import { loadLevel, loadMuted, loadVolume } from './preferences'
-import { MUSIC_REVERB_KEY, soundKey } from './bank'
+import { MUSIC_REVERB_KEY, soundKey } from './bank/samples'
 import { createContext, onAudioGesture } from './context'
-import { soundBuffer } from './loadSounds'
-import { random, type SoundName } from './synth'
+import { soundBuffer } from './bank/load'
+import { random, type SoundName } from './synth/common'
 
 /** Громкость музыки при полной громкости игры. */
 const LEVEL = 0.32
@@ -81,7 +81,7 @@ export function createMenuMusic(): MenuMusic {
     clicks = audio.createGain()
     clicks.gain.value = clickLevel()
     clicks.connect(audio.destination)
-    // Записи уже синтезированы (см. loadSounds.ts).
+    // Записи уже синтезированы (см. bank/load.ts).
     for (const name of ['click', 'hover', 'deny'] as const) buffers.set(name, soundBuffer(soundKey(name, 0)))
 
     const reverb = audio.createConvolver()
@@ -190,7 +190,7 @@ export function createMenuMusic(): MenuMusic {
     play('hover', CLICK_LEVEL, SLIDE_LOW + (SLIDE_HIGH - SLIDE_LOW) * share)
   }
   const gui = (event: Event) => {
-    const { hover, disabled } = (event as CustomEvent<GuiPress>).detail
+    const { hover, disabled } = (event as CustomEvent<Press>).detail
     if (hover) play('hover', HOVER_LEVEL)
     else play(disabled ? 'deny' : 'click', CLICK_LEVEL)
   }

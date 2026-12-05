@@ -1,0 +1,45 @@
+import { RESOURCE_SPECS, type Resource } from '../data/resources'
+import { ORE_SPECS, type Ore } from '../data/ores'
+import { PRODUCT_SPECS, type Product, type ProductSpec } from '../data/products'
+import type { Amounts, Good, Ware } from '../data/cargo'
+
+export { RESOURCE_SPECS, type ResourceSpec, type Resource } from '../data/resources'
+export { PRODUCT_SPECS, stockedFor, type ProductSpec, type Product } from '../data/products'
+export type { Ore } from '../data/ores'
+export type { Amounts, Good, Ware } from '../data/cargo'
+
+export const RESOURCES = Object.keys(RESOURCE_SPECS) as Resource[]
+
+export const ORES = Object.keys(ORE_SPECS) as Ore[]
+
+/** Что выходит из этого вида руды: переработка делает из руды металла металл. */
+export const resourceOf = (ore: Ore): Resource => ORE_SPECS[ore].resource
+
+/** Чем добывают этот ресурс: месторождение металла даёт металлическую руду. */
+export const ORE_OF = Object.fromEntries(ORES.map((ore) => [ORE_SPECS[ore].resource, ore])) as Record<Resource, Ore>
+
+export const PRODUCTS = Object.keys(PRODUCT_SPECS) as Product[]
+export const productSpec = (product: Product): ProductSpec => PRODUCT_SPECS[product]
+
+/** Готовое: ресурсы и изделия. Его хранят хранилища и тратят стройки и производство. */
+export const WARES: Ware[] = [...RESOURCES, ...PRODUCTS]
+
+/** Всё, что лежит на складах, — и руда, и готовое. */
+export const GOODS: Good[] = [...WARES, ...ORES]
+
+/** Руда это или готовое: руду в рецепты не берут, готовое в переработку не кладут. */
+export const isOre = (good: Good): good is Ore => ORES.includes(good as Ore)
+
+/** Изделие ли это: его собирает цех и не продаёт космопорт. */
+export const isProduct = (good: Good): good is Product => PRODUCTS.includes(good as Product)
+
+/** Что лежит в amounts, парами груз — количество, без нулей. */
+export const entriesOf = (amounts: Amounts) =>
+  (Object.entries(amounts) as [Good, number][]).filter(([, amount]) => amount > 0)
+
+/** Сколько всего в amounts, всего груза вместе. */
+export function totalOf(amounts: Amounts) {
+  let total = 0
+  for (const amount of Object.values(amounts)) if (amount > 0) total += amount
+  return total
+}

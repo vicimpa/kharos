@@ -6,6 +6,7 @@ import { preview } from 'vite'
 
 const chosen = new Set(process.argv.slice(2))
 const requireCache = chosen.delete('--require-cache')
+const runAll = chosen.size === 0
 const ui = (page, id) => page.locator(`[data-ui-id="${id}"]`)
 let gate
 function delayAsset(pattern) {
@@ -47,12 +48,17 @@ const server = await preview({
   } }],
 })
 const url = `http://127.0.0.1:${server.httpServer.address().port}`
-const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--enable-unsafe-swiftshader'], ignoreDefaultArgs: ['--disable-back-forward-cache'] })
+// Headless Shell может заново загрузить документ вместо возврата из кэша истории.
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || (requireCache ? chromium.executablePath() : undefined),
+  args: ['--enable-unsafe-swiftshader'],
+  ignoreDefaultArgs: ['--disable-back-forward-cache'],
+})
 const language = /\/en-[\w-]+\.js$/
 const host = /\/local\.worker-[\w-]+\.js$/
 
 async function scenario(name, run) {
-  if (chosen.size && !chosen.has('--' + name)) return
+  if (!runAll && !chosen.delete('--' + name)) return
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'en-US' })
   const errors = []
   const page = await context.newPage()
@@ -291,4 +297,8 @@ try {
       await ui(page, 'menu:new').waitFor()
     })
   }
-} finally { await browser.close(); await server.close() }
+  if (chosen.size) throw new Error('Неизвестные сценарии ' + [...chosen].join(', '))
+} finally {
+  await browser.close()
+  await server.close()
+}

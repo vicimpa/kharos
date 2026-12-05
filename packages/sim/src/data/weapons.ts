@@ -5,7 +5,7 @@ export type Armor = UnitClass | 'building'
 
 /**
  * Чем стреляет оружие. Пуля, ракета и ядро летят и бьют, долетев; лазер, разряд и огонь бьют мгновенно.
- * Как это выглядит, знает клиент: см. game/combatPass.ts.
+ * Как это выглядит, знает клиент: см. render/combat/pass.ts.
  */
 export type ShotKind = 'bullet' | 'shell' | 'rocket' | 'laser' | 'arc' | 'flame'
 

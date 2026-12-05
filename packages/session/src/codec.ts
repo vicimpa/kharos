@@ -8,9 +8,9 @@
  * в 1/FACING радиана).
  */
 
-import type { WeaponType } from '@kharos/sim/weapons'
+import type { WeaponType } from '@kharos/sim/combat'
 import type { Shot } from '@kharos/sim/components'
-import type { Trace } from '@kharos/sim/traces'
+import type { Trace } from '@kharos/sim/terrain'
 import type { SightPatch } from '@kharos/sim/vision'
 import { deflate } from './compression'
 
@@ -35,7 +35,7 @@ const DELTA = 1
 export const LAND = 2
 const HAS_FACING = 1
 /**
- * Самый долгий срок движения, который влезает в запись, в тиках. Хост шлёт сущность не каждый тик, см. host.ts:
+ * Самый долгий срок движения, который влезает в запись, в тиках. Хост шлёт сущность не каждый тик, см. replication/world.ts:
  * клиент ведёт её к новому месту столько тиков, сколько она ждала, а не прыжком за один.
  */
 export const SPAN_MOST = 128

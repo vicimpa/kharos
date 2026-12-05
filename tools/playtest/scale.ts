@@ -4,21 +4,23 @@ import type { Entity } from '@kharos/engine/ecs'
 import { createListener } from '@kharos/server/listener'
 import { createHost } from '@kharos/session/host'
 import { decodeServer, PROTOCOL_VERSION, type ClientMessage } from '@kharos/session/protocol'
-import { Batch, Building, Hauler, Inventory, Path, Unit, createSim } from '@kharos/sim'
-import { placeBuilding, type BuildingType } from '@kharos/sim/buildings'
-import { addDeposit, DEPOSIT_KINDS } from '@kharos/sim/deposits'
+import { createSim } from '@kharos/sim'
+import { type BuildingType, placeBuilding } from '@kharos/sim/base'
+import { Batch, Building, Hauler, Inventory, Path, Unit } from '@kharos/sim/components'
+import { DEPOSIT_KINDS, addDeposit } from '@kharos/sim/terrain'
 import { spawnUnit } from '@kharos/sim/units'
 import { until } from './network'
 import { tickProfile } from './tickProfile'
 
 const args = process.argv.slice(2)
 const sockets = args.includes('--ws')
+const fixedWork = args.includes('--fixed-work')
 const districts = Number(args.find(arg => arg.startsWith('--districts='))?.split('=')[1] ?? 1)
 const [playerCount = '100', tickCount = '360'] = args.filter(arg => !arg.startsWith('--'))
 const players = Number(playerCount)
 const ticks = Number(tickCount)
 if (![players, ticks, districts].every(Number.isSafeInteger) || players < 1 || players > 100 || ticks < 1 || districts < 1 || districts > 3) {
-  throw new Error('bun tools/playtest/scale.ts [игроков 1–100] [тиков] [--ws] [--districts=1–3]')
+  throw new Error('bun tools/playtest/scale.ts [игроков 1–100] [тиков] [--ws] [--districts=1–3] [--fixed-work]')
 }
 const roster = Array.from({ length: players }, (_, i) => i + 1)
 const profile = tickProfile()
@@ -57,7 +59,9 @@ const bases = sites.map(({ player, x, y }) => {
 })
 let bytes = 0
 const token = (player: number) => `test-${player}`
-const host = createHost(sim, undefined, { players: Object.fromEntries(roster.map(player => [token(player), player])), names: {} }, { budget: { bytes: 256 * 1024 } })
+// Для сравнения версий объём рассылки за тик не должен зависеть от скорости симуляции.
+const budget = { bytes: 256 * 1024, ms: fixedWork ? Infinity : undefined }
+const host = createHost(sim, undefined, { players: Object.fromEntries(roster.map(player => [token(player), player])), names: {} }, { budget })
 const listener = sockets ? createListener(host, 0, { connections: 0, connectsPerMinute: 0, newPlayersPerHour: 0 }, '', () => false, '127.0.0.1')() : undefined
 const steps = new Map<number, number>()
 let failure: Error | undefined
@@ -132,7 +136,8 @@ try {
   if (listener) await until('Клиенты не получили последний тик', () =>
     !!failure || (steps.size === players && [...steps.values()].every(tick => tick === sim.time.tick)))
   if (failure) throw failure
-  console.log(JSON.stringify({ transport: sockets ? 'websocket' : 'in-process', players, districts, orders, entities: sim.world.size,
+  const hash = fixedWork ? new Bun.CryptoHasher('sha256').update(JSON.stringify(sim.save().world)).digest('hex') : undefined
+  console.log(JSON.stringify({ hash, transport: sockets ? 'websocket' : 'in-process', players, districts, orders, entities: sim.world.size,
     buildings: sim.world.count(Building), units: sim.world.count(Unit), ...timers, bytes, ...profile.summary() }, null, 2))
 } finally {
   await listener?.stop(true)

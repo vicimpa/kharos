@@ -32,12 +32,12 @@ export const DEFAULT_TLS: TlsSettings = {
   staging: false,
 }
 
-export const TLS_MODES = ['off', 'auto', 'files']
+const TLS_MODES = ['off', 'auto', 'files']
 
 /** Сертификат за сколько дней до конца продлевается. */
 const RENEW_DAYS = 30
 /** Как часто проверяется, не пора ли продлить или перечитать сертификат. */
-export const TLS_CHECK_INTERVAL = 12 * 60 * 60 * 1000
+const TLS_CHECK_INTERVAL = 12 * 60 * 60 * 1000
 
 export interface Certificate {
   cert: string
@@ -64,7 +64,7 @@ async function externalIp(): Promise<string> {
 }
 
 /** Домен для auto: из настроек или по внешнему IP. */
-export const tlsDomain = async (tls: TlsSettings) => tls.domain || sslipName(await externalIp())
+const tlsDomain = async (tls: TlsSettings) => tls.domain || sslipName(await externalIp())
 
 /** Пишет через временный файл, как и сохранение мира. */
 function writeAtomic(path: string, text: string) {
@@ -73,7 +73,7 @@ function writeAtomic(path: string, text: string) {
 }
 
 /** Сертификат из своих файлов (режим files). */
-export function readCertificate(tls: TlsSettings): Certificate {
+function readCertificate(tls: TlsSettings): Certificate {
   if (!tls.cert || !tls.key) throw new Error('tls.mode = files: укажи tls.cert и tls.key')
   return { cert: readFileSync(tls.cert, 'utf8'), key: readFileSync(tls.key, 'utf8') }
 }
@@ -83,7 +83,7 @@ export function readCertificate(tls: TlsSettings): Certificate {
  * больше RENEW_DAYS дней; иначе выпускается новый. Let's Encrypt проверяет домен по HTTP на challengePort:
  * на время проверки там поднимается маленький сервер.
  */
-export async function obtainCertificate(tls: TlsSettings, domain: string, log = console.log): Promise<Certificate> {
+async function obtainCertificate(tls: TlsSettings, domain: string, log = console.log): Promise<Certificate> {
   mkdirSync(tls.dir, { recursive: true })
   const certPath = join(tls.dir, `${domain}.crt`)
   const keyPath = join(tls.dir, `${domain}.key`)

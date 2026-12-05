@@ -1,4 +1,4 @@
-type HostKey = keyof typeof import('./ru.json')['host']
+type HostKey = keyof typeof import('../locales/ru.json')['host']
 
 export type Params = Record<string, string | number>
 export type HostText = readonly [id: string, params?: Params]

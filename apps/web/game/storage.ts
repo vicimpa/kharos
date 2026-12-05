@@ -1,13 +1,14 @@
 import type { SaveRevision } from '@kharos/session/local'
 import type { GeneratorConfig } from '@kharos/engine/terrain'
-import type { SimSave, WeatherOptions } from '@kharos/sim'
+import type { SimSave } from '@kharos/sim'
+import type { WeatherOptions } from '@kharos/sim/terrain'
 import { decodeSave, encodeSave, readJson } from '@kharos/session/save'
 import { t } from '@kharos/i18n'
 
 /**
  * Сохранения локальной игры в браузере. Их несколько, у каждого своё место (слот): список с названиями и
  * временем лежит в localStorage отдельно от самих миров, чтобы меню не разбирало их целиком; миры — двоичными
- * файлами (см. packages/session/src/save.ts) в IndexedDB. Камера помнится для каждого слота.
+ * файлами (см. packages/session/src/save/index.ts) в IndexedDB. Камера помнится для каждого слота.
  */
 export interface SaveSlot {
   id: string
@@ -287,7 +288,7 @@ export async function importSave(file: Uint8Array): Promise<SaveSlot> {
 }
 
 /** Куда смотрела камера: центр экрана в тайлах и масштаб. */
-export interface CameraSave {
+interface CameraSave {
   x: number
   y: number
   zoom: number

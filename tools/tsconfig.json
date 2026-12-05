@@ -3,5 +3,6 @@
   "extends": "../config/ts/bun.json",
   "include": [
     "."
-  ]
+  ],
+  "exclude": ["ecs/assembly.ts"]
 }

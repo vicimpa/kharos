@@ -1,4 +1,4 @@
-import type { Sim, SimHooks } from '@kharos/sim/sim'
+import type { Sim, SimHooks } from '@kharos/sim'
 
 /** Системы тика и стоимость хоста поверх симуляции. Подключается только в замере. */
 export function tickProfile() {

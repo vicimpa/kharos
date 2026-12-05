@@ -10,6 +10,6 @@
     ".": "./src/index.ts",
     "./catalog": "./src/catalog.ts",
     "./messages": "./src/messages.ts",
-    "./*.json": "./src/*.json"
+    "./*.json": "./locales/*.json"
   }
 }

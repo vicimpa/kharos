@@ -1,21 +1,21 @@
 import type { Params, Text } from './messages'
 
 const languages = [
-  { lang: 'ru', name: 'Русский', load: () => import('./ru.json') },
-  { lang: 'en', name: 'English', load: () => import('./en.json') },
-  { lang: 'es', name: 'Español', load: () => import('./es.json') },
-  { lang: 'fr', name: 'Français', load: () => import('./fr.json') },
-  { lang: 'de', name: 'Deutsch', load: () => import('./de.json') },
-  { lang: 'pt', name: 'Português', load: () => import('./pt.json') },
-  { lang: 'uk', name: 'Українська', load: () => import('./uk.json') },
-  { lang: 'uz', name: "O'zbekcha", load: () => import('./uz.json') },
+  { lang: 'ru', name: 'Русский', load: () => import('../locales/ru.json') },
+  { lang: 'en', name: 'English', load: () => import('../locales/en.json') },
+  { lang: 'es', name: 'Español', load: () => import('../locales/es.json') },
+  { lang: 'fr', name: 'Français', load: () => import('../locales/fr.json') },
+  { lang: 'de', name: 'Deutsch', load: () => import('../locales/de.json') },
+  { lang: 'pt', name: 'Português', load: () => import('../locales/pt.json') },
+  { lang: 'uk', name: 'Українська', load: () => import('../locales/uk.json') },
+  { lang: 'uz', name: "O'zbekcha", load: () => import('../locales/uz.json') },
 ] as const
 export type Lang = typeof languages[number]['lang']
 
 /** Названия доступны до загрузки словаря. Порядок задаёт меню языка. */
 export const LANGS: readonly { lang: Lang; name: string }[] = languages
 
-type Dict = typeof import('./ru.json')
+type Dict = typeof import('../locales/ru.json')
 type Paths<T, Prefix extends string = ''> = {
   [K in keyof T & string]: T[K] extends string ? `${Prefix}${K}` : Paths<T[K], `${Prefix}${K}.`>
 }[keyof T & string]
@@ -69,7 +69,7 @@ export function t(key: Key, params?: Params): string {
   const text = strings.get(key)
   if (text === undefined) return key
   if (!params) return text
-  return text.replace(PLACEHOLDER, (whole, name: string, modifier?: string) => (name in params ? String(substitute(params[name], modifier)) : whole))
+  return text.replace(PLACEHOLDER, (whole, name: string, modifier?: string) => (Object.hasOwn(params, name) ? String(substitute(params[name], modifier)) : whole))
 }
 
 /** Подстановки могут содержать виджеты, например значки грузов. */
@@ -79,7 +79,7 @@ export function rich<N>(key: Key, params: Record<string, string | number | N>): 
   let last = 0
   for (const match of text.matchAll(PLACEHOLDER)) {
     const [whole, name, modifier] = match
-    if (!(name in params)) continue
+    if (!Object.hasOwn(params, name)) continue
     if (match.index > last) parts.push(text.slice(last, match.index))
     const value = substitute(params[name], modifier) as string | number | N
     parts.push(typeof value === 'number' ? String(value) : value)

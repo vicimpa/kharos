@@ -41,7 +41,7 @@ export type View = {
 }
 
 /** Источники света, собранные за кадр: по пять чисел на огонь и по восемь на луч. */
-export interface Lights {
+interface Lights {
   readonly data: number[]
   readonly beams: number[]
   /**
@@ -73,7 +73,7 @@ export interface Pass {
   destroy(): void
 }
 
-export interface Renderer {
+interface Renderer {
   readonly gl: WebGL2RenderingContext
   /** Контекст потерян: браузер отобрал видеокарту. Пока это так, draw() ничего не рисует. */
   readonly lost: boolean

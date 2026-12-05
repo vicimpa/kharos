@@ -2,13 +2,16 @@ import assert from 'node:assert/strict'
 import { batchLand, DEFAULT_CONFIG, setTile, Terrain } from '@kharos/engine/terrain'
 import type { Entity } from '@kharos/engine/ecs'
 import { createWorldWriter, loadWorld } from '@kharos/server/worldFile'
-import {
-  BUILDINGS, Building, Chaser, Interceptor, Missile, Owner, Position, Shield, Silo, Site, allied, canBuild, createSim,
-  interceptorLack, isDefeated, networkOf, pipeRoute, spawnStartingUnits, warheadLack,
-  type BuildingType, type Command, type DepositSpot, type Topic,
-} from '@kharos/sim'
-import type { BuildingSpec } from '@kharos/sim/buildings'
-import { addDeposit, DEPOSIT_KINDS } from '@kharos/sim/deposits'
+import { createSim } from '@kharos/sim'
+import { BUILDINGS, type BuildingSpec, type BuildingType, canBuild } from '@kharos/sim/base'
+import { interceptorLack, warheadLack } from '@kharos/sim/combat'
+import { Building, Chaser, Interceptor, Missile, Owner, Position, Shield, Silo, Site } from '@kharos/sim/components'
+import { type Topic, networkOf } from '@kharos/sim/economy'
+import { pipeRoute } from '@kharos/sim/logistics'
+import type { PlayerCommand } from '@kharos/sim/orders'
+import { allied, isDefeated } from '@kharos/sim/players'
+import { DEPOSIT_KINDS, type DepositSpot, addDeposit } from '@kharos/sim/terrain'
+import { spawnStartingUnits } from '@kharos/sim/units'
 import { battleStats } from './battleStats'
 import { campaignBase, type BaseSite, type CampaignBase } from './campaignBase'
 import { battleOrders, fightersOf, muster, setRally } from './campaignBattle'
@@ -29,18 +32,11 @@ const report = (event: string, data: object) => console.log(JSON.stringify({ eve
 const tokens = names.map(name => `campaign-${name}`)
 const ordersPath = process.env.KHAROS_CAMPAIGN_ORDERS
 interface RecordedBattle {
-  orders: { tick: number; player: number; command: Command }[]
+  orders: { tick: number; player: number; command: PlayerCommand }[]
   end: number
   checksum: string
 }
 const orders: RecordedBattle['orders'] = []
-if (ordersPath && mode === '--war') {
-  const send = sim.send.bind(sim)
-  sim.send = (player, command) => {
-    orders.push({ tick: time.tick, player, command })
-    send(player, command)
-  }
-}
 
 if (!saved) batchLand(sim.land, () => {
   for (let y = -96; y < 96; y++) for (let x = -96; x < 96; x++) {
@@ -67,6 +63,10 @@ const sites: BaseSite[] = [[-46, -52], [46, -52], [-46, 52], [46, 52]].map(([x, 
 const match = network(sim, saved ?? {
   players: Object.fromEntries(tokens.map((token, i) => [token, i + 1])),
   names: Object.fromEntries(names.map((name, i) => [i + 1, name])),
+}, {
+  onCommand(player, command) {
+    if (ordersPath && mode === '--war') orders.push({ tick: time.tick, player, command })
+  },
 })
 const stats = battleStats(sim, match, names, name => report('поражение', { player: name }), profile?.sample)
 const bases: CampaignBase[] = []
@@ -353,11 +353,10 @@ async function war() {
         if (units.length) await base.send({ type: 'stance', units, stance: 'aggressive' })
       }))
     }
-    if (ready(a) && round >= 2) await push(a, enemy, { x: enemy.site.x - 19, y: rearAssault ? 75 : 21 })
-    if (ready(b)) {
-      const target = round < 2 ? d : enemy
-      const waypoint = rearAssault ? { x: 38, y: 82 } : { x: enemy.site.x + 20, y: 24 }
-      await push(b, target, waypoint)
+    // Первую минуту союз отражает атаку у своих баз. Затем обе армии идут к одной цели с разных сторон.
+    if (round >= 5) {
+      if (ready(a)) await push(a, enemy, { x: enemy.site.x - 19, y: rearAssault ? 75 : 21 })
+      if (ready(b)) await push(b, enemy, rearAssault ? { x: 38, y: 82 } : { x: enemy.site.x + 20, y: 24 })
     }
     if (ready(c)) await push(c, ready(a) ? a : b, { x: -47, y: -21 })
     if (ready(d) && round % 5 < 3) await push(d, ready(b) ? b : a, { x: 45, y: -15 })
@@ -414,8 +413,8 @@ try {
   assert.deepEqual(bases.map(base => base.player), [1, 2, 3, 4])
   assert.equal(new Set(bases.map(base => base.client.id)).size, 4)
   assert.equal(match.host.peers, 4)
-  await tick(1)
   if (!saved) {
+    await tick(1)
     a.client.message({ type: 'chat', text: '/ally Borey' })
     b.client.message({ type: 'chat', text: '/ally Atlas' })
     await until('Atlas и Borey не заключили союз', () => allied(sim, 1, 2))

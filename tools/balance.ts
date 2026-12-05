@@ -1,5 +1,5 @@
 /**
- * Балансный харнесс: считает числа игры из описаний и проверяет их в симуляции на карте по умолчанию.
+ * Проверяет баланс по каталогам и партиям на карте по умолчанию.
  *
  * Разделы:
  *   table   — боевые числа юнитов: цена, прочность, дальность и урон по классам брони;
@@ -17,13 +17,13 @@
  *        bun run balance all        — все разделы;
  *        bun run balance economy    — только один раздел.
  */
-import { printDuels, printStats, runCombat } from './harness/combat'
-import { runEconomy } from './harness/economy'
-import { runSiege } from './harness/siege'
-import { runRaids } from './harness/raid'
-import { runResearch } from './harness/research'
-import { runNuke } from './harness/nuke'
-import { printBuilders, printCrossing, printFormation, printLoad, printSurround, runMovement } from './harness/movement'
+import { printDuels, printStats, runCombat } from './balance/combat'
+import { runEconomy } from './balance/economy'
+import { runSiege } from './balance/siege'
+import { runRaids } from './balance/raid'
+import { runResearch } from './balance/research'
+import { runNuke } from './balance/nuke'
+import { printBuilders, printCrossing, printFormation, printLoad, printSurround, runMovement } from './balance/movement'
 
 const modes: Record<string, () => void> = {
   table: printStats,

@@ -70,7 +70,7 @@ for (const [entity, owner] of sim.world.query(Owner, Unit)) if (owner.player ===
 if (!mine.length) fail(`своих юнитов нет, сущностей в мире ${sim.world.size}`)
 const unit = mine.find((entity) => sim.world.get(entity, Unit)!.type !== 'mcv') ?? mine[0]
 const before = { ...sim.world.get(unit, Position)! }
-sim.send(player, { type: 'move', units: [unit], x: Math.floor(before.x) + 6, y: Math.floor(before.y) })
+sim.send({ type: 'move', units: [unit], x: Math.floor(before.x) + 6, y: Math.floor(before.y) })
 await sleep(3000)
 const after = sim.world.get(unit, Position)!
 const moved = Math.hypot(after.x - before.x, after.y - before.y)

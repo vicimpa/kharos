@@ -1,4 +1,5 @@
-import { BUILDINGS, missileLift } from '@kharos/sim'
+import { BUILDINGS } from '@kharos/sim/base'
+import { missileLift } from '@kharos/sim/combat'
 
 /** Доли пуска шахты, в которые заканчивается открытие створок, появляется пар и поднимается ракета. */
 export const SILO_DOORS_OPEN = 0.35

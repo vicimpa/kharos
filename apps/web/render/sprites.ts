@@ -1,5 +1,5 @@
 import { createProgram, createQuads, createTexture, type Program, type Quads } from '../gl'
-import { TONES } from './pixmap'
+import { TONES } from './art/pixmap'
 
 const vertex = (toned: boolean) => `#version 300 es
 in vec2 aCorner;

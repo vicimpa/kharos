@@ -1,7 +1,10 @@
 import { hostText } from '@kharos/i18n/messages'
+import { type Sim, type SimOptions, type SimSave, createSim } from '@kharos/sim'
+import { prepareStartingLand } from '@kharos/sim/players'
+import { driveBattle, randomArmy, spawnBattle, spawnSandbox } from '@kharos/sim/scenarios'
 import type { BattleConfig } from '@kharos/sim/settings'
-import { createSim, driveBattle, prepareStartingLand, randomArmy, spawnBattle, spawnSandbox, spawnStartingUnits, type Sim, type SimOptions, type SimSave } from '@kharos/sim'
-import { createHost, NoStartingSite, type Host, type HostNames, type Peer } from './host'
+import { spawnStartingUnits } from '@kharos/sim/units'
+import { createHost, NoStartingSite, type Host, type HostNames, type Peer } from './index'
 
 /**
  * Во что играют: обычная игра; показательный бой — две случайные армии сходятся снова и снова, каждый раз в новом

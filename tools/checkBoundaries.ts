@@ -3,7 +3,10 @@ import { dirname, relative, resolve, sep } from 'node:path'
 import { isBuiltin } from 'node:module'
 import { parseAst, Visitor, type ESTree } from 'vite'
 
+const root = Bun.file('package.json')
+const buildTools = (await root.exists() ? (await root.json()).devDependencies : undefined) ?? {}
 const packages = new Map<string, Package>()
+const entries = new Map<string, string>()
 const graph = new Map<string, Set<string>>()
 const errors = new Set<string>()
 const parser = new Bun.Transpiler({ loader: 'ts' })
@@ -26,17 +29,37 @@ function checkImport(pkg: Package, file: string, spec: string) {
     errors.add(`${reference}: относительный импорт из другого пакета`)
     return false
   }
-  if (!pkg.app && (isBuiltin(spec) || spec === 'bun' || spec.startsWith('bun:'))) {
-    errors.add(`${reference}: зависимость библиотеки от среды выполнения`)
+  if (spec.startsWith('.')) return true
+  const config = file === resolve(pkg.dir, 'vite.config.ts') && pkg.name === '@kharos/web'
+  if (isBuiltin(spec) || spec === 'bun' || spec.startsWith('bun:')) {
+    if (pkg.name === '@kharos/server' || config) return true
+    errors.add(`${reference}: зависимость от серверной среды выполнения`)
     return false
   }
-  if (!spec.startsWith('@kharos/')) return true
-  const name = spec.split('/', 2).join('/')
+  const name = spec.split('/', spec.startsWith('@') ? 2 : 1).join('/')
+  if (!name.startsWith('@kharos/')) {
+    if (Object.hasOwn(pkg.dependencies, name) || (config && Object.hasOwn(buildTools, name))) return true
+    errors.add(`${reference}: пакет ${name} не объявлен в зависимостях ${pkg.name}`)
+    return false
+  }
   if (name === pkg.name) return true
   const target = packages.get(name)
   if (target && !target.app && Object.hasOwn(pkg.dependencies, name)) return true
   errors.add(`${reference}: нарушена граница пакета ${pkg.name}`)
   return false
+}
+
+function resolveLocal(path: string, file: string) {
+  try {
+    return Bun.resolveSync(path, dirname(file))
+  } catch {
+    return undefined
+  }
+}
+
+function sourceFiles(dir: string, pattern: string) {
+  return [...new Bun.Glob(pattern).scanSync(dir)].filter(path =>
+    !path.split(sep).some(part => part === 'node_modules' || part === 'dist'))
 }
 
 async function checkModule(pkg: Package, file: string) {
@@ -58,20 +81,47 @@ async function checkModule(pkg: Package, file: string) {
       if (isModuleUrl(base) && path?.type === 'Literal' && typeof path.value === 'string' && path.value.startsWith('.')) imports.add(path.value)
     },
   }).visit(parseAst(source, { lang: 'ts' }, file))
-  const allowed = new Set([...imports].filter(spec => checkImport(pkg, file, spec)))
-
+  const synchronous = new Set(runtime.filter(spec => spec.kind === 'import-statement').map(spec => spec.path))
   const edges = new Set<string>()
-  for (const spec of runtime) {
-    if (spec.kind !== 'import-statement' || spec.path.includes('?') || !allowed.has(spec.path)) continue
-    if (spec.path.startsWith('.') || spec.path.startsWith('@kharos/')) edges.add(Bun.resolveSync(spec.path, dirname(file)))
+  for (const spec of imports) {
+    if (!checkImport(pkg, file, spec)) continue
+    const [path] = spec.split('?')
+    if (!path.startsWith('.') && !path.startsWith('@kharos/')) continue
+    const target = path.startsWith('.') ? resolveLocal(path, file) : entries.get(path)
+    if (!target) errors.add(`${relative('.', file)} → ${spec}: модуль не найден среди доступных импортов`)
+    else if (synchronous.has(spec) && path === spec) edges.add(target)
   }
   graph.set(file, edges)
 }
 
 for (const manifest of new Bun.Glob('{apps,packages}/*/package.json').scanSync('.')) {
-  const { name, dependencies = {} } = await Bun.file(manifest).json()
+  const { name, dependencies = {}, exports = {} } = await Bun.file(manifest).json()
   const dir = resolve(dirname(manifest))
   packages.set(name, { name, dir, dependencies, app: dirname(dir) === resolve('apps') })
+
+  // Публичный вход может не встречаться в графе импортов текущей сборки.
+  for (const [key, target] of Object.entries<string>(exports)) {
+    const entry = name + key.slice(1)
+    if (!target.startsWith('./') || target.split('/').includes('..')) {
+      errors.add(`${entry} → ${target}: путь за пределами пакета`)
+      continue
+    }
+    if (!target.includes('*')) {
+      const file = resolve(dir, target)
+      if (await Bun.file(file).exists()) entries.set(entry, file)
+      else errors.add(`${entry} → ${target}: файл экспорта не найден`)
+      continue
+    }
+    const pattern = target.slice(2)
+    const [prefix, suffix] = pattern.split('*')
+    // В exports звёздочка включает вложенные каталоги.
+    const paths = sourceFiles(dir, pattern.replace('*', '**/*'))
+    if (!paths.length) errors.add(`${entry} → ${target}: файл экспорта не найден`)
+    for (const path of paths) {
+      const value = path.slice(prefix.length, path.length - suffix.length)
+      entries.set(entry.replace('*', value), resolve(dir, path))
+    }
+  }
 }
 
 // Даже две зависимости только по типам не должны замыкать цикл между пакетами.
@@ -84,10 +134,7 @@ for (const pkg of packages.values()) {
     if (target) dependencies.add(resolve(target.dir, 'package.json'))
   }
   graph.set(manifest, dependencies)
-  for (const entry of new Bun.Glob('**/*.ts').scanSync(pkg.dir)) {
-    if (entry.split(sep).some(part => part === 'node_modules' || part === 'dist')) continue
-    await checkModule(pkg, resolve(pkg.dir, entry))
-  }
+  for (const entry of sourceFiles(pkg.dir, '**/*.ts')) await checkModule(pkg, resolve(pkg.dir, entry))
 }
 
 const done = new Set<string>()

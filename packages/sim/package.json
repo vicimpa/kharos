@@ -8,7 +8,21 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./*": "./src/*.ts"
+    "./base": "./src/base/index.ts",
+    "./combat": "./src/combat/index.ts",
+    "./components": "./src/components.ts",
+    "./data/*": "./src/data/*.ts",
+    "./economy": "./src/economy/index.ts",
+    "./editor": "./src/editor/index.ts",
+    "./logistics": "./src/logistics/index.ts",
+    "./orders": "./src/orders/index.ts",
+    "./players": "./src/players/index.ts",
+    "./rules": "./src/rules.ts",
+    "./scenarios": "./src/scenarios/index.ts",
+    "./settings": "./src/settings.ts",
+    "./terrain": "./src/terrain/index.ts",
+    "./units": "./src/units/index.ts",
+    "./vision": "./src/vision/index.ts"
   },
   "dependencies": {
     "@kharos/engine": "workspace:*"

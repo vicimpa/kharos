@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 
 const modules = await Bun.build({
-  entrypoints: ['apps/web/gui/ui.ts', 'apps/web/gui/bar.ts'],
+  entrypoints: ['apps/web/ui/frame.ts', 'apps/web/ui/hud/bar.ts'],
   target: 'browser', format: 'esm',
 })
 if (!modules.success) throw new AggregateError(modules.logs, 'Не удалось собрать виджет')
@@ -25,7 +25,7 @@ try {
   await page.goto('http://kharos.test/')
   await page.addStyleTag({ content: style })
   await page.evaluate(async () => {
-    const { createGui } = await import('/ui.js')
+    const { createGui } = await import('/frame.js')
     const { minimapView } = await import('/bar.js')
     const events = []
     const actions = {

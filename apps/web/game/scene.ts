@@ -2,11 +2,15 @@ import type { Alerts } from './alerts'
 import type { Replica } from '@kharos/session/replica'
 import type { Entity } from '@kharos/engine/ecs'
 import type { MapSettings } from '../settings'
-import { weatherAt, type BuildingType, type Command, type DepositKind, type DigKind, type Good, type PaveKind, type Sim, type Weather } from '@kharos/sim'
-import { Camera, type Point } from './camera'
+import type { GameView, Sim } from '@kharos/sim'
+import type { BuildingType } from '@kharos/sim/base'
+import type { Good } from '@kharos/sim/economy'
+import type { PlayerCommand } from '@kharos/sim/orders'
+import { type DepositKind, type DigKind, type PaveKind, type Weather, weatherAt } from '@kharos/sim/terrain'
+import { Camera, type Point } from './camera/view'
 
 /** Прямоугольник в тайлах, заданный двумя противоположными углами. */
-export interface Box {
+interface Box {
   fromX: number
   fromY: number
   toX: number
@@ -14,7 +18,7 @@ export interface Box {
 }
 
 /** Рамка выделения, которую тянут: углы и кого она выберет, если отпустить сейчас. */
-export interface SelectionBox extends Box {
+interface SelectionBox extends Box {
   hits: Entity[]
 }
 
@@ -31,18 +35,16 @@ export type Targeting =
   | { type: 'aim'; silo: Entity }
   | { type: 'deploy'; unit: Entity }
 
-/**
- * Состояние клиента, общее для проходов отрисовки и управления.
- * Сама игра живёт в sim; клиент её только читает, а меняет — командами через sim.send().
- */
+/** Сцена читает видимый мир и отправляет приказы через выбранный при создании канал. */
 export interface Scene {
-  /** Симуляция. Заменяется целиком, когда мир начинается заново, — не сохраняй ссылку, читай каждый кадр. */
-  sim: Sim & Partial<Pick<Replica, 'generation' | 'chat' | 'commands' | 'admin' | 'editor' | 'players' | 'views'>>
+  readonly sim: GameView
+  readonly session?: Pick<Replica, 'generation' | 'chat' | 'commands' | 'admin' | 'editor' | 'players' | 'views'>
+  issue(command: PlayerCommand): void
   /** Номер игрока, за которого играет этот клиент. */
   player: number
   /** Отклик текущего матча на действия игрока. */
   feedback?: {
-    command(player: number, command: Command): void
+    command(player: number, command: PlayerCommand): void
     denied(): void
   }
   /** Уведомления игрока; у витрины их нет. */
@@ -83,9 +85,14 @@ export interface Scene {
 }
 
 /** Состояние клиента для мира sim: ничего не выбрано, никаких режимов. */
-export function createScene(sim: Scene['sim'], player: number, settings: MapSettings, camera = new Camera()): Scene {
+export function createScene(sim: Sim | Replica, player: number, settings: MapSettings, camera = new Camera()): Scene {
   return {
     sim,
+    session: 'receive' in sim ? sim : undefined,
+    issue(command) {
+      if ('receive' in sim) sim.send(command)
+      else sim.send(this.player, command)
+    },
     player,
     camera,
     settings,
@@ -106,9 +113,9 @@ export function createScene(sim: Scene['sim'], player: number, settings: MapSett
 }
 
 /** Один путь отправки для панели, клавиатуры и действий над картой, включая игрока, выбранного в редакторе. */
-export function sendCommand(scene: Scene, command: Command) {
+export function sendCommand(scene: Scene, command: PlayerCommand) {
   scene.feedback?.command(scene.player, command)
-  scene.sim.send(scene.player, command)
+  scene.issue(command)
 }
 
 /** Новый приказ с выбором цели заменяет весь предыдущий незавершённый приказ. */

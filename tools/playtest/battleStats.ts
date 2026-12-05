@@ -1,5 +1,8 @@
 import type { Entity } from '@kharos/engine/ecs'
-import { Armed, Building, Health, Owner, Path, Position, Tactics, Unit, ammoOf, isDefeated, isEmpty, type Sim } from '@kharos/sim'
+import type { Sim } from '@kharos/sim'
+import { ammoOf, isEmpty } from '@kharos/sim/combat'
+import { Armed, Building, Health, Owner, Path, Position, Tactics, Unit } from '@kharos/sim/components'
+import { isDefeated } from '@kharos/sim/players'
 import type { network } from './network'
 
 export function battleStats(sim: Sim, match: ReturnType<typeof network>, names: readonly string[], onDefeat: (player: string) => void,

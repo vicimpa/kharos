@@ -2,13 +2,17 @@
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 
-const load = file => import(resolve(process.argv[2] ?? '.', 'packages', file))
+async function load(pkg, entry) {
+  const dir = resolve(process.argv[2] ?? '.', 'packages', pkg)
+  const manifest = await Bun.file(resolve(dir, 'package.json')).json()
+  return import(resolve(dir, manifest.exports['./' + entry]))
+}
 
 /** Одна запись движения при обычной отрисовке и при получении четырёх тиков за кадр. */
 async function replica() {
-  const { createReplica } = await load('session/src/replica/replica.ts')
-  const { DEFAULT_CONFIG } = await load('engine/src/terrain/index.ts')
-  const { Position, Unit } = await load('sim/src/components.ts')
+  const { createReplica } = await load('session', 'replica')
+  const { DEFAULT_CONFIG } = await load('engine', 'terrain')
+  const { Position, Unit } = await load('sim', 'components')
   const frames = Array.from({ length: 1200 }, (_, at) => {
     const set = [], motion = []
     const facing = Math.atan2(Math.sin(at / 24), Math.cos(at / 24))

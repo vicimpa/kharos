@@ -4,7 +4,7 @@ import type { MountSpec } from './turrets'
 import type { UnitClass, WeaponType } from './weapons'
 import type { Topic } from './research'
 
-/** Что симуляция знает о виде юнита. Как он выглядит, знает клиент: см. game/units/unitArt.ts. */
+/** Что симуляция знает о виде юнита. Как он выглядит, знает клиент: см. render/units/art.ts. */
 export interface UnitSpec<RequiredBuilding extends string = BuildingType> {
   /** Скорость в тайлах в секунду. */
   speed: number
@@ -19,7 +19,7 @@ export interface UnitSpec<RequiredBuilding extends string = BuildingType> {
   kind: UnitClass
   /** Прочность: сколько урона юнит выдерживает. */
   hp: number
-  /** Чем вооружён; без оружия юнит в бою не участвует. См. combat.ts. */
+  /** Чем вооружён; без оружия юнит в бою не участвует. См. combat/fight.ts. */
   weapon?: WeaponType
   /** Строит и чинит всё своё в этом радиусе, в тайлах от своего центра до края цели. См. construction.ts. */
   repair?: number
@@ -44,7 +44,7 @@ export interface UnitSpec<RequiredBuilding extends string = BuildingType> {
   hauls?: boolean
   /** Транспортный луч: им юнит отдаёт ресурсы со своего склада или забирает на него. */
   beam?: BeamSpec
-  /** Сколько тайлов от центра юнит видит; без поля — по классу, и не меньше дальности оружия. См. vision.ts. */
+  /** Сколько тайлов от центра юнит видит; без поля — по классу, и не меньше дальности оружия. См. vision/sources.ts. */
   sight?: number
   /**
    * Магазин: сколько боеприпасов в полном, около десятой доли цены юнита. Его хватает на MAGAZINE_SECONDS огня

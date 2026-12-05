@@ -1,5 +1,5 @@
-import type { BattleConfig } from '@kharos/sim/settings'
 import type { SimOptions, SimSave } from '@kharos/sim'
+import type { BattleConfig } from '@kharos/sim/settings'
 import type { LocalControl, LocalNotice, LocalSetup, SaveRevision } from '@kharos/session/local'
 import { openLocalTransport, sharedLocalPort } from './port'
 import { PROTOCOL_VERSION, decodeServer, type ServerMessage } from '@kharos/session/protocol'
@@ -12,7 +12,6 @@ import { t, textOf } from '@kharos/i18n'
  */
 export interface Session {
   sim: Replica
-  player: number
   local?: {
     save?(): Promise<void>
     restart(options: SimOptions, battle: BattleConfig): void
@@ -157,7 +156,7 @@ export function connect(url: string, lag = 0, name = '', password = '', signal?:
         endWait()
         if (message.id) storeByUrl(IDS_KEY, url, message.id)
         if (password) storeByUrl(PASSWORDS_KEY, url, password)
-        resolve({ sim, player: message.player })
+        resolve({ sim })
       })
     }
     socket.onclose = () => end(new Error(sim ? t('errors.lost') : `${t('errors.cannotConnect', { url })}${isInsecure(url) ? `\n\n${t('errors.insecure')}` : ''}`))
@@ -289,7 +288,6 @@ export function connectLocal(setup: LocalSetup, onSave: (save: SimSave, revision
       endWait()
       resolve({
         sim,
-        player: message.player,
         local: {
           ...(setup.mode === 'play' && { save: () => new Promise<void>((resolve, reject) => {
             if (left || requested) return reject(new Error(t('errors.saveFailed')))

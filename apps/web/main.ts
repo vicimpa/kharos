@@ -1,4 +1,4 @@
-import { startApp } from './gui/app'
+import { startApp } from './ui/app'
 import type { Lang } from '@kharos/i18n'
 import { loadLang, preferredLang } from './language'
 import { installSkin } from './ui/skin'

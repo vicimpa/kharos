@@ -1,0 +1,469 @@
+import type { Entity } from '@kharos/engine/ecs'
+import { type Sim, isOwn } from '@kharos/sim'
+import type { BuildingType } from '@kharos/sim/base'
+import { Building, Player, Position, Unit } from '@kharos/sim/components'
+import type { EditOp } from '@kharos/sim/editor'
+import type { PlayerCommand } from '@kharos/sim/orders'
+import { weatherAt } from '@kharos/sim/terrain'
+import type { UnitType } from '@kharos/sim/units'
+import { createAudio } from '../audio/mixer'
+import { minZoom, type LandWindow } from '../render/terrain/window'
+import { simOptions, type MapSettings } from '../settings'
+import { graphics } from '../render/graphics'
+import { createRenderer } from '../render/renderer'
+import type { Session } from '../net/connect'
+import { Camera } from './camera/view'
+import { CameraMotion } from './camera/motion'
+import { createControls } from './input/controls'
+import { createAlerts } from './alerts'
+import { createMachines } from './sound/machines'
+import { createMotors } from './sound/motors'
+import { createWorldSounds } from './sound/world'
+import { createInterfaceSounds } from './sound/interface'
+import { createShake } from './camera/shake'
+import { createSoundscape } from './sound/soundscape'
+import { startFrames } from './frames'
+import { readHud, type HudState } from './hud/read'
+import { createMinimap, type Minimap } from './minimap'
+import { createScene, sendCommand, setTargeting, type CarryPick, type PaveTool, type Scene } from './scene'
+import { loadCamera, storeCamera } from './storage'
+import { loadedArt } from '../render/art/load'
+import { stagePasses } from '../render/passes'
+
+/** Как часто вкладка запоминает место камеры, в секундах. */
+const CAMERA_INTERVAL = 10
+/** Витрина: масштаб в пикселях на тайл, как быстро камера догоняет действие и как медленно кружит вокруг него. */
+const SHOWCASE_ZOOM = 28
+const SHOWCASE_FOLLOW = 0.4
+const SHOWCASE_ORBIT = 0.05
+const SHOWCASE_RADIUS = 6
+/** С какой ширины экрана меню стоит слева от действия и сколько пикселей оно занимает. */
+const SHOWCASE_WIDE = 760
+const SHOWCASE_MENU = 400
+
+/** Интервал отправки положения камеры хосту в секундах. */
+const VIEW_GAP = 0.15
+
+/** В партии кадр применяет реплику. Витрина считает мир сама. Редактор показывает остановленный мир. */
+type GameSource =
+  | ({ kind: 'match'; slot?: string } & Session)
+  | { kind: 'showcase' | 'editor'; sim: Sim; player: number }
+
+export interface ScreenOverlay {
+  covers(x: number, y: number): boolean
+  /** Сколько пикселей CSS с краёв экрана закрыто панелями. До первой раскладки возвращает null. */
+  insets(width: number, height: number): { top: number; bottom: number; right: number } | null
+}
+
+export interface Game {
+  readonly scene: Scene
+  readonly graphicsLost: boolean
+  /** Применяет настройки панели. Смена параметров генератора или мира начинает мир заново. */
+  /** Начинает мир заново с теми же настройками. */
+  restart(): void
+  /** Состояние интерфейса игрока на этот момент. */
+  hud(): HudState
+  /** Посылает симуляции команду от имени игрока. */
+  send(command: PlayerCommand): void
+  /** Начинает выбор места под здание; null — отменяет его. */
+  place(building: BuildingType | null): void
+  /** Начинает укладку или снятие покрытия; null — отменяет. */
+  pave(tool: PaveTool | null): void
+  /** Курсор встал на кнопку здания в меню стройки или ушёл с неё: пока он там, на карте видны границы зон. */
+  zones(shown: boolean): void
+  /** Начинает набор маршрута выбранным грузовикам щелчками по зданиям; false — отменяет. */
+  route(start: boolean): void
+  /** Начинает выбор зданий, которые будут обслуживать выбранные грузовики; false — отменяет. */
+  serve(start: boolean): void
+  /**
+   * Ручной приказ выбранным грузовикам: 'source' — выбрать щелчком, откуда взять; груз со склада — выбрать, куда его
+   * отвезти; null — отменить.
+   */
+  carry(pick: CarryPick): void
+  /** Открывает окно приказа выбранным грузовикам по зданию; null — закрывает. */
+  truckMenu(building: number | null): void
+  /** Проигравший начинает заново: на сервере — новый стартовый набор в новом месте, в локальной игре — новый мир. */
+  respawn(): void
+  /** Написать в чат сетевой игры. */
+  say(text: string): void
+  /** Правка редактора живого мира: уходит хосту, см. /editor. */
+  edit(edit: EditOp): void
+  /** Начинает выбор точки патруля выбранным бойцам; false — отменяет. */
+  patrol(start: boolean): void
+  /** Начинает наводку ядерного удара готовой боеголовкой шахты; null — отменяет. */
+  aim(silo: number | null): void
+  /** Начинает выбор места, где MCV развернётся; null — отменяет. */
+  deploy(mcv: number | null): void
+  /** Мини-карта нижней панели. */
+  readonly minimap: Minimap
+  /** Ставит центр экрана в точку карты, в тайлах. */
+  lookAt(x: number, y: number): void
+  /** Камера летит к точке карты, в тайлах. */
+  flyTo(x: number, y: number): void
+  /** Оставляет в выделении только юнитов вида type; remove — убирает их. */
+  narrow(type: UnitType, remove: boolean): void
+  /** Наводит камеру на выделенное. */
+  lookAtSelection(): void
+  /** Выбирает группу цифры digit; add — добавляет к выделенным. Повторно подряд — ещё и камера на неё. */
+  selectGroup(digit: string, add: boolean): void
+  /** Запоминает своих выделенных группой digit; никого не выбрано — распускает её. */
+  assignGroup(digit: string): void
+  /** Очищает группу digit. */
+  clearGroup(digit: string): void
+  /** Выходит из режима наведения, ничего не отдавая: «Отмена» полосы режима. */
+  cancelMode(): void
+  /** Завершает режим наведения: набранный маршрут и обслуживание отдаются грузовикам. «Готово» полосы режима. */
+  finishMode(): void
+  confirmPlacement(): void
+  clearSelection(): void
+  stopSelection(): void
+  /** Посылает выделенных юнитов в точку карты, в тайлах. */
+  moveSelected(x: number, y: number, queue: boolean): void
+  /** Выключен ли звук; выбор хранится в браузере. */
+  muted: boolean
+  /** Поверх игры открыто меню: управление выключено, звук тише. Сама игра идёт дальше. */
+  paused: boolean
+  /** Зовётся, когда Escape нечего отменять: интерфейс открывает меню игры. */
+  set onMenu(value: () => void)
+  /** Перечитывает настройки звука: их поменяли в меню. */
+  refreshSound(): void
+  /** Останавливает игру и освобождает ресурсы. */
+  destroy(): void
+}
+
+/** Доводит пошаговую работу до конца сразу, без передышек. */
+function finish<T>(steps: Generator<void, T>): T {
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
+/**
+ * Собирает игру на холсте: отрисовку и управление поверх копии мира из session — и запускает кадры.
+ * Сам мир считает хост: воркер локальной игры или сервер. Если запустить не удалось (нет WebGL 2, не собрался
+ * шейдер), бросает ошибку. onError получает ошибки, случившиеся уже во время игры; игра после них остановлена.
+ */
+export function createGame(
+  canvas: HTMLCanvasElement,
+  settings: MapSettings,
+  onError: (error: unknown) => void,
+  source: GameSource,
+  overlay: ScreenOverlay,
+): Game {
+  const match = source.kind === 'match' ? source : undefined
+  const replica = match?.sim
+  const local = match?.local
+  const slot = match?.slot
+  const showcase = source.kind === 'showcase'
+  const editor = source.kind === 'editor'
+  const camera = new Camera()
+  // Камера возвращается туда, где была, только вместе с миром: в новом мире слота места ещё нет.
+  const view = slot ? loadCamera(slot) : null
+  if (view) {
+    camera.x = view.x
+    camera.y = view.y
+    camera.zoomTo(view.zoom)
+  }
+  const scene = createScene(source.sim, source.kind === 'match' ? source.sim.player : source.player, settings, camera)
+  scene.touch = globalThis.matchMedia?.('(pointer: coarse)').matches ?? false
+
+  // Всё, что живёт на видеокарте, создаётся здесь: после потери контекста рендер вызовет это заново. Атласы и
+  // шейдеры уже на видеокарте — их по частям готовит экран загрузки (см. warmUp.ts), — здесь только то, что у игры своё.
+  const art = loadedArt()
+  let landWindow: LandWindow
+  const renderer = createRenderer(
+    canvas,
+    (gl) => {
+      const built = finish(stagePasses(gl, scene, art, showcase))
+      landWindow = built.landWindow
+      return built.passes
+    },
+    onError,
+  )
+  /** Какие края холста закрыты интерфейсом: его панели лежат поверх холста. Меряется каждый кадр — панели меняются. */
+  const measureInset = () => {
+    const insets = overlay.insets(canvas.clientWidth, canvas.clientHeight)
+    if (!insets) return false
+    if (camera.inset.top === insets.top && camera.inset.bottom === insets.bottom && camera.inset.right === insets.right) return true
+    // У сенсорной стройки визир закреплён в центре свободного поля. Замена дока не должна сдвигать его на другой тайл.
+    const aim = scene.touch && (scene.targeting?.type === 'deploy' || scene.targeting?.type === 'place') ? camera.focus : null
+    camera.inset.top = insets.top
+    camera.inset.bottom = insets.bottom
+    camera.inset.right = insets.right
+    if (aim) camera.centerOn(aim.x, aim.y)
+    return true
+  }
+  const motion = new CameraMotion(camera)
+  motion.simple = editor
+  const controls = showcase ? null : createControls(canvas, scene, motion, (x, y) => overlay.covers(x, y))
+  // В редакторе мир стоит, и гул машин и зданий ни к чему: звука нет вовсе.
+  const audio = showcase || editor ? null : createAudio()
+  let menuPaused = false
+  const syncPause = () => {
+    const paused = menuPaused || renderer.lost
+    if (controls) controls.paused = paused
+    if (audio) audio.dimmed = paused
+  }
+  canvas.addEventListener('webglcontextlost', syncPause)
+  canvas.addEventListener('webglcontextrestored', syncPause)
+  const shake = createShake()
+  const soundscape = audio && createSoundscape(scene, audio, shake)
+  if (!showcase && !editor) scene.alerts = createAlerts(scene, audio)
+  const interfaceSounds = audio ? createInterfaceSounds(source.sim, audio) : undefined
+  scene.feedback = interfaceSounds
+  const machines = audio && createMachines(scene, audio)
+  const motors = audio && createMotors(scene, audio)
+  const worldSounds = audio && createWorldSounds(scene, audio)
+
+  const saveCamera = () => slot && storeCamera(slot, camera)
+  let sinceSave = 0
+  // Игрок на сервере появляется не в начале мира, а база тестовой карты — у ближайшего месторождения:
+  // камера встаёт на его юнит, как только мир готов. Так же — когда хост начал мир заново.
+  let centered = view !== null
+  let generation = replica?.generation
+
+  /**
+   * Камера витрины: плавно идёт к середине всех юнитов и зданий, медленно кружа вокруг неё, — так в кадре бой или
+   * работающая база, даже когда всё стоит.
+   */
+  let orbit = Math.random() * Math.PI * 2
+  const direct = (seconds: number) => {
+    let x = 0
+    let y = 0
+    let count = 0
+    // Здания — тоже действие: у стройки и обороны оно вокруг них.
+    for (const component of [Unit, Building]) {
+      for (const [, position] of scene.sim.world.query(Position, component)) {
+        x += position.x
+        y += position.y
+        count++
+      }
+    }
+    if (!count) return
+    // Слева на широком экране — меню: действие держится правее него.
+    camera.inset.left = camera.width >= SHOWCASE_WIDE ? Math.min(camera.width * 0.4, SHOWCASE_MENU) : 0
+    orbit += seconds * SHOWCASE_ORBIT * Math.PI * 2
+    const target = { x: x / count + Math.cos(orbit) * SHOWCASE_RADIUS, y: y / count + Math.sin(orbit) * SHOWCASE_RADIUS }
+    const focus = camera.focus
+    // Первый кадр — сразу на месте, дальше — вдогонку.
+    const follow = centered ? 1 - Math.exp(-seconds * SHOWCASE_FOLLOW) : 1
+    centered = true
+    camera.centerOn(focus.x + (target.x - focus.x) * follow, focus.y + (target.y - focus.y) * follow)
+    camera.zoomTo(SHOWCASE_ZOOM)
+  }
+
+  // Мир один на все вкладки, и начинает его заново хост; на сервере — не может никто.
+  const restart = () => local?.restart(simOptions(scene.settings), scene.settings.battle)
+  const chooseHaulStops = (type: 'route' | 'serve', start: boolean) => {
+    if (start) setTargeting(scene, { type, buildings: [] })
+    else if (scene.targeting?.type === type) scene.targeting = null
+  }
+
+  /**
+   * Какую видимую часть хост знает: камера шлётся, когда сдвинулась хотя бы на тайл, не чаще раза в VIEW_GAP с —
+   * а прыгнула (мини-карта, группа, сигнал) — сразу: хост чаще шлёт то, что на экране, см. очередь рассылки в packages/session/src/replication/world.ts.
+   */
+  let viewSent = ''
+  let viewBox = { left: 0, top: 0, right: 0, bottom: 0 }
+  let sinceView = 0
+  const stop = startFrames((seconds, hidden) => {
+    const { sim } = scene
+    if (!editor) source.sim.advance(seconds)
+    if (replica && replica.generation !== generation) {
+      generation = replica.generation
+      scene.player = replica.player
+      viewSent = ''
+      scene.selection.clear()
+      scene.groups.clear()
+      controls?.reset()
+      // Тот же мир заново — вход в редактор и выход из него: камера остаётся, где была.
+      centered = replica.kept
+    }
+    const { width, height } = renderer.resize()
+    camera.width = width
+    camera.height = height
+    // У телефона верхняя панель может занять две строки. Стартовый отряд показываем
+    // после её первой раскладки, чтобы первый кадр сразу открыл нужное место.
+    if (!measureInset()) return
+    camera.minZoom = minZoom(width, height)
+    if (camera.zoom < camera.minZoom) camera.zoomTo(camera.minZoom)
+    controls?.update(seconds)
+    if (showcase) direct(seconds)
+    else if (!centered) {
+      // Камера, которую игроку задали в редакторе, главнее места его юнитов.
+      for (const [, data] of sim.world.query(Player)) {
+        if (data.id !== scene.player || data.camera.length !== 3) continue
+        motion.jump(data.camera[0], data.camera[1])
+        camera.zoomTo(data.camera[2])
+        centered = true
+      }
+      if (!centered) for (const [entity, position] of sim.world.query(Position, Unit)) {
+        if (!isOwn(sim, scene.player, entity)) continue
+        motion.jump(position.x, position.y)
+        centered = true
+        break
+      }
+    }
+
+    // Середина видимой части не уходит за границы карты: край карты можно подвести к краю панели, но не под неё.
+    const focus = camera.focus
+    camera.centerOn(
+      Math.min(sim.bounds.right, Math.max(sim.bounds.left, focus.x)),
+      Math.min(sim.bounds.bottom, Math.max(sim.bounds.top, focus.y)),
+    )
+    motion.measure(seconds)
+    sinceView += seconds
+    if (replica) {
+      const { from, to } = scene.camera.visible
+      const box = { left: Math.round(from.x), top: Math.round(from.y), right: Math.round(to.x), bottom: Math.round(to.y) }
+      // Прыжок — экран уехал больше чем на половину себя.
+      const jumped = Math.abs(box.left - viewBox.left) > (box.right - box.left) / 2 || Math.abs(box.top - viewBox.top) > (box.bottom - box.top) / 2
+      const key = JSON.stringify(box)
+      if ((!viewSent || jumped || sinceView >= VIEW_GAP) && key !== viewSent) {
+        sinceView = 0
+        viewSent = key
+        viewBox = box
+        replica.view(box)
+      }
+    }
+
+    soundscape?.update(seconds, motion.speed)
+    // В редакторе тревоги ни к чему: администратор видит весь мир, и «замечен враг» сыпалось бы без конца.
+    if (!replica?.editor) scene.alerts?.update(seconds)
+    machines?.update(seconds)
+    motors?.update(seconds)
+    worldSounds?.update(seconds)
+    interfaceSounds?.update(seconds, scene.selection)
+    shake.update(seconds)
+
+    sinceSave += seconds
+    if (sinceSave >= CAMERA_INTERVAL) {
+      sinceSave = 0
+      saveCamera()
+    }
+
+    // Пока контекст потерян, рисовать некуда, а скрытую вкладку не видно; игра при этом продолжает идти и звучать.
+    if (renderer.lost || hidden) return
+    // Тряска уводит только картинку, вместе с землёй: управление и сохранение видят камеру на месте.
+    const { x: shakeX, y: shakeY } = shake.offset(camera.zoom)
+    camera.x += shakeX
+    camera.y += shakeY
+    landWindow.update(sim.land, camera, width, height)
+    const { time } = sim
+    scene.weather = weatherAt(sim.options, time.elapsed + time.alpha * time.step)
+    renderer.draw(camera, time.elapsed + time.alpha * time.step, seconds)
+    camera.x -= shakeX
+    camera.y -= shakeY
+  }, onError, () => graphics().fps, audio !== null)
+
+  // Последний шанс сохраниться: вкладку закрывают или уводят в фон.
+  window.addEventListener('pagehide', saveCamera)
+
+  const api: Game = {
+    scene,
+    get graphicsLost() { return renderer.lost },
+    restart,
+    hud: () => readHud(scene),
+    send: (command) => sendCommand(scene, command),
+    place(building) {
+      if (building) setTargeting(scene, { type: 'place', building })
+      else if (scene.targeting?.type === 'place') scene.targeting = null
+    },
+    say(text) {
+      replica?.say(text)
+    },
+    edit(edit) {
+      replica?.edit(edit)
+    },
+    respawn() {
+      if (local) restart()
+      else replica?.respawn()
+    },
+    patrol(start) {
+      if (start) setTargeting(scene, { type: 'patrol' })
+      else if (scene.targeting?.type === 'patrol') scene.targeting = null
+    },
+    aim(silo) {
+      if (silo !== null) setTargeting(scene, { type: 'aim', silo: silo as Entity })
+      else if (scene.targeting?.type === 'aim') scene.targeting = null
+    },
+    deploy(mcv) {
+      if (mcv === null) {
+        if (scene.targeting?.type === 'deploy') scene.targeting = null
+        return
+      }
+      const unit = mcv as Entity
+      setTargeting(scene, { type: 'deploy', unit })
+      const position = scene.touch && scene.sim.world.get(unit, Position)
+      if (position) motion.jump(position.x, position.y)
+    },
+    route: (start) => chooseHaulStops('route', start),
+    serve: (start) => chooseHaulStops('serve', start),
+    carry(pick) {
+      if (pick) setTargeting(scene, { type: 'carry', pick })
+      else if (scene.targeting?.type === 'carry') scene.targeting = null
+      scene.truckMenu = null
+    },
+    truckMenu(building) {
+      scene.truckMenu = building as Entity | null
+    },
+    pave(tool) {
+      if (tool) setTargeting(scene, { type: 'pave', tool, from: null })
+      else if (scene.targeting?.type === 'pave') scene.targeting = null
+    },
+    zones(shown) {
+      scene.zonesHover = shown
+    },
+    minimap: createMinimap(scene),
+    lookAt: (x, y) => motion.jump(x, y),
+    flyTo: (x, y) => motion.flyTo(x, y),
+    lookAtSelection: () => controls?.lookAtSelection(),
+    selectGroup: (digit, add) => controls?.selectGroup(digit, add),
+    assignGroup: (digit) => controls?.assignGroup(digit),
+    clearGroup: (digit) => void scene.groups.delete(digit),
+    cancelMode: () => controls?.cancelMode(),
+    finishMode: () => controls?.finishMode(),
+    confirmPlacement: () => controls?.confirmPlacement(),
+    clearSelection: () => void scene.selection.clear(),
+    stopSelection() {
+      sendCommand(scene, { type: 'stop', units: [...scene.selection] })
+    },
+    narrow: (type, remove) => controls?.narrow(type, remove),
+    moveSelected(x, y, queue) {
+      const units = [...scene.selection].filter((entity) => scene.sim.world.has(entity, Unit))
+      if (units.length) sendCommand(scene, { type: 'move', units, x: Math.floor(x), y: Math.floor(y), queue })
+    },
+    get muted() {
+      return audio?.muted ?? true
+    },
+    set muted(value) {
+      if (audio) audio.muted = value
+    },
+    set onMenu(value: () => void) {
+      if (controls) controls.onMenu = value
+    },
+    get paused() {
+      return controls?.paused ?? false
+    },
+    set paused(value) {
+      menuPaused = value
+      syncPause()
+    },
+    refreshSound: () => audio?.refresh(),
+    destroy() {
+      stop()
+      canvas.removeEventListener('webglcontextlost', syncPause)
+      canvas.removeEventListener('webglcontextrestored', syncPause)
+      window.removeEventListener('pagehide', saveCamera)
+      saveCamera()
+      controls?.destroy()
+      interfaceSounds?.destroy()
+      motors?.destroy()
+      audio?.destroy()
+      source.sim.destroy()
+      renderer.destroy()
+      landWindow.destroy()
+    },
+  }
+  return api
+}

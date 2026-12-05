@@ -4,7 +4,11 @@ import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { decodeSave, encodeSave } from '@kharos/session/save'
-import { Building, CORE, Inventory, Owner, Position, Unit, createSim, creditsOf, spawnSandbox } from '@kharos/sim'
+import { TICKS_PER_SECOND, createSim } from '@kharos/sim'
+import { CORE } from '@kharos/sim/base'
+import { Building, Inventory, Owner, Position, Unit } from '@kharos/sim/components'
+import { creditsOf } from '@kharos/sim/economy'
+import { spawnSandbox } from '@kharos/sim/scenarios'
 
 const seconds = 30 * 60
 async function exercise(fps: number) {
@@ -37,7 +41,7 @@ async function exercise(fps: number) {
       }
       for (let frame = 0; frame < fps; frame++) sim.advance(1 / fps)
       if ((second + 1) % 30 === 0) {
-        assert.equal(sim.time.tick, (second + 1) * 20)
+        assert.equal(sim.time.tick, (second + 1) * TICKS_PER_SECOND)
         assert.ok(Number.isFinite(creditsOf(sim, 1)) && creditsOf(sim, 1) >= 0)
         for (const [, stock] of sim.world.query(Inventory)) {
           const quantities = Object.values(stock.items)

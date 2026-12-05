@@ -81,7 +81,7 @@ try {
       const { createSlot, storeSave, loadSave } = await import(`/@fs${root}/apps/web/game/storage.ts`)
       const { DEFAULT_SETTINGS } = await import(`/@fs${root}/apps/web/settings.ts`)
       const { createSim } = await import(`/@fs${root}/packages/sim/src/sim.ts`)
-      const { addCredits, creditsOf } = await import(`/@fs${root}/packages/sim/src/economy.ts`)
+      const { addCredits, creditsOf } = await import(`/@fs${root}/packages/sim/src/economy/credits.ts`)
       let port
       window.SharedWorker = class extends SharedWorker {
         constructor(...args) { super(...args); port = this.port }

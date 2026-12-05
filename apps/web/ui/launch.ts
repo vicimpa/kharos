@@ -61,7 +61,7 @@ const SERVERS_KEY = 'kharos.servers'
 const RECENT_SERVERS = 8
 
 /** Сервер, на котором уже играли: адрес, с каким ником и когда последний раз, мс от эпохи. */
-export interface RecentServer {
+interface RecentServer {
   url: string
   name: string
   played: number
@@ -71,7 +71,8 @@ export interface RecentServer {
 export function recentServers(): RecentServer[] {
   try {
     const list = JSON.parse(localStorage.getItem(SERVERS_KEY) ?? '[]') as unknown
-    return Array.isArray(list) ? list.filter((item): item is RecentServer => typeof item?.url === 'string') : []
+    return Array.isArray(list) ? list.filter((item): item is RecentServer => typeof item?.url === 'string' &&
+      item.url.trim() !== '' && typeof item.name === 'string' && Number.isFinite(item.played)).slice(0, RECENT_SERVERS) : []
   } catch {
     return []
   }
@@ -121,11 +122,20 @@ export function lastLaunch(): Launch | null {
 
 /** Игра из сохранённого текста: слот — по id из нынешнего списка, удалённый — null. */
 function parseLaunch(text: string | null): Launch | null {
-  const saved = JSON.parse(text ?? 'null') as (Omit<Launch, 'slot'> & { slot?: string }) | null
-  if (!saved) return null
-  if (saved.kind !== 'save' && saved.kind !== 'editor') return saved as Launch
-  const slot = listSaves().find((other) => other.id === saved.slot && !other.deleting)
-  return slot ? ({ kind: saved.kind, slot } as Launch) : null
+  const saved: unknown = JSON.parse(text ?? 'null')
+  if (!saved || typeof saved !== 'object' || !('kind' in saved)) return null
+  const { kind } = saved
+  if (kind === 'battle' || kind === 'sandbox') return { kind }
+  if (kind === 'server') {
+    if (!('url' in saved) || typeof saved.url !== 'string' || !saved.url.trim()) return null
+    const lag = 'lag' in saved && typeof saved.lag === 'number' && Number.isFinite(saved.lag) ? Math.max(0, saved.lag) : 0
+    const name = 'name' in saved && typeof saved.name === 'string' ? saved.name : undefined
+    return { kind, url: saved.url, lag, name }
+  }
+  if ((kind !== 'save' && kind !== 'editor') || !('slot' in saved)) return null
+  const slot = listSaves().find(other => other.id === saved.slot && !other.deleting)
+  if (!slot) return null
+  return kind === 'save' ? { kind: 'save', slot } : { kind: 'editor', slot }
 }
 
 /** Игра, в которой вкладка была до перезагрузки; слот берётся свежим из списка, удалённый — забыт. */

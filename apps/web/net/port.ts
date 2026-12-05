@@ -1,4 +1,4 @@
-import { TICKS_PER_SECOND } from '@kharos/sim/sim'
+import { TICKS_PER_SECOND } from '@kharos/sim'
 import { createLocalServer, type LocalPort } from '@kharos/session/local'
 
 /**

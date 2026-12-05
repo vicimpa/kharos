@@ -1,4 +1,4 @@
-import type { NoiseColor } from './synth'
+import type { NoiseColor } from './synth/common'
 
 export type NoiseBuffer = (color: NoiseColor) => AudioBuffer
 

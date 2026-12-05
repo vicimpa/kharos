@@ -1,6 +1,6 @@
-import type { Entity, Time, World } from '@kharos/engine/ecs'
+import type { Entity, Time, WorldView } from '@kharos/engine/ecs'
 import { Owner, Player, Unit } from './components'
-import type { Sim } from './sim'
+import type { GameView, Sim } from './state'
 
 /** Значение поля-ссылки на сущность, когда ссылаться не на кого. */
 export const NONE = -1
@@ -23,17 +23,17 @@ export function rectDistance(left: number, top: number, width: number, height: n
 }
 
 /** Первая запись игрока в порядке мира. Поля отслеживаемого Player действуют до следующего world.set. */
-export function findPlayer(world: World, player: number) {
+export function findPlayer(world: WorldView, player: number) {
   for (const [entity, account] of world.query(Player)) {
     if (account.id === player) return { entity, account }
   }
 }
 
 /** Чья это сущность. Ничья и та, у которой владельца нет вовсе, — игрока 0. */
-export const ownerOf = (sim: Sim, entity: Entity) => sim.world.get(entity, Owner)?.player ?? 0
+export const ownerOf = (sim: GameView, entity: Entity) => sim.world.get(entity, Owner)?.player ?? 0
 
 /** Принадлежит ли сущность игроку. */
-export const isOwn = (sim: Sim, player: number, entity: Entity) => sim.world.get(entity, Owner)?.player === player
+export const isOwn = (sim: GameView, player: number, entity: Entity) => sim.world.get(entity, Owner)?.player === player
 
 /** Свои живые юниты в порядке выбора. Повторный номер не добавляет второго получателя приказа. */
 export function ownUnits(sim: Sim, player: number, selection: readonly number[]) {

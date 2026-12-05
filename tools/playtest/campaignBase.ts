@@ -1,10 +1,17 @@
 import type { Entity } from '@kharos/engine/ecs'
+import type { GameView } from '@kharos/sim'
+import { BUILDINGS, type BuildingType, canBuild, canPlace, isUnlocked } from '@kharos/sim/base'
 import {
-  Assembly, BUILDINGS, Building, Builds, Off, Owner, Player, Position, Producer, Research, Site, Trade, Unit,
-  canBuild, canPlace, canSell, creditsOf, economyOf, hasResearch, isUnlocked, networkOf, saleStockOf, stockOf, stockOfZone, unitSpec,
-  type BuildingType, type Command, type DepositSpot, type Resource, type Sim, type Topic, type UnitType,
-} from '@kharos/sim'
-import { spotNear } from '../harness/scenario'
+  Assembly, Building, Builds, Off, Owner, Player, Position, Producer, Research, Site, Trade, Unit,
+} from '@kharos/sim/components'
+import {
+  type Resource, type Topic, canSell, creditsOf, economyOf, hasResearch, networkOf, saleStockOf, stockOf,
+  stockOfZone,
+} from '@kharos/sim/economy'
+import type { PlayerCommand } from '@kharos/sim/orders'
+import type { DepositSpot } from '@kharos/sim/terrain'
+import { type UnitType, unitSpec } from '@kharos/sim/units'
+import { spotNear } from '../balance/scenario'
 import type { network } from './network'
 
 export type Client = Awaited<ReturnType<ReturnType<typeof network>['join']>>
@@ -15,7 +22,7 @@ export interface BaseSite {
   deposits: DepositSpot[]
 }
 
-export function unitsOf(view: Sim, player: number) {
+export function unitsOf(view: GameView, player: number) {
   const units = []
   for (const [id, unit, owner, at] of view.world.query(Unit, Owner, Position)) {
     if (owner.player === player) units.push({ id, type: unit.type, x: at.x, y: at.y })
@@ -49,7 +56,7 @@ export function campaignBase(client: Client, site: BaseSite) {
   const stock = () => stockOf(view, player).items
   const power = () => economyOf(view, player)
   const builders = () => units().filter(({ id, type }) => type === 'builder' && !world.has(id, Builds)).map(({ id }) => id)
-  async function send(command: Command) {
+  async function send(command: PlayerCommand) {
     await client.command(command)
     sent[command.type] = (sent[command.type] ?? 0) + 1
   }

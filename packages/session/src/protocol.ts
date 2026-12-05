@@ -1,18 +1,19 @@
-import type { Command, SimOptions } from '@kharos/sim'
-import type { EditOp } from '@kharos/sim/editOps'
-import type { DepositView } from '@kharos/sim/depositView'
-import type { CommandInfo } from './commandSyntax'
+import type { SimOptions } from '@kharos/sim'
+import type { EditOp } from '@kharos/sim/editor'
+import type { PlayerCommand } from '@kharos/sim/orders'
+import type { DepositView } from '@kharos/sim/vision'
+import type { CommandInfo } from './commands/syntax'
 import { LAND, decodeDelta, type DeltaChanges } from './codec'
 import type { Text } from '@kharos/i18n/messages'
 
-export { PLAYER_ARG, parseCommand, type CommandInfo } from './commandSyntax'
+export { PLAYER_ARG, parseCommand, type CommandInfo } from './commands/syntax'
 
 /**
  * Версия сетевой игры. Клиент и сервер играют вместе, только если она у них одна: копия мира у клиента собирается
  * из тех же компонентов и правил, что у сервера. Поднимай её при каждом изменении протокола, компонентов из SAVED
  * или симуляции, которое меняет то, что видит клиент.
  */
-export const PROTOCOL_VERSION = 54
+export const PROTOCOL_VERSION = 55
 
 /** Порт сервера по умолчанию. */
 export const DEFAULT_PORT = 8787
@@ -39,14 +40,14 @@ export type ServerMessage =
    * не стало. При смене живого здания на последнее наблюдение (Ghost) и обратно тот же id удаляется перед set.
    * Первое после приветствия приносит видимый мир и запомненные объекты. motion — места и повороты: номер сущности, x, y,
    * поворот (нет — NaN) и срок подряд, см. MOTION_FIELDS; они идут не в set, а отдельно и двоично, см. codec.ts.
-   * Новое и пропавшее приходит в том же тике, остальное — когда до него дошла очередь хоста, см. host.ts: при
+   * Новое и пропавшее приходит в том же тике, остальное — когда до него дошла очередь хоста, см. replication/world.ts: при
    * перегрузке сущность может отстать на несколько тиков, и срок в её движении говорит, на сколько.
    */
   | ({ type: 'delta'; tick: number; motion: number[] } & DeltaChanges)
   /** Сразу после приветствия: что игрок разведал раньше, см. Vision.map. Открытая карта остаётся открытой. */
   | { type: 'explored'; map: number[] }
   /**
-   * Карта мира, сжатая (см. saveLand и packages/session/src/save.ts): двоичный кадр LAND после приветствия. До неё клиент рисует
+   * Карта мира, сжатая (см. saveLand и packages/session/src/save/index.ts): двоичный кадр LAND после приветствия. До неё клиент рисует
    * местность по генератору из приветствия.
    */
   | { type: 'land'; data: Uint8Array }
@@ -62,7 +63,7 @@ export type ServerMessage =
   /** Новые сообщения чата. Хост их не хранит: вошедший позже прошлых не увидит. */
   | { type: 'chat'; lines: ChatLine[] }
   /**
-   * Команды чата, которые клиенту можно, — для дополнения, см. chatCommands.ts. Приходит при входе и когда игрок
+   * Команды чата, которые клиенту можно, — для дополнения, см. commands/complete.ts. Приходит при входе и когда игрок
    * входит в режим администратора или выходит из него; admin — он сейчас администратор.
    */
   | { type: 'commands'; commands: CommandInfo[]; admin: boolean }
@@ -111,7 +112,7 @@ export interface PlayerInfo {
   player: number
   name: string
   online: boolean
-  /** Под защитой новичка: его нельзя атаковать, см. packages/sim/src/shelter.ts. */
+  /** Под защитой новичка: его нельзя атаковать, см. packages/sim/src/players/shelter.ts. */
   safe?: true
 }
 
@@ -139,13 +140,13 @@ export function decodeServer(data: ServerData | ArrayBuffer): ServerMessage {
 
 /** Что клиент шлёт серверу. */
 export type ClientMessage =
-  | { type: 'command'; command: Command }
+  | { type: 'command'; command: PlayerCommand }
   /** Проигравший начинает заново: хост убирает его остатки и ставит новый стартовый набор в новом месте. */
   | { type: 'respawn' }
   /** Сообщение в чат: хост разошлёт его всем с ником автора. */
   | { type: 'chat'; text: string }
   /**
-   * Где камера вкладки: шлётся, когда она сдвинулась. Хост чаще шлёт то, что на экране, см. host.ts, и показывает
+   * Где камера вкладки: шлётся, когда она сдвинулась. Хост чаще шлёт то, что на экране, см. replication/world.ts, и показывает
    * камеры редактору. Верить ей не нужно: больше, чем игрок видит сквозь туман, он не получит.
    */
   | ({ type: 'view' } & ViewBox)

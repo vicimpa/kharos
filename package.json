@@ -18,7 +18,13 @@
     "preview": "vite preview apps/web",
     "test": "bun test",
     "balance": "bun tools/balance.ts",
-    "stress": "bun tools/stress.ts",
+    "bench": "bun tools/bench.ts",
+    "bench:ecs": "bun tools/ecs/bench.ts",
+    "test:game": "bun tools/smoke/soak.ts && bun tools/playtest/multiplayer.ts && bun tools/playtest/victory.ts",
+    "test:integration": "bun tools/smoke/serverLifecycle.ts && bun tools/smoke/localTransport.mjs && bun tools/smoke/remoteReconnect.mjs && bun tools/smoke/sharedSave.mjs && bun tools/smoke/saveCompatibility.mjs && bun tools/smoke/gpuResources.mjs && bun tools/smoke/minimap.mjs",
+    "stress": "bun tools/load/battle.ts",
+    "stress:net": "bun tools/load/network.ts",
+    "stress:melee": "bun tools/load/melee.ts",
     "test:browser": "node tools/smoke/gameplay.mjs"
   },
   "devDependencies": {
@@ -29,6 +35,7 @@
     "@kharos/sim": "workspace:*",
     "@kharos/web": "workspace:*",
     "@types/bun": "^1.4.2",
+    "assemblyscript": "0.28.21",
     "playwright-core": "1.64.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.2"

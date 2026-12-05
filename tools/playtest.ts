@@ -6,13 +6,14 @@ import { createWorld, LOCAL_PLAYER } from '@kharos/session/local'
 import { decodeServer } from '@kharos/session/protocol'
 import { createReplica, type Replica } from '@kharos/session/replica'
 import {
-  BUILDABLE, BUILDINGS, CORE, RESEARCH, UNITS, Building, Drop, Ghost, Health, Owner, Position, Site, Unit,
-  canBuild, canDeploy, canDeployAt, creditsOf, deploySite, hasResearch, isUnlocked, planOf, zoneEconomies, type BuildingType,
-} from '@kharos/sim'
-import { SAVED } from '@kharos/sim/components'
-import { seesDeposit } from '@kharos/sim/deposits'
-import { knownReserve } from '@kharos/sim/depositView'
+  BUILDABLE, BUILDINGS, type BuildingType, CORE, canBuild, canDeploy, canDeployAt, deploySite, isUnlocked,
+} from '@kharos/sim/base'
+import { Building, Drop, Ghost, Health, Owner, Position, SAVED, Site, Unit } from '@kharos/sim/components'
+import { RESEARCH, creditsOf, hasResearch, planOf, zoneEconomies } from '@kharos/sim/economy'
 import { DEFAULT_BATTLE_CONFIG } from '@kharos/sim/settings'
+import { seesDeposit } from '@kharos/sim/terrain'
+import { UNITS } from '@kharos/sim/units'
+import { knownReserve } from '@kharos/sim/vision'
 import { currentStep, stepTarget, stepsDone } from '@kharos/web/game/firstSteps'
 
 const seed = Number(process.argv[2] ?? DEFAULT_CONFIG.seed)

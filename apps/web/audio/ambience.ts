@@ -1,5 +1,5 @@
 import { loop, type NoiseBuffer } from './flight'
-import { random, type DistantName } from './synth'
+import { random, type DistantName } from './synth/common'
 
 /**
  * Каким фон должен быть сейчас: погода у игрока, высота камеры и обстановка. Обстановку фон сам сглаживает — её

@@ -5,19 +5,19 @@ import { join } from 'node:path'
 import type { Entity } from '@kharos/engine/ecs'
 import { batchLand, DEFAULT_CONFIG, peakOf, Terrain } from '@kharos/engine/terrain'
 import { createWorldWriter, loadWorld } from '@kharos/server/worldFile'
+import { type GameView, createSim } from '@kharos/sim'
+import { BUILDINGS, type BuildingType, canBuild, isOpenGate, placeBuilding, siteAt } from '@kharos/sim/base'
 import {
-  BUILDINGS, Building, Chaser, Drop, Ghost, Hauler, Health, Interceptor, Inventory, Mark, Missile, Off, Owner, Path, Position, Producer,
-  Silo, Site, Tactics, Trade, Transfer, Unit, Upgrade, allied, amountOf, canBuild, createSim, creditsOf, hasResearch, isDefeated,
-  isOpenGate, isPaved, networkOf, planOf, siteAt, type BuildingType, type Command, type Sim,
-} from '@kharos/sim'
-import { placeBuilding } from '@kharos/sim/buildings'
-import { addDeposit } from '@kharos/sim/deposits'
-import { addCredits } from '@kharos/sim/economy'
+  Building, Chaser, Drop, Ghost, Hauler, Health, Interceptor, Inventory, Mark, Missile, Off, Owner, Path,
+  Position, Producer, Silo, Site, Tactics, Trade, Transfer, Unit, Upgrade,
+} from '@kharos/sim/components'
+import { addCredits, amountOf, creditsOf, grantResearch, hasResearch, networkOf, planOf, put } from '@kharos/sim/economy'
 import { paint } from '@kharos/sim/editor'
-import { editTile } from '@kharos/sim/landMemory'
-import { grantResearch } from '@kharos/sim/research'
-import { put } from '@kharos/sim/storage'
+import type { PlayerCommand } from '@kharos/sim/orders'
+import { allied, isDefeated } from '@kharos/sim/players'
+import { addDeposit, isPaved } from '@kharos/sim/terrain'
 import { spawnUnit } from '@kharos/sim/units'
+import { editTile } from '@kharos/sim/vision'
 import { network, until } from './network'
 
 type Client = Awaited<ReturnType<ReturnType<typeof network>['join']>>
@@ -25,8 +25,9 @@ const names = ['Atlas', 'Borey', 'Cygnus', 'Delta'] as const
 const sim = createSim({ generator: DEFAULT_CONFIG, size: 512, rules: { protection: 0 } })
 // Выбирается то же стартовое место при повторном прогоне сетевых игроков.
 let seed = 1337
-Math.random = () => ((seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 2 ** 32)
-const match = network(sim)
+const random = () => ((seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 2 ** 32)
+let chatTime = 0
+const match = network(sim, undefined, { random, now: () => chatTime + sim.time.tick * sim.time.step * 1000 })
 const world = sim.world
 const results: { name: string; status: 'pass' | 'fail'; tick: number; details?: string }[] = []
 
@@ -39,12 +40,12 @@ async function check(name: string, run: () => Promise<string | void>) {
   }
   console.log(JSON.stringify(results[results.length - 1]))
 }
-const pos = (view: Sim, id: Entity) => view.world.get(id, Position)!
-const stock = (view: Sim, id: Entity, resource: Parameters<typeof put>[1]) => amountOf(view.world.get(id, Inventory)!, resource)
-function owned(view: Sim, player: number, type: BuildingType) {
+const pos = (view: GameView, id: Entity) => view.world.get(id, Position)!
+const stock = (view: GameView, id: Entity, resource: Parameters<typeof put>[1]) => amountOf(view.world.get(id, Inventory)!, resource)
+function owned(view: GameView, player: number, type: BuildingType) {
   for (const [id, building, owner] of view.world.query(Building, Owner)) if (building.type === type && owner.player === player) return id
 }
-function unit(view: Sim, player: number, type: string) {
+function unit(view: GameView, player: number, type: string) {
   for (const [id, body, owner] of view.world.query(Unit, Owner)) if (body.type === type && owner.player === player) return id
   throw new Error(`Нет ${type} игрока ${player}`)
 }
@@ -58,12 +59,12 @@ function buildAt(client: Client, kind: BuildingType, at: { x: number; y: number 
   }
   throw new Error(`${client.name}: нет площадки для ${kind}`)
 }
-async function orders(commands: readonly (readonly [Client, Command])[], ticks: number) {
+async function orders(commands: readonly (readonly [Client, PlayerCommand])[], ticks: number) {
   for (const [client, command] of commands) await client.command(command)
   await match.advance(ticks)
 }
 async function chat(from: Client, text: string, ready: () => boolean) {
-  await Bun.sleep(510)
+  chatTime += 500
   from.message({ type: 'chat', text })
   await until(`${from.name}: ${text}`, ready)
 }

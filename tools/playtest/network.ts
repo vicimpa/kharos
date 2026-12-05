@@ -1,9 +1,10 @@
 import { createListener } from '@kharos/server/listener'
 import { DEFAULT_LIMITS } from '@kharos/server/limits'
-import { createHost, type HostSave } from '@kharos/session/host'
+import { createHost, type HostOptions, type HostSave } from '@kharos/session/host'
 import { decodeServer, PROTOCOL_VERSION, type ClientMessage } from '@kharos/session/protocol'
 import { createReplica, type Replica } from '@kharos/session/replica'
-import type { Command, Sim } from '@kharos/sim'
+import type { Sim } from '@kharos/sim'
+import type { PlayerCommand } from '@kharos/sim/orders'
 
 export async function until(description: string, ready: () => boolean) {
   const end = performance.now() + 5000
@@ -13,18 +14,19 @@ export async function until(description: string, ready: () => boolean) {
   }
 }
 
-export function network(sim: Sim, saved?: Omit<HostSave, 'sim'>) {
-  const host = createHost(sim, undefined, saved, { budget: { bytes: 256 * 1024 } })
+export function network(sim: Sim, saved?: Omit<HostSave, 'sim'>, options: HostOptions = {}) {
+  const queued = new Map<number, number>()
+  const host = createHost(sim, undefined, saved, {
+    budget: { bytes: 256 * 1024 },
+    ...options,
+    onCommand(player, command) {
+      queued.set(player, (queued.get(player) ?? 0) + 1)
+      options.onCommand?.(player, command)
+    },
+  })
   const listener = createListener(host, 0, DEFAULT_LIMITS, '', () => false, '127.0.0.1')()
   const clients = new Set<{ replica: Replica; failure: () => Error | undefined }>()
   let receivedBytes = 0
-  const queued = new Map<number, number>()
-  const send = sim.send.bind(sim)
-  sim.send = (player, command) => {
-    send(player, command)
-    queued.set(player, (queued.get(player) ?? 0) + 1)
-  }
-
   return {
     host,
     get receivedBytes() { return receivedBytes },
@@ -63,7 +65,7 @@ export function network(sim: Sim, saved?: Omit<HostSave, 'sim'>) {
         return {
           name, player, id, replica: local,
           message(message: ClientMessage) { socket.send(JSON.stringify(message)) },
-          async command(command: Command) {
+          async command(command: PlayerCommand) {
             const before = queued.get(player)
             socket.send(JSON.stringify({ type: 'command', command } satisfies ClientMessage))
             await until(`${name}: хост не принял ${command.type}`, () => queued.get(player) !== before || !!failure)

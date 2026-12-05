@@ -1,13 +1,14 @@
 import { component } from '@kharos/engine/ecs'
-import type { CarryOrder } from './carrying'
-import type { BuildingType } from './buildingTypes'
-import type { Amounts, Good, Product, Resource } from './resources'
-import type { TurretType } from './turrets'
-import type { UnitType } from './unitTypes'
-import type { WeaponType } from './weapons'
-import type { PaveKind } from './paved'
-import type { Stance } from './tactics'
-import type { QueuedOrder } from './playerCommand'
+import type { Topic } from './data/research'
+import type { CarryOrder } from './logistics/carrying'
+import type { BuildingType } from './base/buildingTypes'
+import type { Amounts, Good, Product, Resource } from './economy/resources'
+import type { TurretType } from './combat/turrets'
+import type { UnitType } from './units/unitTypes'
+import type { WeaponType } from './combat/weapons'
+import type { PaveKind } from './terrain/paved'
+import type { Stance } from './units/tactics'
+import type { QueuedOrder } from './orders/command'
 
 /** Место на карте в тайлах. У здания — левый верхний тайл основания, у юнита — его центр. */
 export const Position = component('Position', { x: 0, y: 0 })
@@ -61,7 +62,7 @@ export const Unit = component('Unit', {
  * упёрся и не объехал: путь ему проложит planPaths. best — ближе скольких тайлов юнит уже подбирался к нынешней
  * точке пути; −1 — ещё не мерил. Пока он подбирается ближе, wait не растёт: застрявший — не тот, кто стоит, а тот, кто
  * не приближается.
- * slot — гонящийся едет на своё место у цели, см. attackPositions.ts: достав до цели раньше, он не встаёт.
+ * slot — гонящийся едет на своё место у цели, см. combat/positions.ts: достав до цели раньше, он не встаёт.
  */
 export const Path = component('Path', () => ({ points: [] as number[], goalX: 0, goalY: 0, wait: 0, tries: 0, near: 0, roads: false, direct: false, stuck: false, best: -1, slot: false, interaction: undefined as true | undefined }))
 
@@ -70,11 +71,17 @@ export const Path = component('Path', () => ({ points: [] as number[], goalX: 0,
  * earned — заработанная доля кредита, ещё не дошедшая до целого. rewards — какие награды игрок уже получил, по порядку.
  * away — сколько он заработал за нынешнее отсутствие, см. Rules.offlineIncome; в сети — ноль. camera — где у него
  * камера в начале игры: середина экрана в тайлах и масштаб, x, y, zoom; пусто — у его юнитов. Задаёт редактор.
- * research — какие темы игрок исследовал, по порядку; plan — какие его лаборатории ведут по очереди, первая — нынешняя;
+ * research — какие темы игрок исследовал, по порядку; plan — очередь тем лабораторий.
  * progress — какая доля начатых тем уже сделана и оплачена; см. research.ts. safe — до какого тика у него защита новичка,
  * см. shelter.ts; ноль — её нет.
  */
-export const Player = component('Player', () => ({ id: 0, credits: 0, earned: 0, rewards: [] as string[], away: 0, camera: [] as number[], research: [] as string[], plan: [] as string[], progress: {} as Record<string, number>, safe: 0, allies: [] as number[], head: -1, offered: [] as number[], asked: [] as number[] }), { tracked: true })
+export const Player = component('Player', () => ({
+  id: 0, credits: 0, earned: 0, rewards: [] as string[], away: 0, camera: [] as number[],
+  research: [] as string[], plan: [] as string[], progress: {} as Record<string, number>,
+  // Какая тема первая, что фактически исследуем, с какого тика ждём сырьё (-1 — оно есть) и когда проверяли.
+  lab: undefined as { head: Topic; active: Topic; since: number; checked: number } | undefined,
+  safe: 0, allies: [] as number[], head: -1, offered: [] as number[], asked: [] as number[],
+}), { tracked: true })
 
 /**
  * Производство юнитов: есть у MCV и у главного здания.
@@ -134,7 +141,7 @@ export const Deposit = component('Deposit', { mined: 0, spent: false })
 
 /**
  * Грузовик. Груз лежит в его складе (Inventory). mine — шахта, к которой его привязал игрок; -1 — свободен:
- * тогда работу ему даёт диспетчер зон (см. logistics.ts). Работа — перевезти до amount груза resource со склада
+ * тогда работу ему даёт диспетчер зон (см. logistics/dispatch.ts). Работа — перевезти до amount груза resource со склада
  * from на склад to; from = -1 — работы нет, to = -1 — куда везти, решится, когда наберёт груз. full — груз набран
  * и едет к to; loading — в этот тик идёт погрузка или выгрузка; waiting — уже получил приказ подъехать к лучу.
  */
@@ -164,7 +171,7 @@ export const Hauler = component('Hauler', () => ({
   pickup: -1,
   /**
    * Здания, которые грузовик обслуживает: он возит только по их заявкам, а груз берёт где угодно у игрока.
-   * Пусто — назначения нет. См. logistics.ts.
+   * Пусто — назначения нет. См. logistics/dispatch.ts.
    */
   serve: [] as number[],
   /** Ручной приказ игрока «взять здесь, отвезти туда», см. carrying.ts; null — такого приказа нет. */
@@ -185,7 +192,7 @@ export const Hauler = component('Hauler', () => ({
  * Склад: груз, который лежит в здании или едет в юните. items — сколько какого груза, вместе с рудой; capacity —
  * сколько помещается всего, любого груза вместе; accepts — какой груз сюда кладут, пусто — любой; limits — сколько
  * каждого груза помещается самое большее: так стройка принимает ровно свои материалы, а переработка — буфер руды.
- * reserve — резерв хранилища: столько груза оно не выдаёт никому, кроме продажи, см. givenBy в logistics.ts.
+ * reserve — резерв хранилища: столько груза оно не выдаёт никому, кроме продажи, см. givenBy в logistics/flows.ts.
  * Между складами груз переносит транспортный луч: см. Beam и inventory.ts.
  */
 export const Inventory = component('Inventory', () => ({ items: {} as Amounts, capacity: 0, accepts: [] as readonly Good[], limits: {} as Amounts, reserve: 0 }))
@@ -330,11 +337,8 @@ export const Off = component('Off', {})
  */
 export const Unreachable = component('Unreachable', { until: 0 })
 
-/**
- * Потребитель энергии занят делом и просит у зоны всю свою энергию; без метки — стоит и просит меньше. Ставит
- * хост, см. busy.ts.
- */
-export const Busy = component('Busy', {})
+/** Полная нагрузка здания сохраняется до тика until, в том числе после загрузки. */
+export const Busy = component('Busy', { until: 0 })
 
 /**
  * Генератор щита: charge — запас в единицах прочности; hit — тик последнего погашенного попадания (до паузы
@@ -352,7 +356,7 @@ export const Accumulator = component('Accumulator', { charge: 0, flow: 0 })
 
 /**
  * Заказ станции запроса: сколько какого готового груза она держит у себя. Грузовики и трубы довозят недостающее,
- * лишнее увозят в хранилища. См. BuildingSpec.requester и setWanted в logistics.ts.
+ * лишнее увозят в хранилища. См. BuildingSpec.requester и setWanted в logistics/requests.ts.
  */
 export const Wanted = component('Wanted', () => ({ items: {} as Amounts }))
 
@@ -364,7 +368,7 @@ export const Reactor = component('Reactor', { left: 0 })
 
 /**
  * Взрыв, который бьёт по площади всех без разбора — своих, союзных и чужих: авария реактора, ядерный удар. Живёт
- * до ближайшего боя: урон damage до core тайлов от центра, дальше спадает до нуля на краю radius. См. fight в combat.ts.
+ * до ближайшего боя: урон damage до core тайлов от центра, дальше спадает до нуля на краю radius. См. fight в combat/fight.ts.
  */
 export const Burst = component('Burst', { radius: 0, damage: 0, core: 0 })
 
@@ -405,7 +409,7 @@ export const Chaser = component('Chaser', { fromX: 0, fromY: 0, toX: 0, toY: 0, 
  */
 /**
  * Вспышка ядерного взрыва: до тика until всем игрокам виден круг radius вокруг неё — туман там на миг снят у каждого,
- * где бы он ни был. См. silos.ts и vision.ts.
+ * где бы он ни был. См. silos.ts и vision/entities.ts.
  */
 export const Glare = component('Glare', { radius: 0, until: 0 })
 
@@ -413,7 +417,7 @@ export const Mark = component('Mark', () => ({ kind: 'launch' as 'launch' | 'str
 
 /**
  * Очередь приказов юнита, отданных с Shift: следующий он берёт, когда закончит нынешнее дело. group — общий номер
- * приказа, отданного нескольким юнитам сразу: такой приказ они берут вместе, чтобы встать строем. См. orders.ts.
+ * приказа, отданного нескольким юнитам сразу: такой приказ они берут вместе, чтобы встать строем. См. orders/follow.ts.
  */
 export const Orders = component('Orders', () => ({ list: [] as { group: number; command: QueuedOrder }[] }))
 
@@ -468,5 +472,5 @@ export const Dig = component('Dig', { kind: 'peak' as 'peak' | 'cliff', cost: 0,
  */
 export const Ghost = component('Ghost', { blocked: false })
 
-/** Реестр сохранения. Публичные проекции его компонентов проверяются в net.test.ts. */
+/** Реестр сохранения. Публичные проекции его компонентов проверяются в tests/session/wire.test.ts. */
 export const SAVED = [Position, Building, Health, Repair, Turret, Attached, Carrier, Owner, Unit, Path, Player, Producer, Converting, Deploys, Site, Builds, Fetch, Deposit, Hauler, Inventory, Beam, Assembly, Trade, Transfer, Armed, Shot, Blast, Pave, Drop, Tactics, Doomed, Orders, Off, Busy, Batch, Upgrade, Research, Scan, Gate, Shield, Accumulator, Reactor, Burst, Silo, Missile, Interceptor, Chaser, Mark, Glare, Dig, Unreachable, Magazine, Wanted]

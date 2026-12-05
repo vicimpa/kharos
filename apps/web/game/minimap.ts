@@ -1,10 +1,14 @@
 import { biomeAt, sampleLand, terrainAt, type Land } from '@kharos/engine/terrain'
-import { BUILDINGS, Building, DEPOSIT_CELL, DEPOSIT_SIZE, Ghost, Mark, Missile, Owner, Position, Site, Unit, alliesOf, buildingSpec, depositsIn, type Sim } from '@kharos/sim'
+import type { GameView } from '@kharos/sim'
+import { BUILDINGS, buildingSpec } from '@kharos/sim/base'
+import { Building, Ghost, Mark, Missile, Owner, Position, Site, Unit } from '@kharos/sim/components'
+import { alliesOf } from '@kharos/sim/players'
+import { DEPOSIT_CELL, DEPOSIT_SIZE, depositsIn } from '@kharos/sim/terrain'
+import type { VisionField } from '@kharos/sim/vision'
 import { missileAt } from './missiles'
 import { ALERT_SECONDS } from './alerts'
-import { cssColor } from './resourceColors'
+import { cssColor } from '../render/art/colors'
 import type { Scene } from './scene'
-import type { VisionField } from '@kharos/sim/vision'
 
 /**
  * Сторона холста, под которую подобраны размеры значков: на холсте крупнее они растут вместе с ним. Сам холст —
@@ -57,12 +61,12 @@ export function createMinimap(scene: Scene) {
    * Как карта ложится на квадрат мини-карты: вписана по большей стороне, по центру. scale — пикселей на тайл,
    * (left, top) — тайл в левом верхнем углу мини-карты, span — сколько тайлов в её стороне.
    */
-  const fit = ({ left, top, right, bottom }: Sim['bounds']) => {
+  const fit = ({ left, top, right, bottom }: GameView['bounds']) => {
     const span = Math.max(right - left, bottom - top)
     return { span, scale: size / span, left: left - (span - (right - left)) / 2, top: top - (span - (bottom - top)) / 2 }
   }
 
-  const refreshDeposits = (sim: Sim) => {
+  const refreshDeposits = (sim: GameView) => {
     const { left, top, right, bottom } = sim.bounds
     depositRevision = sim.deposits.revision
     deposits = []
@@ -78,7 +82,7 @@ export function createMinimap(scene: Scene) {
   }
 
   /** Досчитывает строки местности, пока не выйдет время кадра. */
-  const prepare = (sim: Sim) => {
+  const prepare = (sim: GameView) => {
     if (!terrain || row >= size) return
     const { bounds } = sim
     const view = fit(bounds)

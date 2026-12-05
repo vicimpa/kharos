@@ -72,10 +72,10 @@ try {
           window.units = () => {
             session.sim.advance(0)
             const own = []
-            for (const [id, , owner] of session.sim.world.query(Unit, Owner)) if (owner.player === session.player) own.push(id)
+            for (const [id, , owner] of session.sim.world.query(Unit, Owner)) if (owner.player === session.sim.player) own.push(id)
             return own.sort((a, b) => a - b)
           }
-          return session.player
+          return session.sim.player
         } catch (reason) {
           return reason instanceof PasswordRequired ? 'password' : reason.name === 'AbortError' ? reason.name : reason.message
         } finally { window.cancelWelcome = null }

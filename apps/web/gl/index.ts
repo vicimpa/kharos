@@ -19,7 +19,7 @@ export function createContext(canvas: HTMLCanvasElement) {
  * Как новый цвет ложится на уже нарисованное. Цвета — с предумноженной альфой.
  * none — заменяет, alpha — обычная прозрачность, add — прибавляется (свет), multiply — умножается (тень, затемнение).
  */
-export type Blend = 'none' | 'alpha' | 'add' | 'multiply'
+type Blend = 'none' | 'alpha' | 'add' | 'multiply'
 
 export function setBlend(gl: WebGL2RenderingContext, blend: Blend) {
   if (blend === 'none') {

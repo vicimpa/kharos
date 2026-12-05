@@ -1,4 +1,4 @@
-import { SYNTH_RATE } from './bank'
+import { SYNTH_RATE } from './bank/samples'
 
 /** У браузеров без userActivation запоминаем нажатие кнопки на экране загрузки. */
 let activated = false

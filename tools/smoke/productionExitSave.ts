@@ -1,8 +1,10 @@
 // Файл для браузерного сценария SIM-01. В центре камеры — производитель, готовый строитель ждёт за стеной.
 import { encodeSave } from '@kharos/session/save'
 import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
-import { BUILDINGS, buildTicks, createSim, Producer } from '@kharos/sim'
-import { placeBuilding } from '@kharos/sim/buildings'
+import { createSim } from '@kharos/sim'
+import { BUILDINGS, placeBuilding } from '@kharos/sim/base'
+import { Producer } from '@kharos/sim/components'
+import { buildTicks } from '@kharos/sim/economy'
 import { setPlayerCamera } from '@kharos/sim/editor'
 
 const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 96, fog: false, rules: { techTree: false } })

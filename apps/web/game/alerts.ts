@@ -1,10 +1,14 @@
-import type { Audio } from '../audio/audio'
-import type { SoundName } from '../audio/sounds'
+import type { Audio } from '../audio/mixer'
+import type { SoundName } from '../audio/bank/catalog'
 import type { Entity } from '@kharos/engine/ecs'
-import { Building, Chaser, Health, Mark, Missile, Owner, Position, Shot, Unit, WARNING, alliesIn, buildingSpec, type Sim } from '@kharos/sim'
+import type { GameView } from '@kharos/sim'
+import { buildingSpec } from '@kharos/sim/base'
+import { WARNING } from '@kharos/sim/combat'
+import { Building, Chaser, Health, Mark, Missile, Owner, Position, Shot, Unit } from '@kharos/sim/components'
+import { alliesIn } from '@kharos/sim/players'
+import { DEPOSIT_SIZE } from '@kharos/sim/terrain'
 import { missileAt } from './missiles'
 import { tileKey } from '@kharos/engine/terrain'
-import { DEPOSIT_SIZE } from '@kharos/sim/deposits'
 import type { Scene } from './scene'
 
 /** Не чаще этого, в секундах, игрока предупреждают, что замечен противник. */
@@ -26,12 +30,12 @@ const DOWNED_REACH = 2
 /** Громкость сигналов: они слышны всегда, где бы ни была камера. */
 const VOLUME = 0.7
 
-export type AlertKind = 'attacked' | 'spotted' | 'found' | 'nuke' | 'intercepted' | 'ping'
+type AlertKind = 'attacked' | 'spotted' | 'found' | 'nuke' | 'intercepted' | 'ping'
 
 /** Что сказать об уведомлении: ключ строки в разделе hud.alerts словаря. */
-export type AlertText = 'spotted' | 'baseAttacked' | 'unitsAttacked' | 'oreFound' | 'nukeLaunched' | 'nukeIncoming' | 'nukeImminent' | 'nukeIntercepted' | 'nukeDowned' | 'allyPing' | 'ownPing'
+type AlertText = 'spotted' | 'baseAttacked' | 'unitsAttacked' | 'oreFound' | 'nukeLaunched' | 'nukeIncoming' | 'nukeImminent' | 'nukeIntercepted' | 'nukeDowned' | 'allyPing' | 'ownPing'
 
-export interface Alert {
+interface Alert {
   id: number
   kind: AlertKind
   text: AlertText
@@ -76,7 +80,7 @@ export function createAlerts(scene: Pick<Scene, 'sim' | 'player'>, audio: Audio 
   }
 }
 
-function createAlertFeed(sim: Sim, player: number, audio: Audio | null, nextId: () => number) {
+function createAlertFeed(sim: GameView, player: number, audio: Audio | null, nextId: () => number) {
   let clock = 0
   let health = new Map<Entity, number>()
   let foes = new Set<Entity>()

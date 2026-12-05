@@ -1,0 +1,157 @@
+import type { Entity, WorldView } from '@kharos/engine/ecs'
+import { RESEARCH, type Topic, type TopicSpec } from '../data/research'
+import { Player } from '../components'
+import { entriesOf, type Amounts } from './resources'
+import type { GameView, Sim } from '../state'
+
+export { RESEARCH, type TopicSpec, type Topic, type Trigger } from '../data/research'
+
+/**
+ * Темы исследований и то, что игрок уже открыл. Отдельно от research.ts: темы нужны и видам зданий и юнитов,
+ * а само исследование зависит от них — так модули не замыкаются в круг.
+ *
+ * Тема тратит то, из чего делают открываемое: плавка — руду металла, стройблоки — металл и кремний, танк — металл
+ * и компоненты; тема без такого сырья (казармы) — только кредиты. Чем глубже тема в дереве, тем она сложнее: ярус —
+ * на единицу больше самого глубокого из её предшественников, и каждый ярус умножает и цену, и срок на
+ * Rules.researchGrowth (см. topicPrice).
+ *
+ * Темы-открытия (trigger) лаборатории не ведут: они открываются сами, когда с игроком что-то случилось, — нашёл
+ * месторождение, впервые переработал руду (см. triggers в research.ts). Ярус они не добавляют.
+ *
+ * Тема не предлагается раньше, чем от неё будет толк: переработку руды не изучить, пока её месторождение не найдено,
+ * трубы — пока нет металла, пехоту — пока нет патронов, накопитель — пока нет лития. Иначе зелёная плитка в начале
+ * игры зовёт тратить кредиты на то, чем ещё нельзя пользоваться.
+ */
+
+export const TOPICS = Object.keys(RESEARCH) as Topic[]
+export const topicSpec = (topic: Topic): TopicSpec => RESEARCH[topic]
+export const isTopic = (topic: unknown): topic is Topic => typeof topic === 'string' && Object.hasOwn(RESEARCH, topic)
+/** Предшественники темы: без них её не начать. */
+export const topicsBefore = (topic: Topic) => topicSpec(topic).after ?? []
+
+/** Какое исследование открывает покрытие: фундамент, дорогу и мост — дорогу по болоту. */
+export const PAVE_RESEARCH = { foundation: 'foundation', road: 'roads', bridge: 'bridges' } as const satisfies Record<string, Topic>
+
+/** Тема-открытие ли это: её не исследуют, она открывается сама. */
+export const isTrigger = (topic: Topic) => topicSpec(topic).trigger !== undefined
+
+const tiers = new Map<Topic, number>()
+/**
+ * Ярус сложности темы: 1 — без предшественников, дальше — на единицу глубже самого глубокого из них. Открытия — ярус 1
+ * и сложности не добавляют.
+ */
+export function tierOf(topic: Topic): number {
+  let tier = tiers.get(topic)
+  if (tier === undefined) tiers.set(topic, (tier = 1 + Math.max(0, ...topicsBefore(topic).filter((before) => !isTrigger(before)).map(tierOf))))
+  return tier
+}
+
+/** Цена темы первого яруса в кредитах и её срок в секундах работы одной лаборатории при полной энергии. */
+export const TIER_CREDITS = 100
+export const TIER_SECONDS = 20
+
+/** Сущности игроков по номеру: о счёте игрока спрашивают тысячи раз за тик, и перебирать для этого мир дорого. */
+const accounts = new WeakMap<WorldView, Map<number, Entity>>()
+
+/** Сущность игрока player со счётом, исследованиями и планом (Player); undefined — такого игрока нет. */
+export function playerEntity(sim: GameView, player: number): Entity | undefined {
+  let index = accounts.get(sim.world)
+  if (!index) {
+    const fresh = new Map<number, Entity>()
+    sim.world.observe([Player], (entity, data) => {
+      const { id } = data
+      fresh.set(id, entity)
+      return () => void (fresh.get(id) === entity && fresh.delete(id))
+    })
+    accounts.set(sim.world, (index = fresh))
+  }
+  return index.get(player)
+}
+
+/** Что игрок уже исследовал, по порядку. */
+export function researchOf(sim: GameView, player: number): readonly string[] {
+  const entity = playerEntity(sim, player)
+  return entity === undefined ? [] : sim.world.get(entity, Player)!.research
+}
+
+/** Открыта ли игроку тема. Без дерева технологий (Rules.techTree) открыто всё. */
+export const hasResearch = (sim: GameView, player: number, topic: Topic | undefined) =>
+  topic === undefined || !sim.rules.techTree || researchOf(sim, player).includes(topic)
+
+/** Цена темы целиком: кредиты, что она тратит, и секунды работы одной лаборатории при полной энергии. */
+export interface TopicPrice {
+  cost: number
+  materials: Amounts
+  seconds: number
+}
+
+/**
+ * Что тема стоит целиком по правилам мира: ярус сложности умножает цену и срок на researchGrowth, researchScale множит
+ * цену, researchSlow — срок. Платят не сразу, а по ходу работы: лаборатория тратит долю цены за долю исследования.
+ */
+export function priceOf(topic: Topic, { researchScale, researchGrowth, researchSlow }: Pick<Sim['rules'], 'researchScale' | 'researchGrowth' | 'researchSlow'>): TopicPrice {
+  if (isTrigger(topic)) return { cost: 0, materials: {}, seconds: 0 }
+  const factor = researchGrowth ** (tierOf(topic) - 1)
+  const materials: Amounts = {}
+  for (const [good, amount] of entriesOf(topicSpec(topic).uses ?? {})) materials[good] = Math.round(amount * factor * researchScale)
+  return { cost: Math.round(TIER_CREDITS * factor * researchScale), materials, seconds: TIER_SECONDS * factor * researchSlow }
+}
+
+export const topicPrice = (sim: GameView, topic: Topic) => priceOf(topic, sim.rules)
+
+/**
+ * Темы, которые надо исследовать, чтобы открыть эту, вместе с ней самой, в порядке, в каком их можно вести:
+ * предшественники раньше. Уже открытые пропускаются.
+ */
+export function pathTo(topic: Topic, done: readonly string[]): Topic[] {
+  const path: Topic[] = []
+  const visit = (next: Topic) => {
+    if (done.includes(next) || path.includes(next)) return
+    for (const before of topicsBefore(next)) visit(before)
+    path.push(next)
+  }
+  visit(topic)
+  return path
+}
+
+/** Тема ещё не изучена и все её предшественники уже известны игроку. */
+export function canResearchTopic(topic: string, known: readonly string[]): topic is Topic {
+  return isTopic(topic) && !known.includes(topic) && topicsBefore(topic).every(before => known.includes(before))
+}
+
+/**
+ * Темы плана игрока, которые можно вести сейчас, в порядке плана: ещё не открытые, с открытыми предшественниками.
+ * Первая — головная: за неё лаборатории берутся прежде остальных.
+ */
+export function openTopics(sim: GameView, player: number): Topic[] {
+  if (!sim.rules.techTree) return []
+  const entity = playerEntity(sim, player)
+  if (entity === undefined) return []
+  const { plan, research: known } = sim.world.get(entity, Player)!
+  return plan.filter((topic): topic is Topic => canResearchTopic(topic, known))
+}
+
+/** Выбор лабораторий на последнем тике. Для нового плана показываем первую доступную тему. */
+export function currentTopic(sim: GameView, player: number, open = openTopics(sim, player)): Topic | undefined {
+  const entity = playerEntity(sim, player)
+  const lab = entity === undefined ? undefined : sim.world.get(entity, Player)?.lab
+  return lab && lab.head === open[0] && open.includes(lab.active) ? lab.active : open[0]
+}
+
+/**
+ * Сколько чего ещё потратят до конца нынешняя тема игрока и головная тема плана, если ведут не её: цена за вычетом
+ * сделанного. Сырьё головной лаборатории ждут и держат и пока заняты другой: иначе грузовики увезли бы привезённое,
+ * а вернуться к ней было бы не с чем. Пусто — темы нет.
+ */
+export function researchNeeds(sim: GameView, player: number): Amounts {
+  const open = openTopics(sim, player)
+  const current = currentTopic(sim, player, open)
+  if (!current) return {}
+  const { progress } = sim.world.get(playerEntity(sim, player)!, Player)!
+  const needs: Amounts = {}
+  for (const topic of new Set([open[0], current])) {
+    const left = 1 - (progress[topic] ?? 0)
+    for (const [good, amount] of entriesOf(topicPrice(sim, topic).materials)) needs[good] = (needs[good] ?? 0) + amount * left
+  }
+  return needs
+}

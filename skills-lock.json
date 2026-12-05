@@ -7,11 +7,25 @@
       "source": "masterno/agent-skills",
       "sourceType": "github"
     },
+    "agent-legibility-review": {
+      "commit": "085e8957068bd0bed328faae9ac52aee24327fdf",
+      "computedHash": "1bce093bd9a4f4b70c2b028b9b00c1d554c55ad2568e1a665c8e042368acb07d",
+      "skillPath": "skills/agent-legibility-review/SKILL.md",
+      "source": "ruicore/codex-skills",
+      "sourceType": "github"
+    },
     "architectural-refactor": {
       "commit": "0f90f074fd018ffbd7fab9d96d65fee23d44295d",
       "computedHash": "0003749b87011bb7b50621ffe64a221d51d737423a32cbb2ba45637b8c5a12c0",
       "skillPath": "skills/architectural-refactor/SKILL.md",
       "source": "petekp/agent-skills",
+      "sourceType": "github"
+    },
+    "architecture-review": {
+      "commit": "085e8957068bd0bed328faae9ac52aee24327fdf",
+      "computedHash": "fd27fd8d7d1763ce35037b62c9714494b2baaf22816d46366674fd3c0cc453da",
+      "skillPath": "skills/architecture-review/SKILL.md",
+      "source": "ruicore/codex-skills",
       "sourceType": "github"
     },
     "better-codex": {
@@ -42,11 +56,32 @@
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
+    "coding-standards": {
+      "commit": "e442be5f75f21fe55833759517ff9424f5b91a9c",
+      "computedHash": "73fe628debd509f98b02cc6d0e367b897b48e894941183dd578237651a0253d4",
+      "skillPath": "coding-standards/SKILL.md",
+      "source": "thoriqakbar0/skills",
+      "sourceType": "github"
+    },
     "configuration-single-source-of-truth": {
       "commit": "c0f65bc53c917d50786f8e57d3a889abcdb44087",
       "computedHash": "e4746d7cb34d4a8611e8ec62561d67f53fd627cd40236405bf0d42b20f811d0c",
       "skillPath": "skills/configuration-single-source-of-truth/SKILL.md",
       "source": "pedro-angel/agent-methodology",
+      "sourceType": "github"
+    },
+    "core-typescript": {
+      "commit": "2b817480020ca1457f3c93b3509880f932a3cd01",
+      "computedHash": "c79953c37b5b842dd7f801c3a8b22eadf865568a0cf5c537155bde3207ac2ec3",
+      "skillPath": "skills/core-typescript/SKILL.md",
+      "source": "danielteles/awesome-agent-skills",
+      "sourceType": "github"
+    },
+    "diagnose": {
+      "commit": "085e8957068bd0bed328faae9ac52aee24327fdf",
+      "computedHash": "b12ddd6f1d60e789d19022541cf047171ab675e867c9f01e4b8a3799e527f9cb",
+      "skillPath": "skills/diagnose/SKILL.md",
+      "source": "ruicore/codex-skills",
       "sourceType": "github"
     },
     "domain-modeling": {
@@ -56,11 +91,116 @@
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
+    "e2e-testing": {
+      "commit": "2b817480020ca1457f3c93b3509880f932a3cd01",
+      "computedHash": "36f4b49f84f3839f1e224aaf272413597465fc992ededde3d673d58252862e1e",
+      "skillPath": "skills/e2e-testing/SKILL.md",
+      "source": "danielteles/awesome-agent-skills",
+      "sourceType": "github"
+    },
     "game-development": {
       "commit": "548044633bf7c1b2b426447cb79cb27139df3cd7",
       "computedHash": "d2b8038854fd3641f324f96a11a4bccb4594c17cd010563efe944174a0ee3900",
       "skillPath": "skills/game-development/SKILL.md",
       "source": "sickn33/agentic-awesome-skills",
+      "sourceType": "github"
+    },
+    "game-playtest": {
+      "commit": "981b02c0c44058b595f3b4180002c3ae3c806d40",
+      "computedHash": "8a026ade1edc0b1e06a74005b83d4785eb2898547dbe6f866eaf5f7c31e4616a",
+      "skillPath": "plugins/game-studio/skills/game-playtest/SKILL.md",
+      "source": "openai/plugins",
+      "sourceType": "github"
+    },
+    "game-ui-frontend": {
+      "commit": "981b02c0c44058b595f3b4180002c3ae3c806d40",
+      "computedHash": "a306c0bb097a45e0e33128f033ce17caf0709b66c9bfe5660c98ceb87f00a5c9",
+      "skillPath": "plugins/game-studio/skills/game-ui-frontend/SKILL.md",
+      "source": "openai/plugins",
+      "sourceType": "github"
+    },
+    "gamedev-campaign-designer": {
+      "commit": "1ec60d3ba6585021c8d16a5c6db77c8c14425d9e",
+      "computedHash": "2b8f28715a5c845ac7c8bb37916e79f382a1a641be894705b9f1c6011a90d11a",
+      "skillPath": "skills/gamedev-campaign-designer/SKILL.md",
+      "source": "bindaksu/gamedev-skills",
+      "sourceType": "github"
+    },
+    "gamedev-combat-designer": {
+      "commit": "1ec60d3ba6585021c8d16a5c6db77c8c14425d9e",
+      "computedHash": "a48073bebf5dd8dd18227de7eb835dfd5b7c76a2d93dfc48cf282600aa91414f",
+      "skillPath": "skills/gamedev-combat-designer/SKILL.md",
+      "source": "bindaksu/gamedev-skills",
+      "sourceType": "github"
+    },
+    "gamedev-engine-architect": {
+      "commit": "1ec60d3ba6585021c8d16a5c6db77c8c14425d9e",
+      "computedHash": "831cb0fc588416760970334e1a8e7ecf14a2a4decf6295b94c2f5cdf486fa83c",
+      "skillPath": "skills/gamedev-engine-architect/SKILL.md",
+      "source": "bindaksu/gamedev-skills",
+      "sourceType": "github"
+    },
+    "gamedev-game-feel-designer": {
+      "commit": "1ec60d3ba6585021c8d16a5c6db77c8c14425d9e",
+      "computedHash": "063962a8c63caac892e7e2d3b1fe40bad18335ff8d094f4ed0864af04479839d",
+      "skillPath": "skills/gamedev-game-feel-designer/SKILL.md",
+      "source": "bindaksu/gamedev-skills",
+      "sourceType": "github"
+    },
+    "gamedev-hud-engineer": {
+      "commit": "1ec60d3ba6585021c8d16a5c6db77c8c14425d9e",
+      "computedHash": "a3bc99c45364148d1c65a1b3bf9c122362511e3fe09815a7d7193e267e5b75bd",
+      "skillPath": "skills/gamedev-hud-engineer/SKILL.md",
+      "source": "bindaksu/gamedev-skills",
+      "sourceType": "github"
+    },
+    "gamedev-level-layout-designer": {
+      "commit": "1ec60d3ba6585021c8d16a5c6db77c8c14425d9e",
+      "computedHash": "1abd1ebe155fd76a53780762ac69c6a796447689b246a8de22480fabdf3f224a",
+      "skillPath": "skills/gamedev-level-layout-designer/SKILL.md",
+      "source": "bindaksu/gamedev-skills",
+      "sourceType": "github"
+    },
+    "gamedev-netcode-engineer": {
+      "commit": "1ec60d3ba6585021c8d16a5c6db77c8c14425d9e",
+      "computedHash": "48e8034391a6e0985261f7f4c2ef495157a13c226b9eac62ced3c9c32faf9a5f",
+      "skillPath": "skills/gamedev-netcode-engineer/SKILL.md",
+      "source": "bindaksu/gamedev-skills",
+      "sourceType": "github"
+    },
+    "gamedev-optimization-compatibility": {
+      "commit": "1ec60d3ba6585021c8d16a5c6db77c8c14425d9e",
+      "computedHash": "606b2baf1577d043b03bd61f683ec60d6a2bca0ef034f1ca1b6aee0c0ca8ad98",
+      "skillPath": "skills/gamedev-optimization-compatibility/SKILL.md",
+      "source": "bindaksu/gamedev-skills",
+      "sourceType": "github"
+    },
+    "gamedev-qa-verifier": {
+      "commit": "1ec60d3ba6585021c8d16a5c6db77c8c14425d9e",
+      "computedHash": "a7d341fd55dc93272761997029b236769958b1ac6e97674449099f0de5b5bdf1",
+      "skillPath": "skills/gamedev-qa-verifier/SKILL.md",
+      "source": "bindaksu/gamedev-skills",
+      "sourceType": "github"
+    },
+    "gamedev-reviewer": {
+      "commit": "1ec60d3ba6585021c8d16a5c6db77c8c14425d9e",
+      "computedHash": "443a1731df401dc4d47dd146e5fcbbd80fb86e86fda01f7b02db1a7289b3fee9",
+      "skillPath": "skills/gamedev-reviewer/SKILL.md",
+      "source": "bindaksu/gamedev-skills",
+      "sourceType": "github"
+    },
+    "gamedev-simulation-designer": {
+      "commit": "1ec60d3ba6585021c8d16a5c6db77c8c14425d9e",
+      "computedHash": "7e9059a4e5474b7b48f3f92b2e0e6aa5a8311e9cab9da73a8f9053b6cd16dccf",
+      "skillPath": "skills/gamedev-simulation-designer/SKILL.md",
+      "source": "bindaksu/gamedev-skills",
+      "sourceType": "github"
+    },
+    "gamedev-ux-designer": {
+      "commit": "1ec60d3ba6585021c8d16a5c6db77c8c14425d9e",
+      "computedHash": "682ce52df33d79b3eebf3146d53fa2349173d1e0b7c2fd6e5e6715b0ce65ded9",
+      "skillPath": "skills/gamedev-ux-designer/SKILL.md",
+      "source": "bindaksu/gamedev-skills",
       "sourceType": "github"
     },
     "grilling": {
@@ -84,6 +224,27 @@
       "source": "sickn33/agentic-awesome-skills",
       "sourceType": "github"
     },
+    "property-based-testing": {
+      "commit": "c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5",
+      "computedHash": "1fadba845ba4a8f8916bb58f5b61dda6142780851ffb6a5a5ff82574b7798bfa",
+      "skillPath": "plugins/property-based-testing/skills/property-based-testing/SKILL.md",
+      "source": "trailofbits/skills",
+      "sourceType": "github"
+    },
+    "regression-hunt": {
+      "commit": "c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5",
+      "computedHash": "898d2d214b7c672e3970a9cd85c62002a83cf5fb5fec7bc2aee2cf008c24b12b",
+      "skillPath": "plugins/regression-hunt/skills/regression-hunt/SKILL.md",
+      "source": "trailofbits/skills",
+      "sourceType": "github"
+    },
+    "repository-layout-refactor": {
+      "commit": "085e8957068bd0bed328faae9ac52aee24327fdf",
+      "computedHash": "b645d8412a44ebea54bbe0647a67942740c8c274344279a2021d21babf4bc3eb",
+      "skillPath": "skills/repository-layout-refactor/SKILL.md",
+      "source": "ruicore/codex-skills",
+      "sourceType": "github"
+    },
     "requesting-code-review": {
       "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
       "computedHash": "32bcc25e8c3315d0150f646ee0067c9d4bfbc7719c34012db9c202e17cce8a14",
@@ -91,11 +252,46 @@
       "source": "obra/superpowers",
       "sourceType": "github"
     },
+    "rts-ai-doctrine": {
+      "commit": "b05e2a62d8265d44151f62fef6f929d0b96755d8",
+      "computedHash": "0bbd82db208abf4ce3181a5bd0b891eb4d5dc5b8c4dec907e6e18237b04aada4",
+      "skillPath": ".github/skills/rts-ai-doctrine/SKILL.md",
+      "source": "TimelessP/idlegames",
+      "sourceType": "github"
+    },
+    "rts-games": {
+      "commit": "b05e2a62d8265d44151f62fef6f929d0b96755d8",
+      "computedHash": "4d560289b1e42b0cdaa8a0f44302b0547e5a7bd8df0ed4c751ff8b5e385d57c7",
+      "skillPath": ".github/skills/rts-games/SKILL.md",
+      "source": "TimelessP/idlegames",
+      "sourceType": "github"
+    },
+    "rts-pathfinding": {
+      "commit": "b05e2a62d8265d44151f62fef6f929d0b96755d8",
+      "computedHash": "548bc11a42bfdc7f299aa0e69176d6fc77d2b51dbaf8f4bde08455df8e394635",
+      "skillPath": ".github/skills/rts-pathfinding/SKILL.md",
+      "source": "TimelessP/idlegames",
+      "sourceType": "github"
+    },
+    "rts-rendering-persistence": {
+      "commit": "b05e2a62d8265d44151f62fef6f929d0b96755d8",
+      "computedHash": "16abac57e9d4a406b52ca131a10ff32b7362a1385f42f021d487548ac1f12ffa",
+      "skillPath": ".github/skills/rts-rendering-persistence/SKILL.md",
+      "source": "TimelessP/idlegames",
+      "sourceType": "github"
+    },
     "simplicity-audit": {
       "commit": "0f90f074fd018ffbd7fab9d96d65fee23d44295d",
       "computedHash": "5a6b35235087a0365fdb34028767c6b18815ced21c03b660c04207c9fa2fed7a",
       "skillPath": "skills/simplicity-audit/SKILL.md",
       "source": "petekp/agent-skills",
+      "sourceType": "github"
+    },
+    "spec-to-code-compliance": {
+      "commit": "c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5",
+      "computedHash": "73485ad724626ad99344c5ab6221c6fe20067827661c8d8e46137ee5d27f0f25",
+      "skillPath": "plugins/spec-to-code-compliance/skills/spec-to-code-compliance/SKILL.md",
+      "source": "trailofbits/skills",
       "sourceType": "github"
     },
     "systematic-debugging": {
@@ -106,10 +302,17 @@
       "sourceType": "github"
     },
     "tdd": {
-      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
-      "computedHash": "e3e0f78ff1c2d52ffefa0378baa1e80e129d359288cf9a56f4e59afcd2aac86c",
-      "skillPath": "skills/engineering/tdd/SKILL.md",
-      "source": "mattpocock/skills",
+      "commit": "085e8957068bd0bed328faae9ac52aee24327fdf",
+      "computedHash": "82809486011b3ba6655464f481e14e36ddb2da891152eb6c00d438914653a248",
+      "skillPath": "skills/tdd/SKILL.md",
+      "source": "ruicore/codex-skills",
+      "sourceType": "github"
+    },
+    "technical-documentation": {
+      "commit": "e442be5f75f21fe55833759517ff9424f5b91a9c",
+      "computedHash": "4ce5d0826c15839e095eba2baafefca977fab6b04860413afcb6d7a43c6b2de1",
+      "skillPath": "technical-documentation/SKILL.md",
+      "source": "thoriqakbar0/skills",
       "sourceType": "github"
     },
     "test-driven-development": {
@@ -117,6 +320,13 @@
       "computedHash": "2782702b2cf69ace085ed30d067b6f8bfd2d777ad51770fc5bdae9cb5c1b5c04",
       "skillPath": "skills/test-driven-development/SKILL.md",
       "source": "obra/superpowers",
+      "sourceType": "github"
+    },
+    "test-quality": {
+      "commit": "2b817480020ca1457f3c93b3509880f932a3cd01",
+      "computedHash": "4b3fc07554fc98ef1334a225d409664da31ef2e0db6618c151c1587a17612f06",
+      "skillPath": "skills/test-quality/SKILL.md",
+      "source": "danielteles/awesome-agent-skills",
       "sourceType": "github"
     },
     "tl-knip": {
@@ -133,11 +343,32 @@
       "source": "obra/superpowers",
       "sourceType": "github"
     },
+    "web-game-foundations": {
+      "commit": "981b02c0c44058b595f3b4180002c3ae3c806d40",
+      "computedHash": "8fac38faa5c1d15e065e3db94d2121d4aeb20cfc181b75fd996a9a1dbbd81629",
+      "skillPath": "plugins/game-studio/skills/web-game-foundations/SKILL.md",
+      "source": "openai/plugins",
+      "sourceType": "github"
+    },
     "web-games": {
       "commit": "548044633bf7c1b2b426447cb79cb27139df3cd7",
       "computedHash": "4605441a528eacf2b0c3b9726098f3ef135c5d7d81baabc808cdf16546258fae",
       "skillPath": "plugins/agentic-awesome-skills/skills/game-development/web-games/SKILL.md",
       "source": "sickn33/agentic-awesome-skills",
+      "sourceType": "github"
+    },
+    "web-performance": {
+      "commit": "2b817480020ca1457f3c93b3509880f932a3cd01",
+      "computedHash": "55f139e8197381451868c4a4d41769b249470e3432bf8d9ae672fd219a954d84",
+      "skillPath": "skills/web-performance/SKILL.md",
+      "source": "danielteles/awesome-agent-skills",
+      "sourceType": "github"
+    },
+    "write-discoverable-code": {
+      "commit": "e442be5f75f21fe55833759517ff9424f5b91a9c",
+      "computedHash": "67dba2ebb8990a59e30d56f6602e754465c4ce6ee781ccd0265f4d81112a9343",
+      "skillPath": "write-discoverable-code/SKILL.md",
+      "source": "thoriqakbar0/skills",
       "sourceType": "github"
     },
     "writing-plans": {
