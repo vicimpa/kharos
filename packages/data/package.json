@@ -1,0 +1,12 @@
+{
+  "name": "@kharos/data",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "exports": {
+    "./rules": "./src/rules.ts"
+  }
+}

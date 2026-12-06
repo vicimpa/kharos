@@ -1,0 +1,21 @@
+{
+  "name": "@kharos/server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "exports": {
+    "./*": "./*.ts"
+  },
+  "dependencies": {
+    "acme-client": "^5.4.0",
+    "@kharos/data": "*",
+    "@kharos/host": "*",
+    "@kharos/i18n": "*",
+    "@kharos/protocol": "*",
+    "@kharos/shared": "*",
+    "@kharos/sim-ts": "*"
+  }
+}

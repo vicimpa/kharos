@@ -1,5 +1,15 @@
-# Сборка cargo и trunk (target/web).
-/target
+node_modules
+dist
 .DS_Store
+AGENTS.md
+/.codex/
+/.agents/
 *.local
-.claude/settings.local.json
+save.json*
+save.kharos*
+settings.json
+tls/
+
+.cache/
+# Пакеты ставит Bun (bun.lock); lock-файл npm не нужен
+package-lock.json

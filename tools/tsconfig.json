@@ -1,0 +1,7 @@
+{
+  "//": "Для редактора: инструменты под Bun. В bun run typecheck пока не входит.",
+  "extends": "../packages/tsconfig/bun.json",
+  "include": [
+    "."
+  ]
+}
