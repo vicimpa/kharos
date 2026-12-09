@@ -3,9 +3,50 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, rmdirSync, w
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createWorldWriter, loadWorld } from '@kharos/server/worldFile'
-import { decodeSave, jsonSection, readJson } from '@kharos/session/save'
+import { createHost } from '@kharos/session/host'
+import { decodeSave, encodeSave, jsonSection, readJson } from '@kharos/session/save'
 import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
 import { createSim } from '@kharos/sim'
+import { spawnStartingUnits } from '@kharos/sim/units'
+
+test('запись в очереди совпадает побайтно с обычным снимком того же тика', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kharos-queued-world-'))
+  const path = join(dir, 'world.kharos')
+  const sim = createSim({ generator: DEFAULT_CONFIG, size: 64 })
+  try {
+    const host = createHost(sim, undefined, { players: { alice: 1 }, names: { 1: 'Алиса' } })
+    const units = spawnStartingUnits(sim, 1, 0, 0)
+    sim.send(1, { type: 'move', units, x: 15, y: -4 })
+    host.advance(sim.time.step)
+    const { sim: expected, ...players } = host.save()
+    const pending = createWorldWriter(path)(host.saveForFile())
+    for (let i = 0; i < 20; i++) host.advance(sim.time.step)
+    await pending
+
+    const continued = sim.save().world
+    expect(continued).not.toEqual(expected.world)
+    expect(readFileSync(path).equals(await encodeSave(expected, { HOST: players }))).toBe(true)
+    const loaded = (await loadWorld(path))!
+    expect(loaded.state.sim).toEqual(expected)
+    const resumed = createSim(loaded.state.sim)
+    const reference = createSim(expected)
+    try {
+      for (let i = 0; i < 20; i++) {
+        resumed.advance(resumed.time.step)
+        reference.advance(reference.time.step)
+      }
+      const result = resumed.save()
+      expect(result.world).toEqual(continued)
+      expect(result).toEqual(reference.save())
+    } finally {
+      resumed.destroy()
+      reference.destroy()
+    }
+  } finally {
+    sim.destroy()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 test('ошибка промежуточного файла сохраняет предыдущий мир, повторные записи завершаются по порядку', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'kharos-test-world-'))

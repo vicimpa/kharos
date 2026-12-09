@@ -42,6 +42,8 @@ export interface Vision {
    * Так хост проверяет не всё разложенное по ячейкам, а только то, что игрок может видеть.
    */
   seenCells(player: number, size: number): ReadonlySet<number>
+  /** Обходит тайлы, которые открылись или скрылись после ревизии. false — нет точной разницы, нужен полный обход. */
+  changedTiles(player: number, revision: number, visit: (x: number, y: number) => void): boolean
   /** Разведано ли хоть что-то в прямоугольнике тайлов: так скрывают месторождения, которых игрок не нашёл. */
   exploredIn(player: number, x: number, y: number, width: number, height: number): boolean
   /**
@@ -85,7 +87,6 @@ export interface VisionField {
 
 const has = (bits: Uint32Array, index: number) => (bits[index >>> 5] & (1 << (index & 31))) !== 0
 const set = (bits: Uint32Array, index: number) => { bits[index >>> 5] |= 1 << (index & 31) }
-const unset = (bits: Uint32Array, index: number) => { bits[index >>> 5] &= ~(1 << (index & 31)) }
 
 /** Номера тайлов, для которых установлен бит в слове маски. */
 function eachBit(word: number, bits: number, visit: (index: number) => void) {
@@ -95,16 +96,38 @@ function eachBit(word: number, bits: number, visit: (index: number) => void) {
   }
 }
 
+/** В маске разведки нужны только границы отрезков. Перед первым тайлом считаем карту закрытой. */
+function exploredRuns(explored: Uint32Array, tiles: number) {
+  const runs: number[] = []
+  let start = 0
+  const split = (index: number) => {
+    if (index >= tiles) return // заполнение последнего слова за краем карты
+    runs.push(index - start)
+    start = index
+  }
+  let previous = 0
+  for (let word = 0; word < explored.length; word++) {
+    const bits = explored[word]
+    // Сравниваем каждый бит с его соседом слева, а младший — со старшим битом прошлого слова.
+    const changes = bits ^ ((bits << 1) | previous)
+    if (changes) eachBit(word, changes, split)
+    previous = bits >>> 31
+  }
+  runs.push(tiles - start)
+  return runs
+}
+
 interface Sight {
   explored: Uint32Array
   visible: Uint32Array
-  /** Тайлы, открытые при прошлом подсчёте: их при следующем гасят до «разведан». */
+  /** Пары (номер слова, добавленные биты) в порядке открытия тайлов источниками обзора. */
   lit: number[]
   tick: number
   changed: number
   dirty: Bounds
   field: VisionField
-  changedWords: Set<number>
+  /** Номер слова и маска тайлов, поменявших видимость при последнем пересчёте. */
+  changedWords: Map<number, number>
   lastSightChange: number
   /** Плотная копия только для тех, кому нужен старый интерфейс cells(). */
   dense?: { cells: Uint8Array; changed: number }
@@ -122,7 +145,6 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
   const sights = new Map<number, Sight>()
   let nextVisible: Uint32Array = new Uint32Array(words)
   let nextLit: number[] = []
-  const rememberLit = (index: number) => nextLit.push(index)
 
   const changes = () => {
     let left = bounds.right
@@ -168,7 +190,8 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
         const added = left & right & ~nextVisible[word]
         if (!added) continue
         nextVisible[word] |= added
-        eachBit(word, added, rememberLit)
+        // Разные источники могут открыть части одного слова в разное время. От этого зависит порядок ячеек.
+        nextLit.push(word, added)
       }
     }
   }
@@ -187,7 +210,7 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
     if (!sight) {
       const current: Sight = {
         explored: new Uint32Array(words), visible: new Uint32Array(words), lit: [], tick: -1, changed: 0, dirty: bounds,
-        changedWords: new Set(), lastSightChange: -1, seen: new Map(),
+        changedWords: new Map(), lastSightChange: -1, seen: new Map(),
         field: {
           get changed() { return current.changed },
           at: fog ? (index) => has(current.visible, index) ? VISIBLE : has(current.explored, index) ? EXPLORED : HIDDEN : () => VISIBLE,
@@ -215,21 +238,24 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
     for (const { x, y, radius } of lights) stamp(x, y, radius)
     for (const { x, y, radius } of glare) stamp(x, y, radius)
     const dirty = changes()
-    const changedWords = new Set<number>()
-    // Сравниваем только открытые раньше или сейчас тайлы. Старый набор освобождает рабочий буфер для следующего игрока.
-    for (const index of nextLit) {
-      if (!has(sight.visible, index)) {
-        dirty.add(index)
-        changedWords.add(index >>> 5)
-      }
-      set(sight.explored, index)
+    const changedWords = new Map<number, number>()
+    const change = (word: number, bits: number) => {
+      if (!bits) return
+      changedWords.set(word, (changedWords.get(word) ?? 0) | bits)
+      eachBit(word, bits, dirty.add)
     }
-    for (const index of sight.lit) {
-      if (!has(nextVisible, index)) {
-        dirty.add(index)
-        changedWords.add(index >>> 5)
-      }
-      unset(sight.visible, index)
+    // Сначала открывшиеся тайлы, затем скрывшиеся. По одному разбираем только изменившиеся биты.
+    for (let i = 0; i < nextLit.length; i += 2) {
+      const word = nextLit[i]
+      const bits = nextLit[i + 1]
+      change(word, bits & ~sight.visible[word])
+      sight.explored[word] |= bits
+    }
+    // Прежние биты сохранены в lit, поэтому рабочий буфер можно очищать целыми словами.
+    for (let i = 0; i < sight.lit.length; i += 2) {
+      const word = sight.lit[i]
+      change(word, sight.lit[i + 1] & ~nextVisible[word])
+      sight.visible[word] = 0
     }
     const visible = sight.visible
     sight.visible = nextVisible
@@ -300,26 +326,41 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
       } else {
         let rowFrom = 0
         let rowTo = 0
-        const add = (index: number) => {
-          // Подряд открытые тайлы одной строки часто относятся к той же ячейке.
-          if (index >= rowFrom && index < rowTo) return
-          const column = index % width
-          const x = column + bounds.left
-          const y = Math.floor(index / width) + bounds.top
-          const cellX = Math.floor(x / size)
-          const left = cellX * size - bounds.left
-          rowFrom = index - column + Math.max(0, left)
-          rowTo = index - column + Math.min(width, left + size)
-          cells.add(tileKey(cellX, Math.floor(y / size)))
+        const addWord = (word: number, bits: number) => {
+          const start = word * 32
+          while (bits) {
+            const index = start + 31 - Math.clz32(bits & -bits)
+            if (index < rowFrom || index >= rowTo) {
+              const column = index % width
+              const x = column + bounds.left
+              const y = Math.floor(index / width) + bounds.top
+              const cellX = Math.floor(x / size)
+              const left = cellX * size - bounds.left
+              rowFrom = index - column + Math.max(0, left)
+              rowTo = index - column + Math.min(width, left + size)
+              cells.add(tileKey(cellX, Math.floor(y / size)))
+            }
+            // Остальные биты той же ячейки в этой строке пропускаем. Слово может захватывать следующую строку.
+            if (rowTo >= start + 32) break
+            bits = (bits & (bits - 1)) & (-1 << (rowTo - start))
+          }
         }
         if (source === 'replica') {
-          for (let word = 0; word < sight.visible.length; word++) {
-            eachBit(word, sight.visible[word], add)
-          }
-        } else for (const index of sight.lit) add(index)
+          for (let word = 0; word < sight.visible.length; word++) addWord(word, sight.visible[word])
+        } else {
+          for (let i = 0; i < sight.lit.length; i += 2) addWord(sight.lit[i], sight.lit[i + 1])
+        }
       }
       sight.seen.set(size, cells)
       return cells
+    },
+    changedTiles(player, revision, visit) {
+      const sight = sightOf(player)
+      if (revision === sight.changed) return true
+      if (revision !== sight.changed - 1 || sight.lastSightChange !== sight.changed) return false
+      const add = (index: number) => visit(index % width + bounds.left, Math.floor(index / width) + bounds.top)
+      for (const [word, mask] of sight.changedWords) eachBit(word, mask, add)
+      return true
     },
     cells(player) {
       const sight = sightOf(player)
@@ -342,7 +383,7 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
       if (revision === sight.changed) return
       const words: number[] = []
       if (revision === sight.changed - 1 && sight.lastSightChange === sight.changed) {
-        for (const word of sight.changedWords) words.push(word, sight.visible[word])
+        for (const word of sight.changedWords.keys()) words.push(word, sight.visible[word])
         return { words }
       }
       for (let word = 0; word < sight.visible.length; word++) {
@@ -379,20 +420,8 @@ export function createVision(world: World, bounds: Bounds, tick: () => number, f
     },
     map(player) {
       const { explored } = sightOf(player)
-      const runs: number[] = []
-      let value = 0
-      let run = 0
-      for (let i = 0; i < width * height; i++) {
-        const next = !fog || has(explored, i) ? 1 : 0
-        if (next !== value) {
-          runs.push(run)
-          value = next
-          run = 0
-        }
-        run++
-      }
-      runs.push(run)
-      return runs
+      const tiles = width * height
+      return !fog && tiles ? [0, tiles] : exploredRuns(explored, tiles)
     },
     explore(player, map) {
       if (!fog) return

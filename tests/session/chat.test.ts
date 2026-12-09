@@ -50,17 +50,27 @@ test('сервер пишет в чат, кто зашёл и вышел; вто
   expect(one.notices.at(-1)).toMatchObject({ name: 'Второй', text: 'выходит из игры', system: true })
 })
 
-test('сервер пишет в чат о поражении игрока один раз', () => {
+test('сервер сообщает об одновременных поражениях по порядку игроков и только один раз', () => {
   const sim = createSim({ generator: DEFAULT_CONFIG, size: 256 })
   const host = testHost(sim)
   const one = connect(host, 'Первый')
   const two = connect(host, 'Второй')
+  const three = connect(host, 'Третий')
   const doomed: Entity[] = []
-  for (const [entity, owner] of sim.world.query(Owner)) if (owner.player === two.peer.player && !sim.world.has(entity, Player)) doomed.push(entity)
+  for (const [entity, owner] of sim.world.query(Owner)) {
+    if ((owner.player === two.peer.player || owner.player === three.peer.player) && !sim.world.has(entity, Player)) doomed.push(entity)
+  }
   for (const entity of doomed) sim.world.destroy(entity)
-  // Поражения хост проверяет раз в несколько тиков; advance за раз делает их немного.
-  for (let i = 0; i < 20; i++) host.advance(sim.time.step)
-  expect(one.notices.filter((line) => line.text === 'терпит поражение')).toEqual([{ player: two.peer.player, name: 'Второй', text: 'терпит поражение', system: true }])
+  const losses = () => one.notices.filter(line => line.text === 'терпит поражение')
+  for (let i = 0; i < 4; i++) host.advance(sim.time.step)
+  expect(losses()).toEqual([])
+  host.advance(sim.time.step)
+  expect(losses()).toEqual([
+    { player: two.peer.player, name: 'Второй', text: 'терпит поражение', system: true },
+    { player: three.peer.player, name: 'Третий', text: 'терпит поражение', system: true },
+  ])
+  for (let i = 0; i < 15; i++) host.advance(sim.time.step)
+  expect(losses()).toHaveLength(2)
 })
 
 test('команды: ответ только автору, админские скрыты без /admin, пароль в чат не уходит', () => {
@@ -166,10 +176,12 @@ test('массовые команды обходят только известн
   const building = sim.world.spawn(Owner({ player: 1 }), Building())
   const replies: Text[] = []
   const caller = { admin: true, reply: (text: Text) => replies.push(text) }
+  sim.world.spawn(Player({ id: 2 }))
+  sim.world.spawn(Player({ id: 1 }))
   host.command('players', caller)
   expect(replies).toEqual([
     ['playerOffline', { number: 1, name: 'А', credits: 0, units: 1, buildings: 1 }],
-    ['playerOffline', { number: 2, name: 'Б', credits: 0, units: 2, buildings: 0 }],
+    ['playerDefeated', { number: 2, name: 'Б', credits: 0, units: 2, buildings: 0 }],
     ['playerOffline', { number: 3, name: 'В', credits: 0, units: 0, buildings: 0 }],
   ])
   const erased: number[] = []

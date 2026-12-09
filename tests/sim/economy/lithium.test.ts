@@ -38,6 +38,25 @@ function base(charge = 0) {
   return { sim, x, y, generator, radar, cell }
 }
 
+test('энергосеть учитывает первый накопитель и его замену после тика без накопителей', () => {
+  const { sim, x, y } = field()
+  try {
+    const radar = placeBuilding(sim.world, 'radar', x + 6, y + 2, 1)
+    for (let i = 0; i < 2; i++) {
+      sim.advance(TICK)
+      expect(powerSupply(sim).get(radar)).toBe(0)
+      const cell = placeBuilding(sim.world, 'accumulator', x + 8, y + 2, 1)
+      const battery = sim.world.get(cell, Accumulator)!
+      battery.charge = 10
+      sim.advance(TICK)
+      expect(powerSupply(sim).get(radar)).toBe(1)
+      expect(battery.flow).toBe(3)
+      expect(battery.charge).toBeCloseTo(10 - 3 * TICK)
+      sim.world.destroy(cell)
+    }
+  } finally { sim.destroy() }
+})
+
 test('накопитель копит излишек энергии зоны и не больше своей ёмкости', () => {
   const { sim, cell } = base()
   seconds(sim, 10)

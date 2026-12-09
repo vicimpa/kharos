@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import type { Entity } from '@kharos/engine/ecs'
 import { type Sim, createSim } from '@kharos/sim'
 import { BUILDINGS, type BuildingType, canPlace, placeBuilding } from '@kharos/sim/base'
-import { Hauler, Inventory, Position } from '@kharos/sim/components'
+import { Beam, Hauler, Inventory, Path, Position } from '@kharos/sim/components'
 import { addCredits, amountOf, networkOf } from '@kharos/sim/economy'
 import { spawnUnit } from '@kharos/sim/units'
 import { TICK, seconds, until } from '../../fixtures/time'
@@ -43,6 +43,61 @@ test('грузовик с маршрутом возит со склада на �
   // Возить больше нечего: грузовик пустой ждёт, маршрут остаётся.
   seconds(sim, 3)
   expect(sim.world.get(truck, Hauler)!.route).toEqual([from, to])
+})
+
+test('на общей остановке каждый грузовик выбирает подъезд со своей стороны и на длину своего луча', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64 })
+  try {
+    const { world } = sim
+    const from = placeBuilding(world, 'metalYard', 0, 0, 1)
+    const to = placeBuilding(world, 'metalYard', 0, 10, 1)
+    const west = spawnUnit(sim, 'truck', 1, -10, 0)
+    const east = spawnUnit(sim, 'truck', 1, 10, 0)
+    const long = spawnUnit(sim, 'truck', 1, -10, 1)
+    world.get(long, Beam)!.radius = 4
+    sim.send(1, { type: 'route', units: [west, east, long], stops: [from, to] })
+    sim.advance(TICK)
+    expect(world.get(west, Path)).toMatchObject({ goalX: -2, goalY: 0 })
+    expect(world.get(east, Path)).toMatchObject({ goalX: BUILDINGS.metalYard.width + 1, goalY: 0 })
+    expect(world.get(long, Path)).toMatchObject({ goalX: -4, goalY: 1 })
+  } finally { sim.destroy() }
+})
+
+test('подъезд из замкнутого двора доступен машине внутри, даже если первая машина подъехала снаружи', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64 })
+  try {
+    const { world } = sim
+    const from = placeBuilding(world, 'metalYard', 0, 0, 1)
+    const to = placeBuilding(world, 'metalYard', 10, 0, 1)
+    const { width, height } = BUILDINGS.metalYard
+    for (let y = -6; y < 0; y++) {
+      placeBuilding(world, 'wall', -1, y, 1)
+      placeBuilding(world, 'wall', width, y, 1)
+    }
+    for (let x = 0; x < width; x++) placeBuilding(world, 'wall', x, -6, 1)
+    const outside = spawnUnit(sim, 'truck', 1, 1, 8)
+    const inside = spawnUnit(sim, 'truck', 1, 1, -5)
+    sim.send(1, { type: 'route', units: [outside, inside], stops: [from, to] })
+    sim.advance(TICK)
+    expect(world.get(outside, Path)).toMatchObject({ goalX: 1, goalY: height + 1 })
+    expect(world.get(inside, Path)).toMatchObject({ goalX: 1, goalY: -2 })
+  } finally { sim.destroy() }
+})
+
+test('если грузовик может только забирать, остановка всё равно отдаёт ему груз', () => {
+  const { sim, buildings: [from, to], truck } = base(['metalYard', 'metalYard'])
+  try {
+    const { world } = sim
+    const beam = world.get(truck, Beam)!
+    beam.give = false
+    beam.radius = 4
+    world.get(from, Inventory)!.items.metal = 10
+    sim.send(1, { type: 'route', units: [truck], stops: [from, to] })
+    sim.advance(TICK)
+    expect(amount(sim, truck, 'metal')).toBeCloseTo(beam.rate * TICK)
+    expect(world.get(truck, Hauler)!.loading).toBe(true)
+    expect(world.has(truck, Path)).toBe(false)
+  } finally { sim.destroy() }
 })
 
 test('маршрут не вывозит резерв хранилища', () => {

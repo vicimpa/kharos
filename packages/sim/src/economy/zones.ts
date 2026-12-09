@@ -1,5 +1,6 @@
 import type { Entity, WorldView } from '@kharos/engine/ecs'
 import { BUILDINGS, CORE, UNDERGROUND_REACH, buildingSpec, canPlace, type BuildingSpec, type BuildingType } from '../base/buildings'
+import { rectDistance } from '../common'
 import { Building, Inventory, Owner, Position, Site } from '../components'
 import type { GameView, Sim } from '../state'
 
@@ -10,7 +11,7 @@ export const EXPAND_RADIUS = 5
 
 /** Расстояние от точки (cx, cy) до основания (x, y, width, height): так меряют, задевает ли основание круг. */
 export const linkGap = (cx: number, cy: number, x: number, y: number, width: number, height: number) =>
-  Math.hypot(Math.max(x - cx, 0, cx - x - width), Math.max(y - cy, 0, cy - y - height))
+  rectDistance(x, y, width, height, cx, cy)
 
 /** Попадает ли точка хотя бы в один круг. circles — x, y и радиус подряд. */
 export function inCircles(circles: readonly number[], x: number, y: number) {
@@ -52,9 +53,12 @@ function cacheOf(world: WorldView) {
   let cache = caches.get(world)
   if (!cache) {
     const fresh: Cache = {}
-    const reset = () => {
+    const clear = () => {
       fresh.zones = fresh.index = fresh.grids = fresh.gridIndex = undefined
-      return () => void (fresh.zones = fresh.index = fresh.grids = fresh.gridIndex = undefined)
+    }
+    const reset = () => {
+      clear()
+      return clear
     }
     world.observe([Building], reset)
     world.observe([Site], reset)
@@ -80,11 +84,9 @@ export const resetZones = (sim: Sim) => {
 export function allZones(sim: GameView): Map<number, Zone[]> {
   const cache = cacheOf(sim.world)
   if (!cache.zones) {
-    cache.zones = computeZones(sim)
-    cache.index = new Map()
-    for (const zones of cache.zones.values()) {
-      for (const zone of zones) for (const entity of [...zone.buildings, ...zone.sites]) cache.index.set(entity, zone)
-    }
+    const index = new Map<Entity, Zone>()
+    cache.zones = computeZones(sim, index)
+    cache.index = index
   }
   return cache.zones
 }
@@ -97,91 +99,103 @@ export function networkOf(sim: GameView, entity: Entity): Zone | undefined {
 
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const
 
-function computeZones(sim: GameView): Map<number, Zone[]> {
-  const { world, occupancy } = sim
-  /** Готовые здания и трубы, которые входят в сети: сущность — игрок. */
-  const members = new Map<Entity, number>()
-  for (const [entity, building, owner] of world.query(Building, Owner)) {
-    if (world.has(entity, Site) || buildingSpec(building.type).isolated) continue
-    members.set(entity, owner.player)
+/** Временный узел связности. После объединения зона хранится только у корня. */
+interface Member {
+  entity: Entity
+  player: number
+  type: BuildingType
+  parent?: Member
+  zone?: Zone
+}
+
+function rootOf(member: Member) {
+  let root = member
+  while (root.parent) root = root.parent
+  while (member.parent && member.parent !== root) {
+    const next = member.parent
+    member.parent = root
+    member = next
   }
-  const parent = new Map<Entity, Entity>()
-  const find = (entity: Entity): Entity => {
-    let root = entity
-    while (parent.has(root)) root = parent.get(root)!
-    while (entity !== root) {
-      const next = parent.get(entity)!
-      parent.set(entity, root)
-      entity = next
-    }
-    return root
+  return root
+}
+
+function computeZones(sim: GameView, index: Map<Entity, Zone>): Map<number, Zone[]> {
+  const { world, occupancy } = sim
+  const members = new Map<Entity, Member>()
+  world.batch([Building, Owner], (entity, building, owner) => {
+    if (world.has(entity, Site) || buildingSpec(building.type).isolated) return
+    members.set(entity, { entity, player: owner.player, type: building.type })
+  })
+  const memberAt = (x: number, y: number) => {
+    const entity = occupancy.at(x, y)
+    return entity === undefined ? undefined : members.get(entity)
   }
   const edges: number[] = []
-  const link = (a: Entity, b: Entity, length: number) => {
-    edges.push(a, b, length)
-    const one = find(a)
-    const two = find(b)
-    if (one !== two) parent.set(two, one)
+  const link = (a: Member, b: Member, length: number) => {
+    edges.push(a.entity, b.entity, length)
+    const one = rootOf(a)
+    const two = rootOf(b)
+    if (one !== two) two.parent = one
   }
-  const pipeOf = (entity: Entity) => buildingSpec(world.get(entity, Building)!.type).pipe
-  for (const [entity, position, building] of world.query(Position, Building)) {
+  world.batch([Position, Building], (entity, position, building) => {
     const kind = buildingSpec(building.type).pipe
-    const player = members.get(entity)
-    if (!kind || player === undefined) continue
+    if (!kind) return
+    const member = members.get(entity)
+    if (!member) return
     for (const [dx, dy] of SIDES) {
-      const other = occupancy.at(position.x + dx, position.y + dy)
-      if (other === undefined || members.get(other) !== player) continue
+      const other = memberAt(position.x + dx, position.y + dy)
+      if (!other || other.player !== member.player) continue
       // Две соседние трубы видят друг друга дважды: ребро — от меньшей.
-      if (pipeOf(other) && other < entity) continue
-      link(entity, other, 1)
+      if (other.entity < entity && buildingSpec(other.type).pipe) continue
+      link(member, other, 1)
     }
-    if (kind !== 'well') continue
+    if (kind !== 'well') return
     // Подземный отрезок — к ближайшему своему колодцу вправо и вниз: влево и вверх его найдёт тот колодец.
     for (const [dx, dy] of [[1, 0], [0, 1]] as const) {
       for (let step = 2; step <= UNDERGROUND_REACH; step++) {
-        const other = occupancy.at(position.x + dx * step, position.y + dy * step)
-        if (other === undefined || members.get(other) !== player || pipeOf(other) !== 'well') continue
-        link(entity, other, step)
+        const other = memberAt(position.x + dx * step, position.y + dy * step)
+        if (!other || other.player !== member.player || buildingSpec(other.type).pipe !== 'well') continue
+        link(member, other, step)
         break
       }
     }
-  }
+  })
 
   // Здания вплотную: стык — от меньшего к большему, только у зданий одного вида, длина — путь между серединами по
   // сторонам, как у трубы. Разные здания связывает лишь труба.
-  for (const [entity, position, building] of world.query(Position, Building)) {
-    const player = members.get(entity)
-    if (player === undefined || buildingSpec(building.type).pipe) continue
+  world.batch([Position, Building], (entity, position, building) => {
+    if (buildingSpec(building.type).pipe) return
+    const member = members.get(entity)
+    if (!member) return
     for (const other of neighbours(sim, entity, position, building.type)) {
-      if (other < entity || members.get(other) !== player || pipeOf(other)) continue
-      if (world.get(other, Building)!.type !== building.type) continue
+      if (other < entity) continue
+      const neighbour = members.get(other)
+      if (!neighbour || neighbour.player !== member.player || neighbour.type !== member.type) continue
       const there = world.get(other, Position)!
-      const spec = BUILDINGS[world.get(other, Building)!.type]
-      const { width, height } = BUILDINGS[building.type]
-      const length = Math.abs(there.x + spec.width / 2 - position.x - width / 2) + Math.abs(there.y + spec.height / 2 - position.y - height / 2)
-      link(entity, other, Math.max(1, Math.round(length)))
+      const length = Math.abs(there.x - position.x) + Math.abs(there.y - position.y)
+      link(member, neighbour, Math.max(1, Math.round(length)))
     }
-  }
+  })
 
-  const byRoot = new Map<Entity, Zone>()
   const result = new Map<number, Zone[]>()
-  for (const [entity, player] of members) {
-    const root = find(entity)
-    let zone = byRoot.get(root)
+  for (const member of members.values()) {
+    const { entity, player, type } = member
+    const root = rootOf(member)
+    let zone = root.zone
     if (!zone) {
-      byRoot.set(root, (zone = { circles: [], buildings: [], sites: [], edges: [] }))
+      root.zone = zone = { circles: [], buildings: [], sites: [], edges: [] }
       let list = result.get(player)
       if (!list) result.set(player, (list = []))
       list.push(zone)
     }
+    index.set(entity, zone)
     const position = world.get(entity, Position)!
-    const type = world.get(entity, Building)!.type
     const { width, height, zone: own, expand }: BuildingSpec = BUILDINGS[type]
     zone.circles.push(position.x + width / 2, position.y + height / 2, own ?? expand ?? EXPAND_RADIUS)
     if (type === CORE) zone.buildings.unshift(entity)
     else zone.buildings.push(entity)
   }
-  for (let i = 0; i < edges.length; i += 3) byRoot.get(find(edges[i] as Entity))!.edges.push(edges[i], edges[i + 1], edges[i + 2])
+  for (let i = 0; i < edges.length; i += 3) index.get(edges[i] as Entity)!.edges.push(edges[i], edges[i + 1], edges[i + 2])
 
   // Стройка входит в сеть первой трубы, подведённой к её основанию сбоку, или здания того же вида, к которому она
   // стоит вплотную: как и готовые, разные здания сеть не связывают.
@@ -190,14 +204,17 @@ function computeZones(sim: GameView): Map<number, Zone[]> {
     const { width, height } = BUILDINGS[site.type]
     let zone: Zone | undefined
     const touch = (x: number, y: number) => {
-      const other = occupancy.at(x, y)
-      if (other === undefined || members.get(other) !== owner.player) return
-      if (!pipeOf(other) && world.get(other, Building)!.type !== site.type) return
-      const found = byRoot.get(find(other))!
+      const other = memberAt(x, y)
+      if (!other || other.player !== owner.player) return
+      if (other.type !== site.type && !buildingSpec(other.type).pipe) return
+      const found = index.get(other.entity)!
       if (zone && zone !== found) return
-      if (!zone) found.sites.push(entity)
+      if (!zone) {
+        found.sites.push(entity)
+        index.set(entity, found)
+      }
       zone = found
-      zone.edges.push(entity, other, 1)
+      zone.edges.push(entity, other.entity, 1)
     }
     for (let x = position.x; x < position.x + width; x++) {
       touch(x, position.y - 1)
@@ -252,30 +269,54 @@ export function allGrids(sim: GameView): Map<number, Zone[]> {
   return cache.grids
 }
 
+/** Рамка всех оснований и кругов отсекает пары сетей с разных баз. Порядок зданий и кругов может различаться. */
+function boundsOf(world: WorldView, { buildings, circles }: Zone) {
+  const bases: number[] = []
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
+  for (const entity of buildings) {
+    const { x, y } = world.get(entity, Position)!
+    const { width, height } = BUILDINGS[world.get(entity, Building)!.type]
+    bases.push(x, y, width, height)
+    left = Math.min(left, x)
+    top = Math.min(top, y)
+    right = Math.max(right, x + width)
+    bottom = Math.max(bottom, y + height)
+  }
+  for (let i = 0; i < circles.length; i += 3) {
+    const x = circles[i], y = circles[i + 1], radius = circles[i + 2]
+    left = Math.min(left, x - radius)
+    top = Math.min(top, y - radius)
+    right = Math.max(right, x + radius)
+    bottom = Math.max(bottom, y + radius)
+  }
+  return { bases, left, top, right, bottom }
+}
+
+function touches(bases: number[], circles: number[]) {
+  for (let i = 0; i < bases.length; i += 4) {
+    const x = bases[i], y = bases[i + 1], width = bases[i + 2], height = bases[i + 3]
+    for (let j = 0; j < circles.length; j += 3) {
+      const cx = circles[j], cy = circles[j + 1], radius = circles[j + 2]
+      if (cx < x - radius || cx > x + width + radius || cy < y - radius || cy > y + height + radius) continue
+      if (linkGap(cx, cy, x, y, width, height) <= radius) return true
+    }
+  }
+  return false
+}
+
 /** Сливает сети, задевающие друг друга, в энергосети. Порядок — как у сетей: с главным зданием первыми. */
 function mergeTouching(world: WorldView, zones: Zone[]): Zone[] {
   const parent = zones.map((_, i) => i)
   const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])))
-  // Основание каждого здания сети: x, y, ширина, высота.
-  const bases = zones.map((zone) =>
-    zone.buildings.flatMap((entity) => {
-      const position = world.get(entity, Position)!
-      const { width, height } = BUILDINGS[world.get(entity, Building)!.type]
-      return [position.x, position.y, width, height]
-    }),
-  )
-  const touches = (base: number[], circles: number[]) => {
-    for (let i = 0; i < base.length; i += 4) {
-      for (let j = 0; j < circles.length; j += 3) {
-        if (linkGap(circles[j], circles[j + 1], base[i], base[i + 1], base[i + 2], base[i + 3]) <= circles[j + 2]) return true
-      }
-    }
-    return false
-  }
+  const bounds = zones.map(zone => boundsOf(world, zone))
   for (let a = 0; a < zones.length; a++) {
+    const one = bounds[a]
     for (let b = a + 1; b < zones.length; b++) {
-      if (find(a) === find(b)) continue
-      if (touches(bases[a], zones[b].circles) || touches(bases[b], zones[a].circles)) parent[find(b)] = find(a)
+      const two = bounds[b]
+      if (one.right < two.left || one.left > two.right || one.bottom < two.top || one.top > two.bottom) continue
+      const first = find(a), second = find(b)
+      if (first === second) continue
+      if (touches(one.bases, zones[b].circles) || touches(two.bases, zones[a].circles)) parent[second] = first
     }
   }
   const merged = new Map<number, Zone>()

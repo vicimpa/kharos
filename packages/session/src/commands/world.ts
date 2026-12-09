@@ -2,7 +2,7 @@ import type { Entity } from '@kharos/engine/ecs'
 import { Attached, Building, Owner, Position, Unit } from '@kharos/sim/components'
 import { creditsOf } from '@kharos/sim/economy'
 import { erase, putUnit, setCredits, setHealth } from '@kharos/sim/editor'
-import { isDefeated } from '@kharos/sim/players'
+import { defeatedPlayers } from '@kharos/sim/players'
 import { UNIT_TYPES, type UnitType, flies, freeTilesNear } from '@kharos/sim/units'
 import { PLAYER_ARG } from '../protocol'
 import { hostText } from '@kharos/i18n/messages'
@@ -78,8 +78,9 @@ export function registerWorldCommands(add: (command: HostCommand) => void, playe
     run(_args, _rest, caller) {
       const { sim } = players
       const here = onlinePlayers()
+      const defeated = defeatedPlayers(sim)
       for (const { player: who, units, buildings } of ownedBy(names.keys())) {
-        const state = isDefeated(sim, who) ? 'playerDefeated' : here.has(who) ? 'playerOnline' : 'playerOffline'
+        const state = defeated.has(who) ? 'playerDefeated' : here.has(who) ? 'playerOnline' : 'playerOffline'
         caller.reply(hostText(state, { number: who, name: nameOf(who), credits: creditsOf(sim, who), units: units.length, buildings: buildings.length }))
       }
     },

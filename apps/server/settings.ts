@@ -8,10 +8,12 @@ import { type Rules, SESSION_RULES } from '@kharos/sim/rules'
 import { DEFAULT_WORLD_SIZE } from '@kharos/sim/settings'
 import { DEFAULT_WEATHER, type WeatherOptions } from '@kharos/sim/terrain'
 import { DEFAULT_TLS, type TlsSettings } from './tls'
+import type { TimerMode } from './timer'
 
 /** Настройки сервера из settings.json. */
 interface ServerSettings {
   port: number
+  timer: TimerMode
   /** Язык самого сервера: ответы в его консоли, «Игрок N» и подпись /say. Сообщения в чате каждый игрок читает на своём. */
   lang: Lang
   /** Пароль на вход; пустой — заходит кто угодно. */
@@ -42,6 +44,7 @@ interface ServerSettings {
 /** Настройки по умолчанию; seed у каждого нового сервера свой. */
 export const defaultSettings = (): ServerSettings => ({
   port: DEFAULT_PORT,
+  timer: 'compensated',
   lang: 'ru',
   password: '',
   admin: '',
@@ -79,6 +82,7 @@ export function mergeSettings(defaults: ServerSettings, source: unknown, warning
     for (const [key, item] of Object.entries(value)) {
       const name = path ? `${path}.${key}` : key
       if (!Object.hasOwn(base, key)) warnings.push(`${name}: неизвестный параметр`)
+      else if (name === 'timer' && item !== 'compensated' && item !== 'interval') warnings.push('timer: ожидается compensated или interval')
       else if (name === 'lang' && !isLang(item)) warnings.push('lang: неизвестный язык')
       else if (typeof item === 'number' && !validNumber(name, item)) warnings.push(`${name}: недопустимое число`)
       else if (typeof result[key] === 'object') result[key] = merge(result[key] as object, item, name)

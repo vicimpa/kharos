@@ -16,10 +16,10 @@ import { unitSpec } from './units/unitTypes'
 /** Текущая версия KHRS. Поддерживаемые старые версии и миграции определяет session/save. */
 export const SAVE_VERSION = 23
 
-export interface SimSave extends SimOptions {
+export interface SimSave<W extends WorldSnapshot | string = WorldSnapshot> extends SimOptions {
   version: typeof SAVE_VERSION
   tick: number
-  world: WorldSnapshot
+  world: W
   /** Разведанное каждым игроком, см. Vision.map. В старых сохранениях его нет: там карта начинается закрытой. */
   explored?: Record<string, number[]>
   /** Карта мира, см. saveLand: с ней мир не зависит от того, каким стал генератор. */
@@ -39,13 +39,13 @@ export interface SimSave extends SimOptions {
 /** Большую карту копируем только при смене ревизии. Кэш принадлежит одному миру. */
 export function snapshotter() {
   let land: { revision: number; bytes: Uint8Array } | undefined
-  return (sim: Sim): SimSave => {
+  function capture<W extends WorldSnapshot | string>(sim: Sim, world: W): SimSave<W> {
     if (land?.revision !== sim.land.revision) land = { revision: sim.land.revision, bytes: saveLand(sim.land) }
     return {
       version: SAVE_VERSION,
       ...copyOptions(sim.options, { ...sim.rules }),
       tick: sim.time.tick,
-      world: sim.world.snapshot(SAVED),
+      world,
       explored: Object.fromEntries(sim.vision.players().map((player) => [player, sim.vision.map(player)])),
       land: land.bytes,
       ...(sim.landMemory.original.size && { landMemory: saveLandMemory(sim.landMemory) }),
@@ -54,6 +54,10 @@ export function snapshotter() {
       paveMemory: savePaveMemory(sim.paveMemory),
       buildMemory: saveBuildMemory(sim.buildMemory),
     }
+  }
+  return {
+    save: (sim: Sim) => capture(sim, sim.world.snapshot(SAVED)),
+    saveForFile: (sim: Sim) => capture(sim, sim.world.snapshotJson(SAVED)),
   }
 }
 

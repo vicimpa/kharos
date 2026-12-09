@@ -46,12 +46,28 @@ describe('снимок и журнал', () => {
     world.add(first, Velocity)
 
     const snapshot = world.snapshot([Position, Velocity], entity => entity !== hidden)
+    expect(world.snapshotJson([Position, Velocity], entity => entity !== hidden)).toBe(JSON.stringify(snapshot))
     expect(snapshot.entities.map(([id]) => id)).toEqual([first, last])
     expect(snapshot.order).toEqual({ Velocity: [last, first] })
 
     const restored = new World()
     restored.restore(snapshot, [Position, Velocity])
     expect(Array.from(restored.query(Velocity), ([id]) => id)).toEqual([last, first])
+  })
+
+  test('снимок и его JSON сохраняют вложенные данные на момент вызова', () => {
+    const Path = component('Path', () => ({ points: [{ x: 7 }] }))
+    const world = new World()
+    const id = world.spawn(Path)
+    const snapshot = world.snapshot([Path])
+    const json = world.snapshotJson([Path])
+    const path = world.get(id, Path)!
+    path.points[0].x = 9
+    path.points.push({ x: 11 })
+    world.destroy(id)
+
+    expect(snapshot.entities).toEqual([[id, { Path: { points: [{ x: 7 }] } }]])
+    expect(json).toBe(JSON.stringify(snapshot))
   })
 
   test('повтор журнала даёт тот же мир и тот же порядок обхода', () => {
@@ -142,6 +158,7 @@ test('имя компонента совпадает со свойством п�
   world.add(first, tag)
 
   const snapshot = world.snapshot([tag])
+  expect(world.snapshotJson([tag])).toBe(JSON.stringify(snapshot))
   const saved = JSON.parse(JSON.stringify(snapshot))
   assert.deepEqual(saved, snapshot)
   const restored = new World()

@@ -14,5 +14,5 @@ export {
   BRIDGE_COST, FOUNDATION_COST, PAVE_LIMIT, ROAD_COST, buildSpeed, buildingWithin, canPave, paveCost,
 } from './paving'
 export { tilesAround } from './tileRings'
-export { TRACE_CELL, TRACE_LIFE, type Trace, createReceivedTraces } from './traces'
+export { TRACE_CELL, TRACE_LIFE, type Trace, createReceivedTraces, traceCell } from './traces'
 export { DEFAULT_WEATHER, type Weather, type WeatherOptions, weatherAt } from './weather'

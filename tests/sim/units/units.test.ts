@@ -37,6 +37,54 @@ test('путь по открытому месту идёт наискось', ()
   expect(findPath(walkable, 0, 0, 0, 0)).toEqual([])
 })
 
+test('диагональ требует обеих свободных сторон в текущем поиске во всех четырёх направлениях', () => {
+  for (const x of [-1, 1]) for (const y of [-1, 1]) {
+    const open = (tx: number, ty: number) => (tx === 0 || tx === x) && (ty === 0 || ty === y)
+    expect(findPath(open, 0, 0, x, y)).toEqual([x, y])
+    // В следующем поиске перекрывается то одна, то другая сторона того же угла.
+    expect(findPath((tx, ty) => open(tx, ty) && !(tx === x && ty === 0), 0, 0, x, y)).toEqual([0, y, x, y])
+    expect(findPath((tx, ty) => open(tx, ty) && !(tx === 0 && ty === y), 0, 0, x, y)).toEqual([x, 0, x, y])
+    expect(findPath(open, 0, 0, x, y)).toEqual([x, y])
+  }
+})
+
+test('при равных объездах сохраняются порядок выбора и остаток общей нормы для следующего пути', () => {
+  const around = () => findPath((x, y) => Math.abs(x) <= 2 && Math.abs(y) <= 1 && (x !== 0 || y !== 0), -1, 0, 1, 0)
+  const before = searchedTiles()
+  withSearchQuota(13, () => {
+    expect(around()).toEqual([-1, 1, 0, 1, 1, 1, 1, 0])
+    expect(searchCut()).toBe(false)
+    expect(searchedTiles() - before).toBe(9)
+    expect(around()).toEqual([-1, 1, 0, 1, 1, 1])
+    expect(searchCut()).toBe(true)
+    expect(searchedTiles() - before).toBe(13)
+  })
+})
+
+test('после обрыва поиска следующий юнит тратит норму только на свои тайлы', () => {
+  // За два посещения остаются открытые соседи. У второго юнита из старта выхода нет.
+  withSearchQuota(2, () => {
+    expect(findPath(() => true, -9, 8, -5, 8)).toEqual([-8, 8, -7, 8])
+    expect(searchCut()).toBe(true)
+  })
+  const before = searchedTiles()
+  withSearchQuota(4, () => {
+    expect(findPath(() => false, 32, -40, 50, -40)).toEqual([])
+    expect(searchedTiles() - before).toBe(1)
+    expect(findPath(grid('..'), 0, 0, 1, 0)).toEqual([1, 0])
+    expect(searchedTiles() - before).toBe(3)
+    expect(searchCut()).toBe(false)
+  })
+})
+
+test('поиск за краем окна огибает стену через единственный проход без срезания углов', () => {
+  // В окне доступны ряды до 255 включительно. Ближняя цель достижима только через ряд 256.
+  const corridor = (x: number, y: number) => x >= 0 && x <= 2 && y >= 0 && y <= 256 && (x !== 1 || y === 256)
+  const path = findPath(corridor, 0, 0, 2, 0)
+  expect(path.slice(254 * 2, 259 * 2)).toEqual([0, 255, 0, 256, 1, 256, 2, 256, 2, 255])
+  expect(path.slice(-2)).toEqual([2, 0])
+})
+
 test('к недостижимой цели путь ведёт до ближайшего тайла', () => {
   const walkable = grid(
     '..#..',

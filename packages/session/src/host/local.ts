@@ -1,5 +1,5 @@
 import { hostText } from '@kharos/i18n/messages'
-import { type Sim, type SimOptions, type SimSave, createSim } from '@kharos/sim'
+import { type Sim, type SimHooks, type SimOptions, type SimSave, createSim } from '@kharos/sim'
 import { prepareStartingLand } from '@kharos/sim/players'
 import { driveBattle, randomArmy, spawnBattle, spawnSandbox } from '@kharos/sim/scenarios'
 import type { BattleConfig } from '@kharos/sim/settings'
@@ -62,9 +62,9 @@ export interface LocalPort {
 }
 
 /** Новый мир по режиму: стартовый набор у начала мира, две случайные армии или готовая база. */
-export function createWorld(options: SimOptions, mode: GameMode, battle: BattleConfig): Sim {
+export function createWorld(options: SimOptions, mode: GameMode, battle: BattleConfig, hooks?: SimHooks): Sim {
   // В бою армий сетей нет, и пополнить магазины негде: юниты стреляют бесплатно, см. Rules.unitAmmo.
-  const sim = createSim(mode === 'battle' ? { ...options, rules: { ...options.rules, unitAmmo: false } } : options)
+  const sim = createSim(mode === 'battle' ? { ...options, rules: { ...options.rules, unitAmmo: false } } : options, hooks)
   // Если месторождения рядом не нашлось, тестовая карта начинается как обычная игра.
   if (mode === 'sandbox' && spawnSandbox(sim, LOCAL_PLAYER)) return sim
   if (mode === 'battle') {
@@ -96,7 +96,7 @@ export interface LocalServer {
  * Локальная игра — тот же хост, что на сервере, только вкладки говорят с ним через postMessage. Живёт в общем
  * воркере: все вкладки одной игры видят один мир. Про браузер не знает, поэтому проверяется тестами как есть.
  */
-export function createLocalServer(): LocalServer {
+export function createLocalServer(hooks?: SimHooks): LocalServer {
   let host: Host | null = null
   let setup: Omit<LocalSetup, 'save'> | null = null
   const ports = new Set<LocalPort>()
@@ -124,7 +124,7 @@ export function createLocalServer(): LocalServer {
   const restart = (next = setup) => {
     if (!host || !next) return false
     try {
-      host.replace(createWorld(next.options, next.mode, next.battle))
+      host.replace(createWorld(next.options, next.mode, next.battle, hooks))
     } catch (error) {
       if (!(error instanceof NoStartingSite)) throw error
       return false
@@ -154,10 +154,10 @@ export function createLocalServer(): LocalServer {
           // него; без сохранения вкладка застаёт мир, каким его оставили.
           if (!host || (!ports.size && !suspended.size && control.save)) {
             const { save, ...rest } = control
-            const resumed = save && rest.mode === 'play' ? createSim({ ...save, rules: save.rules ?? rest.options.rules }) : null
+            const resumed = save && rest.mode === 'play' ? createSim({ ...save, rules: save.rules ?? rest.options.rules }, hooks) : null
             let sim: Sim
             try {
-              sim = resumed ?? createWorld(rest.options, rest.mode, rest.battle)
+              sim = resumed ?? createWorld(rest.options, rest.mode, rest.battle, hooks)
             } catch (error) {
               if (!(error instanceof NoStartingSite)) throw error
               port.postMessage(JSON.stringify({ type: 'refused', reason: hostText('noStartingSite') }))
@@ -179,7 +179,7 @@ export function createLocalServer(): LocalServer {
           }
         } else if (control.type === 'reload') {
           // Сохранение поправили в редакторе, пока в слот играют: все вкладки получают поправленный мир.
-          if (host && setup?.mode === 'play') host.replace(createSim({ ...control.save, rules: control.save.rules ?? setup.options.rules }))
+          if (host && setup?.mode === 'play') host.replace(createSim({ ...control.save, rules: control.save.rules ?? setup.options.rules }, hooks))
         } else if (control.type === 'restart' && setup) {
           if (!restart({ ...setup, options: control.options, battle: control.battle })) {
             port.postMessage(JSON.stringify({ type: 'chat', lines: [{ player: 0, name: '', text: hostText('noStartingSite') }] }))

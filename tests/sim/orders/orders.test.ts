@@ -3,7 +3,8 @@ import type { Entity } from '@kharos/engine/ecs'
 import { DEFAULT_CONFIG, Terrain, isCliffFoot, terrainAt } from '@kharos/engine/terrain'
 import { type Sim, createSim } from '@kharos/sim'
 import { CORE, placeBuilding, siteAt } from '@kharos/sim/base'
-import { Building, Builds, Orders, Owner, Path, Position, Producer, Site, Tactics, Unit } from '@kharos/sim/components'
+import { turretsOf } from '@kharos/sim/combat'
+import { Armed, Building, Builds, Converting, Deploys, Fetch, Hauler, Orders, Owner, Path, Position, Producer, Site, Tactics, Unit } from '@kharos/sim/components'
 import { ORDERS_LIMIT, apply } from '@kharos/sim/orders'
 import { saveDeposits } from '@kharos/sim/terrain'
 import { spawnStartingUnits, spawnUnit } from '@kharos/sim/units'
@@ -17,6 +18,108 @@ function unitsOf(sim: Sim, type: string) {
   for (const [entity, unit] of sim.world.query(Unit)) if (unit.type === type) found.push(entity)
   return found
 }
+
+test('приказы одного тика делят места по слоям и учитывают, кто уже получил путь', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64 }, {
+    systems: list => list.filter(([name]) => name === 'commands'),
+  })
+  try {
+    const { world } = sim
+    const foot = spawnUnit(sim, 'infantry', 1, -14, 0)
+    const air = spawnUnit(sim, 'drone', 1, -14, 0)
+    const carrier = spawnUnit(sim, 'carrier', 1, -16, 0)
+    const next = spawnUnit(sim, 'tank', 1, -18, 0)
+    const blocker = spawnUnit(sim, 'tank', 1, -1.25, 0)
+    const enemy = spawnUnit(sim, 'infantry', 2, 20, 0)
+    world.add(foot, Path({ points: [5, 5], tries: 3, stuck: true, slot: true, near: 4, interaction: true }))
+    const gunners = [foot, ...turretsOf(sim, carrier)].filter(entity => world.has(entity, Armed))
+    expect(gunners).toContain(foot)
+    expect(gunners.length).toBeGreaterThan(1)
+    for (const entity of gunners) world.set(entity, Armed, { target: enemy, chase: true, ordered: true })
+    sim.send(2, { type: 'move', units: [enemy], x: 8, y: 8, queue: true })
+    sim.send(1, { type: 'move', units: [foot], x: 4, y: 4, queue: true })
+    // У центра хватило бы места пехоте, но радиус всей наземной группы задаёт носитель.
+    sim.send(1, { type: 'move', units: [foot, air, enemy, foot, carrier], x: 0, y: 0 })
+    sim.send(1, { type: 'move', units: [blocker], x: 10, y: 0 })
+    sim.send(1, { type: 'move', units: [next], x: 0, y: 0 })
+    sim.send(1, { type: 'move', units: [next], x: 12, y: 0, queue: true })
+    sim.advance(TICK)
+    expect(world.get(foot, Path)).toEqual(Path.create({ points: [-1.5, -1.5], goalX: -2, goalY: -2, direct: true }))
+    expect(world.get(carrier, Path)).toMatchObject({ goalX: 0, goalY: -2, direct: true })
+    expect(world.get(air, Path)).toMatchObject({ goalX: 0, goalY: 0, direct: false })
+    expect(world.get(next, Path)).toMatchObject({ goalX: 0, goalY: 0, direct: true })
+    expect(world.has(enemy, Path)).toBe(false)
+    expect(world.get(enemy, Orders)!.list).toHaveLength(1)
+    expect(world.get(foot, Orders)!.list).toBeEmpty()
+    expect(world.get(next, Orders)!.list.map(order => order.command)).toMatchObject([{ type: 'move', x: 12 }])
+    for (const entity of gunners) expect(world.get(entity, Armed)).toMatchObject({ target: -1, chase: false, ordered: false })
+  } finally { sim.destroy() }
+})
+
+test('приказ идти из очереди отменяет только своё ожидающее развёртывание и сохраняет следующий приказ', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64 })
+  try {
+    const { world } = sim
+    const own = spawnUnit(sim, 'mcv', 1, -8, 0)
+    const busy = spawnUnit(sim, 'mcv', 1, -12, 0)
+    const foreign = spawnUnit(sim, 'mcv', 2, -16, 0)
+    for (const id of [own, busy, foreign]) world.add(id, Deploys({ x: 8, y: 8 }))
+    world.add(busy, Converting({ left: 3, total: 4 }))
+    expect(apply(sim, 1, { type: 'move', units: [own], x: 6, y: 6, queue: true })).toBe(true)
+    expect(apply(sim, 1, { type: 'move', units: [own, busy, foreign], x: 4, y: 4 }, 'queue')).toBe(true)
+    expect(world.has(own, Deploys)).toBe(false)
+    expect(world.has(busy, Deploys)).toBe(true)
+    expect(world.has(foreign, Deploys)).toBe(true)
+    expect(world.get(own, Orders)!.list).toMatchObject([{ command: { x: 6, y: 6 } }])
+  } finally { sim.destroy() }
+})
+
+test('приказ в обходе мира отменяет развёртывание, ещё ожидающее добавления', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64 })
+  try {
+    const { world } = sim
+    const mcv = spawnUnit(sim, 'mcv', 1, -8, 0)
+    world.batch([Unit], id => {
+      if (id !== mcv) return
+      world.add(mcv, Deploys({ x: 8, y: 8 }))
+      expect(world.count(Deploys)).toBe(0)
+      expect(apply(sim, 1, { type: 'move', units: [mcv], x: 4, y: 4 })).toBe(true)
+    })
+    expect(world.has(mcv, Deploys)).toBe(false)
+    expect(world.get(mcv, Path)).toMatchObject({ goalX: 4, goalY: 4 })
+  } finally { sim.destroy() }
+})
+
+test('при смене работы в смешанной группе поход запоминает место каждого бойца, включая носителя', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64 })
+  try {
+    const { world } = sim
+    const foot = spawnUnit(sim, 'infantry', 1, -8, 0)
+    const carrier = spawnUnit(sim, 'carrier', 1, -12, 0)
+    const builder = spawnUnit(sim, 'builder', 1, -14, 0)
+    const truck = spawnUnit(sim, 'truck', 1, -16, 0)
+    const guard = spawnUnit(sim, 'infantry', 1, -18, 0)
+    world.add(builder, Builds({ site: 120 }))
+    world.add(builder, Fetch({ from: 118, to: 120 }))
+    world.set(truck, Hauler, { mine: 117, from: 117, to: 118, amount: 5 })
+    for (const id of [foot, carrier, builder]) world.add(id, Tactics({ stance: 'aggressive', patrol: [1, 2, 3, 4], leg: 1 }))
+    world.add(guard, Tactics({ stance: 'hold', away: true }))
+    const units = [foot, carrier, builder, truck, guard]
+    expect(apply(sim, 1, { type: 'move', units, x: 4, y: 4 })).toBe(true)
+    expect(world.has(builder, Builds)).toBe(false)
+    expect(world.has(builder, Fetch)).toBe(false)
+    expect(world.get(truck, Hauler)).toMatchObject({ mine: -1, from: -1, to: -1, amount: 0 })
+    expect(world.has(truck, Tactics)).toBe(false)
+    expect(world.get(guard, Tactics)).toMatchObject({ stance: 'hold', away: false, march: false })
+    expect(world.get(builder, Tactics)).toMatchObject({ stance: 'aggressive', march: false, patrol: [] })
+    for (const id of [foot, carrier]) {
+      const path = world.get(id, Path)!
+      expect(world.get(id, Tactics)).toMatchObject({
+        stance: 'aggressive', patrol: [], leg: 0, away: true, march: true, homeX: path.goalX, homeY: path.goalY,
+      })
+    }
+  } finally { sim.destroy() }
+})
 
 test('остановка снимает путь и очередь только у своих юнитов', () => {
   const sim = createSim(options)

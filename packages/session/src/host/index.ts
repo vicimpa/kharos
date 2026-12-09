@@ -6,7 +6,7 @@ import { isPlayerCommand } from './command'
 import { restartPlayer } from './start'
 import { createPlayerDirectory, type SavedPlayers } from './players'
 import type { Recipient, Send } from '../replication/map'
-import { createWorldReplication, type SendBudget } from '../replication/world'
+import { createWorldReplication, type FrameReport, type ReplicationMark, type SendBudget } from '../replication/world'
 import { createBucket } from '../tokenBucket'
 import { PLAYER_ARG, cleanChat, type PlayerView, type ServerMessage, type ViewBox } from '../protocol'
 import { hostText } from '@kharos/i18n/messages'
@@ -57,6 +57,10 @@ export interface Peer {
 }
 
 export interface HostOptions {
+  /** Для замеров. В конце очереди сообщает срок по performance.now(), число кругов, время до очереди и длительность первого круга. */
+  replicationPhase?: ReplicationMark
+  /** Для замеров. После отправки дельты сообщает, сколько работы пришлось на это подключение. */
+  onReplicationFrame?: FrameReport
   /** Для записи повторов. Команда уже принята в очередь, её результат определится на следующем тике. */
   onCommand?(player: number, command: PlayerCommand): void
   /** Часы в миллисекундах для ограничений частоты сообщений и команд. */
@@ -70,9 +74,10 @@ export interface HostOptions {
   /** Подписи хоста; нет — русские. */
   names?: HostNames
   /**
-   * Бюджет рассылки мира, см. Host.advance: ms — сколько мс хост может занять за тик симуляцией и рассылкой вместе
-   * (нет — TICK_SHARE тика); bytes — сколько байт в секунду уходит одному подключению (нет — без предела: локальной
-   * игре канал не тесен). Что не влезло, ждёт следующих тиков. Обязательное в бюджет не смотрит.
+   * Бюджет рассылки мира. Параметр ms задаёт срок начала дополнительных кругов от начала вызова в миллисекундах.
+   * При явном ms очередь получает хотя бы 4 мс, если вызов не ограничен через queueDeadline.
+   * Параметр bytes ограничивает число байт в секунду на подключение. Стенд может ограничить число кругов через rounds.
+   * Обязательные изменения и первый круг выполняются при любом бюджете.
    */
   budget?: SendBudget
 }
@@ -87,9 +92,9 @@ export interface Host {
   readonly stateSize: number
   /**
    * Рассылка последнего тика: waited — сколько тиков ждала сверки самая залежавшаяся из сверенных сущностей (1 — никто
-   * не ждал), deferred — сколько сверок бюджет отложил на следующие тики, по всем подключениям.
+   * не ждал). Из очереди выполнено checked сверок, отложено deferred. В кадры вошло motions записей движения.
    */
-  readonly sending: { readonly waited: number; readonly deferred: number }
+  readonly sending: { readonly waited: number; readonly deferred: number; readonly checked: number; readonly motions: number }
   /**
    * Подключает клиента. send отправляет ему сообщение: текст или двоичный кадр изменений мира, см. codec.ts. id — то, по чему хост узнаёт вернувшегося игрока: его
    * выдаёт сам хост в приветствии; с прежним id клиент получает прежнего игрока, а не новый стартовый набор.
@@ -106,18 +111,20 @@ export interface Host {
    * Продвигает игру на seconds реального времени и рассылает мир, если прошёл хотя бы один тик. Рассылка — с бюджетом:
    * новое и пропавшее уходит каждому сразу, остальное сверяется по очереди, пока есть время и байты. Подключения
    * идут по кругу, каждому — пачка из верха его очереди (см. BATCH): у кого слать нечего, выпадает, и его доля достаётся
-   * остальным. Хотя бы одну пачку за тик получает каждый.
+   * остальным. Хотя бы одну пачку за тик получает каждый. Срок queueDeadline по performance.now() ограничивает
+   * дополнительные круги только в этом вызове, если после рассылки у хоста есть другая работа.
    */
-  advance(seconds: number): number
+  advance(seconds: number, queueDeadline?: number): number
   /** Знает ли хост игрока с этим id; незнакомому при подключении заводится новый игрок. */
   knows(id?: string): boolean
   /** Мир вместе с тем, кого хост знает: по id игроки узнаются и после перезапуска сервера. */
   save(): HostSave
+  saveForFile(): HostSave<string>
 }
 
 /** Сохранение сервера: мир, id игроков и их ники. */
-export interface HostSave extends SavedPlayers {
-  sim: SimSave
+export interface HostSave<W extends SimSave['world'] | string = SimSave['world']> extends SavedPlayers {
+  sim: SimSave<W>
 }
 
 /** Локальные вкладки делят одного игрока. Сетевой хост назначает игрока по токену. */
@@ -157,7 +164,9 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
   }
   /** Камеры в порядке первого сообщения от каждой вкладки. */
   const views = new Map<Recipient, ViewBox>()
-  const replication = createWorldReplication(sim, peers, views, options.budget)
+  const replication = createWorldReplication(
+    sim, peers, views, player !== undefined, options.budget, options.replicationPhase, options.onReplicationFrame,
+  )
   /** Шлёт редакторам камеры игроков — всех, кроме своих. */
   const sendViews = () => {
     for (const editor of peers) {
@@ -384,7 +393,10 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
     save() {
       return { sim: sim.save(), ...directory.save() }
     },
-    advance(seconds) {
+    saveForFile() {
+      return { sim: sim.saveForFile(), ...directory.save() }
+    },
+    advance(seconds, queueDeadline) {
       const began = performance.now()
       const ticks = sim.advance(seconds)
       worldNotices.reportTransfers()
@@ -397,7 +409,7 @@ export function createHost(first: Sim, player?: number, saved?: Omit<HostSave, '
         worldNotices.reportLaunches()
         sendViews()
         if (sweep && player === undefined) worldNotices.reportDefeats()
-        replication.advanceEntities(ticks, began, sweep)
+        replication.advanceEntities(ticks, began, sweep, queueDeadline)
       }
       return ticks
     },

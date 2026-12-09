@@ -207,14 +207,14 @@ export function produceUnits(sim: Sim, time: Time) {
     if (!type || (buildingSpec(type).power ?? 0) >= 0) return 1
     return (supply ??= powerSupply(sim)).get(entity) ?? 0
   }
-  for (const [entity, producer] of world.query(Producer)) {
+  world.batch([Producer], (entity, producer) => {
     // Пока здание сворачивается, разбирается, свёрнуто в MCV или машина разворачивается, производство стоит.
-    if (!producer.queue.length || world.has(entity, Converting) || world.has(entity, Site) || isPacked(sim, entity)) continue
-    if (world.has(entity, Doomed) || world.has(entity, Off)) continue
+    if (!producer.queue.length || world.has(entity, Converting) || world.has(entity, Site) || isPacked(sim, entity)) return
+    if (world.has(entity, Doomed) || world.has(entity, Off)) return
     const needed = buildTicks(producer.queue[0], time.step)
     if (producer.progress <= 0) {
       // Заказ начинается, когда его материалы на месте, и сразу их тратит.
-      if (Object.keys(missingFor(sim, entity)).length) continue
+      if (Object.keys(missingFor(sim, entity)).length) return
       const materials = entriesOf(unitSpec(producer.queue[0]).materials ?? {})
       const inventory = world.get(entity, Inventory)
       if (inventory) for (const [resource, amount] of materials) take(inventory, resource, amount)
@@ -223,7 +223,7 @@ export function produceUnits(sim: Sim, time: Time) {
     }
     if (producer.progress < needed) producer.progress += speedOf(entity)
     if (producer.progress >= needed) ready.push(entity)
-  }
+  })
 
   // Юниты создаются после обхода: во время него состав мира менять нельзя.
   if (ready.length) releaseUnits(sim, ready)

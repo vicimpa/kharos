@@ -1,21 +1,27 @@
 import type { ServerMessage, ViewBox } from '../protocol'
 import { POSITION, encodeDelta, type Motion, type ShotRecord } from '../codec'
-import { rememberedWire, type Wired } from '../wire'
+import { rememberedWire } from '../wire'
 import type { Sim } from '@kharos/sim'
 import { Burst, Doomed, Gate, Glare, Interceptor, Mark, Scan, Shield, Shot, Silo } from '@kharos/sim/components'
 import { alliesOf } from '@kharos/sim/players'
-import { TRACE_CELL, type Trace } from '@kharos/sim/terrain'
+import type { Trace } from '@kharos/sim/terrain'
 import { type Remembered, observeBuildings } from '@kharos/sim/vision'
+import { EntityHistory } from './history'
 import { createMapReplication, type Recipient, type Send } from './map'
+import { createTraceHistory } from './traces'
 import { scanWorld, type WorldScan } from './scan'
 
-/** Сколько сущностей подключение сверяет за один заход круга, см. Host.advance. */
+/** Среднее число сверок за круг и шаг проверки байтового лимита одного подключения. */
 const BATCH = 24
-/**
- * Какую долю тика хост может занять симуляцией и рассылкой вместе, если не сказано иначе, и сколько мс на очередь
- * рассылки есть всегда, даже когда симуляция съела всё.
- */
+/** Половина доли гарантирована каждой непустой очереди, вторая делится по числу объектов. */
+const GUARANTEED = BATCH / 2
+const MAX_BATCH = BATCH * 2
+/** Обычный срок начала следующего круга от начала тика. */
 const TICK_SHARE = 0.8
+/** При позднем старте сетевой очереди даём ей до 6 мс. Последнюю десятую тика оставляем на круг и отправку. */
+const NETWORK_QUEUE_MS = 6
+const NETWORK_TICK_LIMIT = 0.9
+/** Для локальной партии и явно заданного бюджета сохраняем минимум времени на очередь. */
 const SEND_LEAST = 4
 /**
  * Как делится байтовый бюджет подключения на тик. Следам — TRACE_SHARE. Новые выстрелы и взрывы уходят сразу, пока
@@ -33,14 +39,15 @@ const ON_SCREEN = 8
 const NEAR_SCREEN = 3
 const MOVING = 2
 const FIGHTING = 2
+const MAX_WEIGHT = ON_SCREEN * MOVING * FIGHTING
 /** Запас вокруг экрана — доля его стороны, но не меньше стольких тайлов: туда камера доедет раньше, чем придёт её новое место. */
 const SCREEN_MARGIN = 0.25
 const SCREEN_MARGIN_LEAST = 6
 /**
  * Притихшая сущность — столько сверок подряд не менялась: таких на большой базе десятки тысяч (покрытие, трубы,
  * склады без дела), а меняется за тик пара штук. Она сверяется не каждый тик, а раз в QUIET_TICKS, на экране игрока —
- * раз в QUIET_ON_SCREEN: там игрок ждёт ответа на свои команды; едущая и в бою — как обычно. Ожила — первое изменение
- * придёт с опозданием не больше этого, дальше снова каждый тик.
+ * раз в QUIET_ON_SCREEN. Если объект движется или участвует в бою, он попадает в очередь каждый тик.
+ * Сама сверка может подождать, когда исчерпан бюджет рассылки.
  */
 const QUIET_CHECKS = 10
 const QUIET_TICKS = 20
@@ -68,31 +75,6 @@ const bucketOf = (priority: number) => {
   return Math.min(BUCKETS - 1, high * 4 + ((priority >> (high - 2)) & 3))
 }
 
-/** Что подключение знает о сущности: какой она ему ушла и когда хост последний раз сверял её с миром. */
-interface Known {
-  owner: number
-  /** Уже доставленный этому подключению JSON компонентов, включая видимый ему маршрут. */
-  parts: ReadonlyMap<string, string>
-  motion?: Motion
-  /** Последняя отправленная сводка пассивного здания. */
-  stable?: Wired
-  /** Тик последней сверки: возраст в очереди считается от него. */
-  checked: number
-  /** Проход рассылки, в котором сущность последний раз была в обзоре: не нынешний — её больше не видно. */
-  seen: number
-  /** Клиент о ней слышал: о пропаже такой ему надо сказать. */
-  told: boolean
-  /** Сколько сверок подряд она не менялась, см. QUIET_CHECKS. */
-  quiet: number
-  /**
-   * Последний тик, когда её место у подключения было верным: притихшую не сверяют, но что она не сдвинулась, видно
-   * каждый тик. От него считается срок движения — тронувшаяся с места едет к новому месту за те тики, что ехала.
-   */
-  still: number
-}
-/** Мир, каким его знает подключение. */
-type View = Map<number, Known>
-
 /** Кадр изменений мира для одного подключения, пока он собирается. */
 interface Frame {
   scanned: WorldScan
@@ -101,7 +83,7 @@ interface Frame {
   send: Send
   player: number
   editor: boolean
-  known: View
+  history: SentWorld
   pass: number
   /** Союзники игрока: их сущности идут ему целиком, как свои. */
   friends: readonly number[]
@@ -116,6 +98,13 @@ interface Frame {
   at: number
   /** Сколько в очереди ещё не сверено. */
   queued: number
+  /** Видимые объекты, размер очереди и оценка байтов до разбора. */
+  visible: number
+  immediate: number
+  pending: number
+  requiredBytes: number
+  waited: number
+  late: number
   /** Сколько байт кадр уже набрал, примерно, и больше скольких в него не кладётся необязательное. */
   bytes: number
   most: number
@@ -125,16 +114,43 @@ interface Frame {
 export interface SendBudget {
   ms?: number
   bytes?: number
+  /** Для воспроизводимой проверки перегрузки. Первый круг выполняется всегда. */
+  rounds?: number
 }
+
+/** Границы этапов обычной рассылки. Снимки при входе и замене мира в замер не входят. */
+export type ReplicationPhase = 'start' | 'map' | 'scan' | 'traces' | 'visible' | 'prepare' | 'queue' | 'encode' | 'send'
+export type ReplicationMark = (name: ReplicationPhase, queue?: {
+  deadline: number
+  rounds: number
+  /** От начала вызова хоста до готовности всех очередей. */
+  beforeQueueMs: number
+  /** Обязательный круг по всем подключениям, включая распределение долей. */
+  firstRoundMs: number
+}) => void
+
+/** Нагрузка одного подключения за тик. В статистику не попадают снимки при входе и замене мира. */
+export type FrameReport = (sample: {
+  player: number
+  visible: number
+  /** Сверки до первого круга, в том числе без изменений. В checked входят только сверки из очереди. */
+  immediate: number
+  requiredBytes: number
+  queued: number
+  checked: number
+  waited: number
+  late: number
+}) => void
 
 /** Всё, что получатель уже знает о сущностях и следах. Полный снимок начинает учёт заново. */
 interface SentWorld {
+  /** На прошлом тике очередь могла продолжать отправку, но круги закончились. */
+  waiting: boolean
   ghosts: Map<number, Remembered>
   friends: readonly number[]
   sightRevision?: number
-  entities: View
-  traces: WeakSet<Trace>
-  traceCells?: ReadonlySet<number>
+  entities: EntityHistory
+  traces: ReturnType<typeof createTraceHistory>
 }
 
 /** Снимки и дельты одного мира. Права и положение камеры принадлежат сессии, историю доставки ведёт репликация. */
@@ -142,11 +158,21 @@ export function createWorldReplication(
   sim: Sim,
   peers: ReadonlySet<Recipient>,
   views: ReadonlyMap<Recipient, ViewBox>,
+  local: boolean,
   budget?: SendBudget,
+  phase?: ReplicationMark,
+  report?: FrameReport,
 ) {
   const mapLayers = createMapReplication(sim)
   const sent = new WeakMap<Recipient, SentWorld>()
   let stateSize = 0
+
+  const queueLimit = (began: number, ready: number) => {
+    const stepMs = sim.time.step * 1000
+    const usual = began + (budget?.ms ?? stepMs * TICK_SHARE)
+    if (local || budget?.ms !== undefined) return Math.max(usual, ready + SEND_LEAST)
+    return Math.min(began + stepMs * NETWORK_TICK_LIMIT, Math.max(usual, ready + NETWORK_QUEUE_MS))
+  }
 
   /** Рядом ли точка с экраном подключения: на нём или в запасе вокруг, см. SCREEN_MARGIN. Камеры нет — рядом всё. */
   const nearOf = (box: ViewBox | undefined) => {
@@ -160,51 +186,14 @@ export function createWorldReplication(
     return (x: number, y: number) => x >= left && x <= right && y >= top && y <= bottom
   }
 
-  /**
-   * Следы, которые подключение видит и ещё не получало. Новые проверяются каждый тик. При смене обзора и при
-   * повторном обходе отложенного проверяются также старые следы. Полный обход смотрит только
-   * ячейки, где игрок видит хоть что-то сейчас или видел при прошлом обходе: в остальных ничего не поменялось.
-   * most — сколько следов влезает в бюджет тика: за экраном игрока берётся не больше половины, а что не влезло,
-   * найдётся при следующем обходе.
-   */
   const traces = (peer: Recipient, sweep: boolean, most: number) => {
     const history = sent.get(peer)!
-    const known = history.traces
-    const found: Trace[] = []
-    const near = nearOf(views.get(peer))
-    const editor = peer.mode === 'editor'
-    const sees = editor ? () => true : sim.vision.seer(peer.player)
-    const changed = !editor && sim.options.fog !== false && history.sightRevision !== sim.vision.field(peer.player).changed
-    const check = (trace: Trace) => {
-      if (known.has(trace)) {
-        // Пока обзор прежний, уже видимый след остаётся видимым.
-        if (changed && !sees(trace.x, trace.y)) known.delete(trace)
-        return
-      }
-      if (!sees(trace.x, trace.y) || found.length >= (near(trace.x, trace.y) ? most : most / 2)) return
-      found.push(trace)
-      known.add(trace)
-    }
-    // Колею, оставленную на глазах у игрока, клиент кладёт сам: он видит того же юнита, см. traces.ts.
-    for (const trace of sim.traces.fresh()) if (trace.kind === 'track' && sees(trace.x, trace.y)) known.add(trace)
-    if (!sweep && !changed) {
-      for (const trace of sim.traces.fresh()) check(trace)
-      return found
-    }
-    if (editor) {
-      for (const trace of sim.traces.all()) check(trace)
-      return found
-    }
-    const cells = sim.vision.seenCells(peer.player, TRACE_CELL)
-    for (const cell of cells) for (const trace of sim.traces.inCell(cell)) check(trace)
-    for (const cell of history.traceCells ?? []) if (!cells.has(cell)) for (const trace of sim.traces.inCell(cell)) check(trace)
-    history.traceCells = cells
-    return found
+    return history.traces(sim, peer, history.sightRevision, sweep, Math.ceil((most * TRACE_SHARE) / TRACE_BYTES), nearOf(views.get(peer)))
   }
 
   let passes = 0
   /** Рассылка последнего тика, см. Host.sending. */
-  const sending = { waited: 0, deferred: 0 }
+  const sending = { waited: 0, deferred: 0, checked: 0, motions: 0 }
 
   /**
    * Сверяет сущность (at — её место в scanned) с тем, что подключение о ней знает, и кладёт разницу в кадр:
@@ -212,15 +201,19 @@ export function createWorldReplication(
    * JSON, чтобы не сериализовать всё второй раз. Форму сущности и видимость её полей определяет протокол.
    */
   const check = (frame: Frame, at: number) => {
-    const { known, player, scanned } = frame
+    // Длина исходной очереди фиксируется после подготовки и не убывает при разборе.
+    if (!frame.pending) frame.immediate++
+    const { history, player, scanned } = frame
+    const known = history.entities
     const { tick } = scanned
     const id = scanned.ids[at]
     const { parts, motion } = scanned.wire(id, player, frame.friends, frame.editor)
     const stable = scanned.wire.quiet(id)
     const old = known.get(id)
+    const sameParts = old?.parts === parts
     let set = ''
     let shot = false
-    for (const [key, json] of parts) {
+    if (!sameParts) for (const [key, json] of parts) {
       if (old?.parts.get(key) === json) continue
       // Выстрел идёт двоичной записью, см. codec.ts: в бою их сотни за тик.
       if (key === Shot.key) shot = true
@@ -244,15 +237,21 @@ export function createWorldReplication(
     }
     if (!old) {
       // Сущность, которой в сети нечего показать, клиенту не называется — но помнится, чтобы не собирать её каждый тик.
-      known.set(id, { owner: scanned.sightings[at].owner, parts, motion, stable, checked: tick, seen: frame.pass, told: !!set || moved || shot, quiet: 0, still: tick })
+      known.add({ id, owner: scanned.sightings[at].owner, parts, motion, stable, checked: tick, seen: frame.pass, told: !!set || moved || shot, quiet: 0, still: tick })
       return
     }
     let dropped: string[] | undefined
-    for (const key of old.parts.keys()) if (!parts.has(key)) (dropped ??= []).push(key)
+    if (!sameParts) for (const key of old.parts.keys()) if (!parts.has(key)) (dropped ??= []).push(key)
     if (dropped) frame.unset.push([id, dropped])
-    // Притихшая ждёт сверки нарочно: залежавшейся она не считается.
-    if (old.quiet < QUIET_CHECKS && tick - old.checked > sending.waited) sending.waited = tick - old.checked
-    old.quiet = set || moved || shot || dropped || LIVELY.some((key) => parts.has(key)) ? 0 : old.quiet + 1
+    // Учитываем только очередь после обязательных изменений. Притихшая ждёт сверки нарочно.
+    if (frame.pending && old.quiet < QUIET_CHECKS) {
+      const age = tick - old.checked
+      if (age > frame.waited) frame.waited = age
+      if (age > QUIET_TICKS) frame.late++
+    }
+    // Событие не даёт сущности притихнуть. Если поля те же и она уже притихла, искать его снова незачем.
+    const active = set || moved || shot || dropped || ((!old.quiet || !sameParts) && LIVELY.some((key) => parts.has(key)))
+    old.quiet = active ? 0 : old.quiet + 1
     old.parts = parts
     old.owner = scanned.sightings[at].owner
     old.motion = motion
@@ -265,9 +264,9 @@ export function createWorldReplication(
   /**
    * Начинает кадр подключения. Обязательное кладётся сразу: сущности, которых подключение ещё не знает (появилось,
    * вошло в обзор, выстрел), те, которых больше не видно (гибель, ушло из обзора), и счёт самого игрока. Остальное
-   * видимое только встаёт в очередь по приоритету — возраст × вес — и сверяется, пока хватает бюджета, см. advance.
-   * Возраст — сколько тиков сущность не сверялась: отложенная тяжелеет с каждым тиком, и навсегда не застревает
-   * никто. Вес: на экране игрока — ON_SCREEN, в запасе вокруг него — NEAR_SCREEN (камеру клиент присылает сам, см.
+   * видимое встаёт в очередь и сверяется, пока хватает бюджета, см. advance. За каждый тик после последней
+   * сверки приоритет растёт на вес сущности, а после долгого ожидания — на MAX_WEIGHT.
+   * На экране игрока вес равен ON_SCREEN, в запасе вокруг него — NEAR_SCREEN (камеру клиент присылает сам, см.
    * views; не прислал — все равны); едет — ×MOVING; в бою — ×FIGHTING. Очередь — корзины по приоритету, см.
    * bucketOf: полная сортировка стоила бы дороже самой рассылки.
    *
@@ -276,13 +275,20 @@ export function createWorldReplication(
    * fleeting байт, дальше — тоже в очередь, первыми. До кого бюджет не дошёл, тот просто не приходит. Выстрел
    * по своим считается как выстрел на экране, где бы ни был: по ним клиент узнаёт, что его атакуют, см. alerts.ts.
    */
-  const begin = (peer: Recipient, scanned: WorldScan, fleeting = Infinity): Frame => {
+  const begin = (peer: Recipient, scanned: WorldScan, fleeting = Infinity, mark?: typeof phase): Frame => {
     const { tick, ids, sightings, briefOf, visible } = scanned
     const { send, player } = peer
     const editor = peer.mode === 'editor'
     const history = sent.get(peer)!
     const known = history.entities
-    const frame: Frame = { scanned, send, player, editor, known, pass: ++passes, friends: alliesOf(sim, player), set: [], unset: [], remove: [], motions: [], shots: [], queue: [], bucket: BUCKETS - 1, at: 0, queued: 0, bytes: 0, most: Infinity }
+    const frame: Frame = {
+      scanned, send, player, editor, history, pass: ++passes, friends: alliesOf(sim, player),
+      set: [], unset: [], remove: [], motions: [], shots: [], queue: [], bucket: BUCKETS - 1, at: 0,
+      queued: 0, bytes: 0, most: Infinity, visible: 0, immediate: 0, pending: 0, requiredBytes: 0, waited: 1, late: 0,
+    }
+    const indices = visible(player, frame.friends, editor)
+    frame.visible = indices.length
+    mark?.('visible')
     const box = views.get(peer)
     if (!editor && sim.options.fog !== false) {
       const patch = sim.vision.sightSince(player, history.sightRevision)
@@ -293,11 +299,18 @@ export function createWorldReplication(
       }
     }
     const near = nearOf(box)
+    // Если времени на прошлую очередь не хватило, поднимаем приоритет движения вдвое раньше.
+    // При исчерпании канала сохраняем обычное преимущество объектов на экране.
+    const motionWait = history.waiting ? QUIET_TICKS / MOVING : QUIET_TICKS
     const enqueue = (at: number, priority: number) => {
       ;(frame.queue[bucketOf(priority)] ??= []).push(at)
       frame.queued++
     }
-    for (const at of visible(player, frame.friends, editor)) {
+    // У игрока без счёта alliesOf каждый раз возвращает новый пустой список.
+    const checkAlliance = history.friends !== frame.friends && (history.friends.length > 0 || frame.friends.length > 0)
+    // В списке видимых каждая сущность встречается один раз. Новые записи в счётчик не входят.
+    let unseen = known.size
+    for (const at of indices) {
       const old = known.get(ids[at])
       if (!old) {
         const brief = briefOf(at)
@@ -313,23 +326,24 @@ export function createWorldReplication(
         check(frame, at)
         continue
       }
+      unseen--
       old.seen = frame.pass
       // Новые права действуют в этом кадре, даже если у тихой сущности ещё не подошла очередь.
       const owner = sightings[at].owner
-      if (old.owner !== owner || history.friends.includes(owner) !== frame.friends.includes(owner)) {
+      if (old.owner !== owner || (checkAlliance && history.friends.includes(owner) !== frame.friends.includes(owner))) {
         check(frame, at)
         continue
       }
       const age = tick - old.checked
       // Сверена в этом же тике: мир подключению ушёл сразу при входе.
       if (age <= 0) continue
-      if (old.stable && scanned.wire.quiet(ids[at]) === old.stable) {
+      if (old.stable && scanned.wire.quiet(ids[at], sightings[at]) === old.stable) {
         old.checked = old.still = tick
         continue
       }
       const brief = briefOf(at)
       // Счёт союзника — как свой, см. allies.ts: игроку видно, сколько у того кредитов и что он исследует.
-      if (brief.account === player || frame.friends.includes(brief.account)) {
+      if (brief.account === player || (brief.account !== 0 && frame.friends.includes(brief.account))) {
         check(frame, at)
         continue
       }
@@ -347,26 +361,26 @@ export function createWorldReplication(
       else old.still = tick
       if (brief.hot) weight *= FIGHTING
       else if (!moving && old.quiet >= QUIET_CHECKS && age < (weight === ON_SCREEN ? QUIET_ON_SCREEN : QUIET_TICKS)) continue
-      enqueue(at, age * weight)
+      // Заждавшийся объект за экраном набирает приоритет так же быстро, как
+      // движущийся участник боя на экране. Накопленное преимущество сохраняется.
+      const overdue = Math.max(0, age - (moving ? motionWait : QUIET_TICKS))
+      enqueue(at, age * weight + overdue * (MAX_WEIGHT - weight))
     }
-    for (const [id, old] of known) {
-      if (old.seen === frame.pass) continue
-      known.delete(id)
-      if (!old.told) continue
-      frame.remove.push(id)
-      frame.bytes += REMOVE_BYTES
+    if (unseen) {
+      known.removeUnseen(frame.pass, frame.remove)
+      frame.bytes += frame.remove.length * REMOVE_BYTES
     }
     history.friends = frame.friends
     const observed = editor ? undefined : sim.buildMemory.known.get(player)
     for (const id of history.ghosts.keys()) {
-      if (known.has(id) || !observed?.has(id)) {
+      if (known.get(id) || !observed?.has(id)) {
         frame.remove.push(id)
         frame.bytes += REMOVE_BYTES
         history.ghosts.delete(id)
       }
     }
-    if (observed) for (const [id, data] of observed) {
-      if (known.has(id) || history.ghosts.get(id) === data) continue
+    observed?.forEach((data, id) => {
+      if (known.get(id) || history.ghosts.get(id) === data) return
       // Между двумя пакетами могли пройти несколько тиков с новым наблюдением и повторной потерей обзора.
       if (history.ghosts.has(id)) {
         frame.remove.push(id)
@@ -376,11 +390,11 @@ export function createWorldReplication(
       frame.set.push(record)
       frame.bytes += record.length + SET_BYTES
       history.ghosts.set(id, data)
-    }
+    })
     return frame
   }
 
-  /** Сверяет до count сущностей из верха очереди кадра. */
+  /** Сверяет до count сущностей. Возвращает, осталась ли работа на следующий круг. */
   const take = (frame: Frame, count: number) => {
     while (count > 0 && frame.queued > 0) {
       const list = frame.queue[frame.bucket]
@@ -391,8 +405,11 @@ export function createWorldReplication(
       }
       check(frame, list[frame.at++])
       frame.queued--
+      // Лимит байтов проверяется на прежних границах независимо от того, как круг поделён между вкладками.
+      if (frame.bytes >= frame.most && (frame.pending - frame.queued) % BATCH === 0) return false
       count--
     }
+    return frame.queued > 0
   }
 
   /** Кадр, каким он уходит подключению. */
@@ -413,10 +430,10 @@ export function createWorldReplication(
     } satisfies ServerMessage))
     mapLayers.snapshot(peer)
     if (!editor) observeBuildings(sim, player)
-    sent.set(peer, { entities: new Map(), ghosts: new Map(), friends: [], traces: new WeakSet() })
+    sent.set(peer, { waiting: false, entities: new EntityHistory(), ghosts: new Map(), friends: [], traces: createTraceHistory() })
     const frame = begin(peer, scanned ?? scanWorld(sim))
     const most = (budget?.bytes ?? Infinity) * sim.time.step
-    frame.traces = traces(peer, true, Math.ceil((most * TRACE_SHARE) / TRACE_BYTES))
+    frame.traces = traces(peer, true, most)
     send(finish(frame))
   }
 
@@ -435,39 +452,70 @@ export function createWorldReplication(
     sendExplored: mapLayers.sendExplored,
     /** Изменения карты могут прийти от редактора и между тиками симуляции. */
     advanceMap() {
+      phase?.('start')
       mapLayers.advance(peers)
+      phase?.('map')
     },
     get stateSize() {
       return stateSize
     },
     sending,
-    advanceEntities(ticks: number, began: number, sweep: boolean) {
+    advanceEntities(ticks: number, began: number, sweep: boolean, queueDeadline = Infinity) {
+      phase?.('start')
       const frames: Frame[] = []
       stateSize = 0
+      sending.checked = sending.motions = 0
       /** Сколько байт на подключение в этом тике, см. HostOptions.budget. */
       const most = (budget?.bytes ?? Infinity) * sim.time.step * ticks
       const scanned = scanWorld(sim, peers.size)
+      phase?.('scan')
       for (const peer of peers) {
-        const found = traces(peer, sweep, Math.ceil((most * TRACE_SHARE) / TRACE_BYTES))
-        const frame = begin(peer, scanned, most * FLEETING_SHARE)
+        const found = traces(peer, sweep, most)
+        phase?.('traces')
+        const frame = begin(peer, scanned, most * FLEETING_SHARE, phase)
         frame.traces = found
         frame.most = Math.max(most * (1 - TRACE_SHARE), frame.bytes + most * QUEUE_SHARE)
+        frame.pending = frame.queued
+        frame.requiredBytes = frame.bytes
+        sending.checked += frame.queued
         frames.push(frame)
+        phase?.('prepare')
       }
-      // Обязательное уже в кадрах; остальное — по кругу, пока есть время и байты.
-      const deadline = Math.max(began + (budget?.ms ?? sim.time.step * 1000 * TICK_SHARE), performance.now() + SEND_LEAST)
+      // Первый круг выполняется даже при истёкшем сроке. Сервер может сократить время до автосохранения.
+      const ready = performance.now()
+      const deadline = Math.min(queueLimit(began, ready), queueDeadline)
       sending.waited = 1
       let waiting = frames
+      let rounds = 0
+      let firstRoundMs = 0
+      // В начале тика sending.checked содержит сумму очередей. Доля подключения остаётся
+      // постоянной до отправки кадра, одна большая очередь не может забрать весь круг.
+      const share = sending.checked ? (BATCH - GUARANTEED) * frames.length / sending.checked : 0
       do {
-        for (const frame of waiting) take(frame, BATCH)
-        waiting = waiting.filter((frame) => frame.queued > 0 && frame.bytes < frame.most)
-      } while (waiting.length && performance.now() < deadline)
+        rounds++
+        waiting = waiting.filter(frame => {
+          const count = Math.min(MAX_BATCH, GUARANTEED + Math.round(share * frame.pending))
+          frame.history.waiting = take(frame, count)
+          return frame.history.waiting
+        })
+        if (phase && rounds === 1) firstRoundMs = performance.now() - ready
+      } while (waiting.length && rounds < (budget?.rounds ?? Infinity) && performance.now() < deadline)
+      phase?.('queue', { deadline, rounds, beforeQueueMs: ready - began, firstRoundMs })
       sending.deferred = 0
       for (const frame of frames) {
         sending.deferred += frame.queued
+        sending.checked -= frame.queued
+        sending.waited = Math.max(sending.waited, frame.waited)
+        sending.motions += frame.motions.length
         const bytes = finish(frame)
+        phase?.('encode')
         stateSize = Math.max(stateSize, bytes.length)
         frame.send(bytes)
+        phase?.('send')
+        report?.({
+          player: frame.player, visible: frame.visible, immediate: frame.immediate, requiredBytes: frame.requiredBytes,
+          queued: frame.pending, checked: frame.pending - frame.queued, waited: frame.waited, late: frame.late,
+        })
       }
     },
   }

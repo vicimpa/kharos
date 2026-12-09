@@ -4,7 +4,7 @@ import { testHost, join } from '../../fixtures/match'
 import type { Replica } from '@kharos/session/replica'
 import { type Sim, createSim } from '@kharos/sim'
 import { Owner, Position, Unit } from '@kharos/sim/components'
-import { TRACE_LIFE, type Trace } from '@kharos/sim/terrain'
+import { TRACE_LIFE, type Trace, traceCell } from '@kharos/sim/terrain'
 import { spawnUnit } from '@kharos/sim/units'
 import { TICK, seeded } from '../../fixtures/time'
 
@@ -35,6 +35,79 @@ test('идущий юнит оставляет точки пути, летающ
   expect(tracks.every((trace) => trace.kind === 'track' && trace.entity === tank && trace.player === 1)).toBe(true)
   run(sim, TRACE_LIFE.track + 2)
   expect(sim.traces.all().some((trace) => trace.kind === 'track' && trace.tick < tracks.at(-1)!.tick)).toBe(false)
+})
+
+test('колея учитывает поворот в движении и начинается заново после полёта', () => {
+  const sim = createSim(options, { systems: list => list.filter(([name]) => name === 'traces') })
+  try {
+    const unit = spawnUnit(sim, 'buggy', 1, 0, 0)
+    const move = (x: number, facing: number) => {
+      sim.world.set(unit, Position, { x })
+      sim.world.set(unit, Unit, { facing })
+      sim.advance(TICK)
+      return sim.traces.fresh().map(trace => trace.x)
+    }
+    expect(move(0, 0)).toEqual([0])
+    expect(move(0, 1)).toEqual([])
+    expect(move(0.1, 2 * Math.PI - 0.1)).toEqual([])
+    expect(move(0.1, 0.4)).toEqual([0.1])
+    // На полном тайле точка всё равно становится началом следующего отрезка.
+    expect(move(0.8, 0.4)).toEqual([])
+    expect(move(1, 0.4)).toEqual([])
+    expect(move(1.3, 0.4)).toEqual([1.3])
+    sim.world.set(unit, Unit, { type: 'drone' })
+    expect(move(1.3, 0.4)).toEqual([])
+    sim.world.set(unit, Unit, { type: 'buggy' })
+    expect(move(1.3, 0.4)).toEqual([1.3])
+  } finally { sim.destroy() }
+})
+
+test('очистка сохраняет порядок разных видов, меняет только затронутую ячейку и освобождает тайл', () => {
+  const sim = createSim(options, { systems: list => list.filter(([name]) => name === 'traces') })
+  try {
+    const { traces } = sim
+    const track = { kind: 'track', type: 'buggy', entity: 1, player: 1, facing: 0, x: -1, y: 0 } as const
+    const cell = () => traces.inCell(traceCell(-1, 0))
+    const other = () => traces.inCell(traceCell(1, 0))
+    const ids = (list: readonly Trace[]) => list.map(trace => trace.id)
+    const empty = cell()
+    traces.add({ kind: 'wreck', type: 'buggy', facing: 0, x: -1, y: 0 })
+    expect(other()).toBeEmpty()
+    traces.add(track)
+    traces.add({ kind: 'burn', x: 1, y: 0 })
+    traces.add(track)
+    run(sim, 1)
+    traces.add({ ...track, x: -2 })
+    const before = cell()
+    const untouched = other()
+    const { cursor } = traces.since(0)
+    run(sim, TRACE_LIFE.track - 1)
+    // Последняя проверка прошла за тик до истечения срока первой колеи.
+    traces.add(track)
+    expect(ids(traces.all())).toEqual([1, 2, 3, 4, 5])
+    expect(cell()).toBe(before)
+    run(sim, 1)
+    expect(ids(traces.all())).toEqual([1, 3, 5])
+    expect(cell()).not.toBe(before)
+    expect(ids(cell())).toEqual([1, 5])
+    expect(other()).toBe(untouched)
+    expect(traces.fresh()).toBeEmpty()
+    traces.add(track)
+    sim.advance(TICK)
+    expect(ids(traces.fresh())).toEqual([6])
+    expect(traces.since(cursor)).toEqual({ traces: traces.fresh(), cursor: 6 })
+    run(sim, 1)
+    expect(ids(traces.all())).toEqual([1, 3, 6])
+    expect(ids(cell())).toEqual([1, 6])
+    run(sim, TRACE_LIFE.burn - TRACE_LIFE.track)
+    expect(ids(traces.all())).toEqual([1])
+    expect(other()).toBeEmpty()
+    run(sim, TRACE_LIFE.wreck - TRACE_LIFE.burn)
+    expect(traces.all()).toBeEmpty()
+    expect(cell()).toBeEmpty()
+    expect(empty).toBeEmpty()
+    expect(traces.since(cursor)).toEqual({ traces: [], cursor: 6 })
+  } finally { sim.destroy() }
 })
 
 test('погибшая техника оставляет остов и гарь', () => {

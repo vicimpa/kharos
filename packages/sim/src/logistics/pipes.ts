@@ -1,11 +1,11 @@
 import type { DataOf, Entity } from '@kharos/engine/ecs'
-import { isStore, buildingSpec } from '../base/buildings'
+import { isStore } from '../base/buildings'
 import { NONE } from '../common'
-import { Batch, Building, Inventory, Owner } from '../components'
+import { Batch, Inventory, Owner } from '../components'
 import { dropItems } from './drops'
-import { centerOf, put, roomFor, take } from '../economy/inventory'
+import { amountOf, centerOf, put, roomFor, take } from '../economy/inventory'
 import { addCargo, availableIn, flowsOf, type Flows } from './flows'
-import { barred, minimumLoad, indexRequests, isOutlet, offerIndex, offersOf, outletCargo, type RequestIndex } from './requests'
+import { barred, cargoIn, minimumLoad, indexRequests, offerIndex, offersOf, outletCargo, type RequestIndex } from './requests'
 import type { Good } from '../economy/resources'
 import type { Sim } from '../state'
 import { allZones, networkOf, type Zone } from '../economy/zones'
@@ -107,17 +107,22 @@ function routesFrom(zone: Zone, start: Entity): Routes {
  * с началом и концом. Между соседними узлами списка путь прямой — так его рисует клиент.
  */
 function pathOf(sim: Sim, routes: Routes, from: Entity, to: Entity): number[] {
-  const nodes: Entity[] = [from]
-  for (let node = from; node !== to; ) nodes.push((node = routes.next.get(node)!))
-  if (nodes.length <= 2) return nodes
+  if (from === to) return [from]
+  if (routes.next.get(from) === to) return [from, to]
   const path: number[] = [from]
-  const direction = (a: Entity, b: Entity) => {
-    const one = centerOf(sim, a)
-    const two = centerOf(sim, b)
-    return `${Math.sign(two.x - one.x)},${Math.sign(two.y - one.y)}`
-  }
-  for (let i = 1; i < nodes.length - 1; i++) {
-    if (direction(nodes[i - 1], nodes[i]) !== direction(nodes[i], nodes[i + 1])) path.push(nodes[i])
+  let at = centerOf(sim, from)
+  let dx = 0
+  let dy = 0
+  for (let node = from; node !== to; ) {
+    const next = routes.next.get(node)!
+    const there = centerOf(sim, next)
+    const nextX = Math.sign(there.x - at.x)
+    const nextY = Math.sign(there.y - at.y)
+    if (node !== from && (dx !== nextX || dy !== nextY)) path.push(node)
+    dx = nextX
+    dy = nextY
+    node = next
+    at = there
   }
   path.push(to)
   return path
@@ -136,7 +141,9 @@ function send(sim: Sim, player: number, from: Entity, to: Entity, resource: Good
 function intact(sim: Sim, path: readonly number[], to: Entity) {
   const zone = networkOf(sim, to)
   // Отправитель мог сгореть, когда пачка уже ушла: его не проверяют.
-  return !!zone && path.slice(1).every((node) => networkOf(sim, node as Entity) === zone)
+  if (!zone) return false
+  for (let i = 1; i < path.length; i++) if (networkOf(sim, path[i] as Entity) !== zone) return false
+  return true
 }
 
 /** Пачка пришла: груз ложится на склад получателя; не поместилось — обратно отправителю или в хранилище сети. */
@@ -165,41 +172,51 @@ function deliver(sim: Sim, batch: { from: number; to: number; resource: Good; am
 /** Куда класть готовое: склад отдаёт его, только когда в сети есть хранилище, где ему есть место. */
 const OUTLET_MIN = BATCH
 
+export type PipePhase = 'delivery' | 'index' | 'requests' | 'sources' | 'outlets'
+
 /**
  * Раз в тик: пришедшие пачки сгружаются, освободившиеся маршруты шлют следующие. Сначала заказы (по важности,
  * как у грузовиков, см. requestsOf), потом развоз готового по хранилищам.
  */
-export function pipeFlow(sim: Sim, requests?: () => RequestIndex) {
+export function pipeFlow(sim: Sim, requests?: () => RequestIndex, measured?: (phase: PipePhase) => void) {
   const { world, time } = sim
   const tick = time.tick
   const finished: Entity[] = []
   const arrived: DataOf<[typeof Batch]>[0][] = []
   /** Занятые маршруты: заказ — получатель и груз, развоз — отправитель и груз. */
   const busy = new Set<string>()
-  for (const [entity, batch] of world.query(Batch)) {
+  world.batch([Batch], (entity, batch) => {
     if (tick > batch.arrive) {
       finished.push(entity)
-      continue
+      return
     }
     busy.add(batch.push ? `>${batch.from}:${batch.resource}` : `<${batch.to}:${batch.resource}`)
     if (tick === batch.arrive) arrived.push(batch)
-  }
+  })
   // Разгрузка может создать дроп и сразу положить в него груз.
   for (const batch of arrived) deliver(sim, batch)
   for (const entity of finished) world.destroy(entity)
+  measured?.('delivery')
 
   // Отдельное здание не может отправить пачку. Его заявки собирает диспетчер грузовиков.
   const networks = [...allZones(sim)].filter(([player, list]) => player && list.some(zone => zone.edges.length))
-  if (!networks.length) return
+  if (!networks.length) {
+    measured?.('index')
+    return
+  }
   const flows = flowsOf(sim)
   const offeringIn = offerIndex(sim)
   const requestsFor = (requests?.() ?? indexRequests(sim, networks.map(([player]) => player)))()
+  measured?.('index')
   for (const [player, list] of networks) {
-    for (const request of requestsFor(player, flows)) {
+    const demand = requestsFor(player, flows)
+    measured?.('requests')
+    for (const request of demand) {
+      // Зона снабжения может быть ближайшей к заказчику. Для трубы нужен узел самой сети.
+      const zone = request.zone
+      if (!zone.edges.length) continue
       const key = `<${request.to}:${request.resource}`
-      if (busy.has(key)) continue
-      const zone = networkOf(sim, request.to)
-      if (!zone?.edges.length) continue
+      if (busy.has(key) || networkOf(sim, request.to) !== zone) continue
       let routes: Routes | undefined
       let best = NONE as Entity
       let bestLength = Infinity
@@ -225,24 +242,10 @@ export function pipeFlow(sim: Sim, requests?: () => RequestIndex) {
       addCargo(flows.incoming, request.to, request.resource, bestAmount)
       send(sim, player, best, request.to, request.resource, bestAmount, bestLength, routes, false)
     }
+    measured?.('sources')
     for (const zone of list) if (zone.edges.length) pushOutlets(sim, player, zone, busy, flows)
+    measured?.('outlets')
   }
-}
-
-/** По составу сети: трубы и остальные узлы без готового груза не участвуют в развозе. */
-const cargoNodes = new WeakMap<Zone, { stores: Entity[]; outlets: Entity[] }>()
-
-function cargoIn(sim: Sim, zone: Zone) {
-  let nodes = cargoNodes.get(zone)
-  if (nodes) return nodes
-  nodes = { stores: [], outlets: [] }
-  for (const entity of zone.buildings) {
-    const spec = buildingSpec(sim.world.get(entity, Building)!.type)
-    if (spec.stores) nodes.stores.push(entity)
-    if (isOutlet(spec)) nodes.outlets.push(entity)
-  }
-  cargoNodes.set(zone, nodes)
-  return nodes
 }
 
 /**
@@ -258,6 +261,7 @@ function pushOutlets(sim: Sim, player: number, zone: Zone, busy: Set<string>, fl
     const inventory = world.get(source, Inventory)
     if (!inventory) continue
     for (const resource of offersOf(sim, source)) {
+      if (amountOf(inventory, resource) < EPSILON) continue
       const key = `>${source}:${resource}`
       if (busy.has(key)) continue
       const { available, remainder } = outletCargo(sim, flows, source, resource, 'pipe')

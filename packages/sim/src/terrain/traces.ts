@@ -20,10 +20,12 @@ export type Trace = { id: number; tick: number; x: number; y: number } & (
   | { kind: 'wreck'; type: UnitType; facing: number }
 )
 export type TraceKind = Trace['kind']
+export type TracePhase = 'tracks' | 'expiry'
 type NewTrace = Trace extends infer T ? (T extends Trace ? Omit<T, 'id' | 'tick'> : never) : never
 
 /** Сколько секунд живёт след каждого вида. Клиент растворяет его к концу этого срока. */
 export const TRACE_LIFE: Record<TraceKind, number> = { track: 90, scar: 240, burn: 240, wreck: 600 }
+const SHORTEST_LIFE = Math.min(...Object.values(TRACE_LIFE))
 
 /** Через сколько тайлов пути юнит оставляет новую точку следа и на сколько радиан должен повернуть, чтобы оставить её раньше. */
 const TRACK_STEP = 0.5
@@ -39,7 +41,7 @@ const DENSITY: Partial<Record<TraceKind, number>> = { track: 2, scar: 2, burn: 2
 /** Сторона ячейки, по которым разложены следы, в тайлах: хост проверяет только ячейки, которые игрок видит. */
 export const TRACE_CELL = layers.traces.cell
 /** Ячейка следов, в которой лежит точка. */
-const traceCell = (x: number, y: number) => tileKey(Math.floor(x / TRACE_CELL), Math.floor(y / TRACE_CELL))
+export const traceCell = (x: number, y: number) => tileKey(Math.floor(x / TRACE_CELL), Math.floor(y / TRACE_CELL))
 
 const KINDS: TraceKind[] = ['track', 'scar', 'burn', 'wreck']
 
@@ -76,7 +78,7 @@ export interface Traces {
   all(): readonly Trace[]
   /** Следы, оставленные в последнем тике. */
   fresh(): readonly Trace[]
-  /** Живые следы в ячейке cell, см. traceCell. */
+  /** Живые следы в ячейке cell. Хост дописывает в конец, при удалении заменяет массив. */
   inCell(cell: number): readonly Trace[]
   /** Конец тика: точки пути юнитов, истёкшие следы. */
   update(): void
@@ -88,7 +90,7 @@ export interface Traces {
   since(cursor: number): { traces: readonly Trace[]; cursor: number }
 }
 
-export function createTraces(world: World, tick: () => number, step: number): Traces {
+export function createTraces(world: World, tick: () => number, step: number, measured?: (phase: TracePhase) => void): Traces {
   let list: Trace[] = []
   let fresh: Trace[] = []
   /** Оставленные с конца прошлого тика: в конце этого они станут fresh. */
@@ -99,6 +101,34 @@ export function createTraces(world: World, tick: () => number, step: number): Tr
   const density = createDensity()
   /** Живые следы по ячейкам, см. traceCell. */
   const cells = new Map<number, Trace[]>()
+  const empty: readonly Trace[] = Object.freeze([])
+
+  function expire(now: number) {
+    if (!list.length || (now - list[0].tick) * step < SHORTEST_LIFE) return
+    const alive = (trace: Trace) => (now - trace.tick) * step < TRACE_LIFE[trace.kind]
+    const changed = new Set<number>()
+    const kept: Trace[] = []
+    // Следы идут по времени. Старый остов может пережить более молодую колею.
+    let end = 0
+    while (end < list.length && (now - list[end].tick) * step >= SHORTEST_LIFE) {
+      const trace = list[end++]
+      if (alive(trace)) kept.push(trace)
+      else {
+        density.release(trace)
+        changed.add(traceCell(trace.x, trace.y))
+      }
+    }
+    if (!changed.size) return
+    // Копируем молодой хвост один раз, оставляя перед ним место для уцелевших старых следов.
+    list = list.slice(end - kept.length)
+    for (let i = 0; i < kept.length; i++) list[i] = kept[i]
+    // По замене массива хост узнаёт, что надо перепроверить отложенные следы ячейки.
+    for (const cell of changed) {
+      const left = cells.get(cell)!.filter(alive)
+      if (left.length) cells.set(cell, left)
+      else cells.delete(cell)
+    }
+  }
 
   const traces: Traces = {
     add(trace) {
@@ -112,7 +142,7 @@ export function createTraces(world: World, tick: () => number, step: number): Tr
       else cells.set(cell, [full])
     },
     all: () => list,
-    inCell: (cell) => cells.get(cell) ?? [],
+    inCell: (cell) => cells.get(cell) ?? empty,
     since(cursor) {
       // Номера в списке растут: новые — в хвосте.
       let from = list.length
@@ -125,23 +155,13 @@ export function createTraces(world: World, tick: () => number, step: number): Tr
 
       fresh = pending
       pending = []
+      measured?.('tracks')
 
-      // Истёкшие убираются раз в EXPIRE_EVERY: сроки у видов разные, и список приходится просматривать целиком.
       sinceExpire += step
       if (sinceExpire < EXPIRE_EVERY) return
       sinceExpire = 0
-      const now = tick()
-      const alive = (trace: Trace) => (now - trace.tick) * step < TRACE_LIFE[trace.kind]
-      list = list.filter((trace) => {
-        if (alive(trace)) return true
-        density.release(trace)
-        return false
-      })
-      for (const [cell, bucket] of cells) {
-        const left = bucket.filter(alive)
-        if (left.length) cells.set(cell, left)
-        else cells.delete(cell)
-      }
+      expire(tick())
+      measured?.('expiry')
     },
   }
   return traces
@@ -158,21 +178,31 @@ type NewTrack = Extract<NewTrace, { kind: 'track' }>
  */
 function createWalkers(world: World) {
   /** Где каждый наземный юнит оставил последнюю точку. */
-  const walkers = new Map<Entity, { x: number; y: number; facing: number }>()
+  const walkers = new Map<Entity, { x: number; y: number; facing: number; seen: number }>()
+  let pass = 0
   return (emit: (track: NewTrack) => void) => {
-    const seen = new Set<Entity>()
+    pass++
+    let count = 0
     world.batch([Unit, Position, Owner], (entity, unit, position, owner) => {
       if (flies(unit.type)) return
-      seen.add(entity)
+      count++
       const last = walkers.get(entity)
-      const moved = last ? Math.hypot(position.x - last.x, position.y - last.y) : Infinity
-      if (last && moved < TRACK_STEP && Math.abs(angleBetween(unit.facing, last.facing)) < TRACK_TURN) return
-      if (last && moved < 1e-3) return
-      walkers.set(entity, { x: position.x, y: position.y, facing: unit.facing })
+      if (last) {
+        last.seen = pass
+        if (position.x === last.x && position.y === last.y) return
+        const moved = Math.hypot(position.x - last.x, position.y - last.y)
+        if (moved < 1e-3) return
+        if (moved < TRACK_STEP && (unit.facing === last.facing || Math.abs(angleBetween(unit.facing, last.facing)) < TRACK_TURN)) return
+        last.x = position.x
+        last.y = position.y
+        last.facing = unit.facing
+      } else walkers.set(entity, { x: position.x, y: position.y, facing: unit.facing, seen: pass })
       // Первая точка — тоже точка: от неё колея и потянется. Скачок клиент узнаёт по расстоянию и не соединяет.
       emit({ kind: 'track', entity, type: unit.type, facing: unit.facing, player: owner.player, x: position.x, y: position.y })
     })
-    for (const entity of walkers.keys()) if (!seen.has(entity)) walkers.delete(entity)
+    // Новые юниты уже в карте. Лишние записи остались только при уходе юнитов с земли.
+    if (walkers.size === count) return
+    for (const [entity, last] of walkers) if (last.seen !== pass) walkers.delete(entity)
   }
 }
 

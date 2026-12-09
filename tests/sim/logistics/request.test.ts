@@ -4,9 +4,9 @@ import type { Entity } from '@kharos/engine/ecs'
 import { type Sim, createSim } from '@kharos/sim'
 import { BUILDINGS, type BuildingType, canPlace, placeBuilding } from '@kharos/sim/base'
 import { magazineOf } from '@kharos/sim/combat'
-import { Inventory, Magazine, Wanted } from '@kharos/sim/components'
+import { Hauler, Inventory, Magazine, Wanted } from '@kharos/sim/components'
 import { addCredits, amountOf } from '@kharos/sim/economy'
-import { connectAll } from '@kharos/sim/logistics'
+import { connectAll, flowsOf } from '@kharos/sim/logistics'
 import { apply } from '@kharos/sim/orders'
 import { spawnUnit } from '@kharos/sim/units'
 import { seconds, until } from '../../fixtures/time'
@@ -51,6 +51,49 @@ test('станция запроса: грузовик довозит заказ�
   seconds(sim, 10)
   expect(amount(sim, station, 'metal')).toBeCloseTo(10)
   expect(amount(sim, yard, 'metal')).toBeCloseTo(90)
+})
+
+test('диспетчер учитывает место, занятое другим грузом, и выбирает следующую доступную станцию', () => {
+  const { sim, buildings: [yard, bunker, near, far], x, y } = base(['metalYard', 'ammoBunker', 'requestStation', 'requestStation'], false)
+  try {
+    const { world } = sim
+    world.get(yard, Inventory)!.items.metal = 20
+    world.get(bunker, Inventory)!.items.ammo = 20
+    const station = world.get(near, Inventory)!
+    station.items.parts = station.capacity - 7
+    sim.send(1, { type: 'want', buildings: [near], resource: 'metal', amount: 5 })
+    sim.send(1, { type: 'want', buildings: [near, far], resource: 'ammo', amount: 10 })
+    const trucks = (['metal', 'ammo', 'ammo'] as const).map((resource, i) => {
+      const truck = spawnUnit(sim, 'truck', 1, x + 10 + i, y + 4)
+      world.get(truck, Hauler)!.filter = [resource]
+      return truck
+    })
+    sim.advance(sim.time.step)
+    const { incoming } = flowsOf(sim)
+    expect(incoming.get(near)).toEqual({ metal: 5, ammo: 2 })
+    expect(incoming.get(far)).toEqual({ ammo: 10 })
+    expect(trucks.map(truck => world.get(truck, Hauler)!.to)).toEqual([near, near, far])
+  } finally { sim.destroy() }
+})
+
+test('диспетчер заново проверяет остаток у лучшего поставщика после назначения каждой машины', () => {
+  const { sim, buildings: [far, near, station], x, y } = base(['metalYard', 'metalYard', 'requestStation'], false)
+  try {
+    const { world } = sim
+    world.get(far, Inventory)!.items.metal = 100
+    world.get(near, Inventory)!.items.metal = 15
+    sim.send(1, { type: 'reserve', buildings: [near], amount: 5 })
+    sim.send(1, { type: 'want', buildings: [station], resource: 'metal', amount: 35 })
+    const trucks = [10, 11, 12].map(dx => spawnUnit(sim, 'truck', 1, x + dx, y + 4))
+    sim.advance(sim.time.step)
+    const { incoming, outgoing } = flowsOf(sim)
+    expect(world.get(trucks[0], Hauler)).toMatchObject({ from: near, to: station, amount: 10 })
+    expect(world.get(trucks[1], Hauler)).toMatchObject({ from: far, to: station, amount: 25 })
+    expect(world.get(trucks[2], Hauler)!.amount).toBe(0)
+    expect(outgoing.get(near)).toEqual({ metal: 10 })
+    expect(outgoing.get(far)).toEqual({ metal: 25 })
+    expect(incoming.get(station)).toEqual({ metal: 35 })
+  } finally { sim.destroy() }
 })
 
 test('грузовик вывозит остаток прежней темы из лаборатории без труб', () => {

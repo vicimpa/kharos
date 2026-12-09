@@ -1,5 +1,6 @@
 // Полчаса локальной экономики со случайными приказами и тремя загрузками KHRS.
 // Повтор при другой частоте кадров должен дать тот же снимок сущностей и тот же баланс.
+import { configuredWorkers } from '@kharos/server/workers'
 import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -12,7 +13,8 @@ import { spawnSandbox } from '@kharos/sim/scenarios'
 
 const seconds = 30 * 60
 async function exercise(fps: number) {
-  let sim = createSim({ generator: DEFAULT_CONFIG, size: 512 })
+  const hooks = { rows: configuredWorkers() }
+  let sim = createSim({ generator: DEFAULT_CONFIG, size: 512 }, hooks)
   assert.ok(spawnSandbox(sim, 1))
   let seed = 177
   const next = (max: number) => {
@@ -54,10 +56,13 @@ async function exercise(fps: number) {
       }
       if ((second + 1) % 600 === 0) {
         const saved = sim.save()
-        const restored = await decodeSave(await encodeSave(saved))
+        const file = await encodeSave(sim.saveForFile())
+        assert.deepEqual(file, await encodeSave(saved))
+        const restored = await decodeSave(file)
         assert.deepEqual(restored.save.world, saved.world)
+        assert.deepEqual(restored.save.explored, saved.explored)
         sim.destroy()
-        sim = createSim(restored.save)
+        sim = createSim(restored.save, hooks)
         loads++
       }
     }

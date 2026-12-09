@@ -345,15 +345,18 @@ export function overbuiltPlants(sim: GameView): Set<Entity> {
  */
 export function storeEnergy(sim: Sim) {
   const { world, time } = sim
+  if (!world.count(Accumulator)) return
   for (const [, battery] of world.query(Accumulator)) battery.flow = 0
   for (const [, zones] of allGrids(sim)) {
     for (const zone of zones) {
-      const cells = zone.buildings.filter((entity) => world.has(entity, Accumulator))
-      if (!cells.length) continue
-      const economy = economyOfZone(sim, zone, false)
-      let balance = economy.produced - economy.demand
-      for (const entity of cells) {
-        const battery = world.get(entity, Accumulator)!
+      let balance: number | undefined
+      for (const entity of zone.buildings) {
+        const battery = world.get(entity, Accumulator)
+        if (!battery) continue
+        if (balance === undefined) {
+          const economy = economyOfZone(sim, zone, false)
+          balance = economy.produced - economy.demand
+        }
         const { capacity, rate } = buildingSpec(world.get(entity, Building)!.type).battery!
         let flow = 0
         if (balance < 0 && battery.charge > 0) flow = Math.min(rate, -balance, battery.charge / time.step)

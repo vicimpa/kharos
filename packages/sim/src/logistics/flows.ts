@@ -38,9 +38,9 @@ export function flowsOf(sim: GameView, except = NONE as Entity): Flows {
 
 function countPipeDeliveries(sim: GameView, flows: Flows) {
   // Пачки в трубах, ещё не пришедшие: их груз уже ушёл со склада отправителя.
-  for (const [, batch] of sim.world.query(Batch)) {
+  sim.world.batch([Batch], (_, batch) => {
     if (batch.arrive > sim.time.tick) addCargo(flows.incoming, batch.to as Entity, batch.resource, batch.amount)
-  }
+  })
 }
 
 function countBuilderTrips(sim: GameView, flows: Flows, except: Entity) {
@@ -58,10 +58,10 @@ function countBuilderTrips(sim: GameView, flows: Flows, except: Entity) {
 
 function countAutomaticTrips(sim: GameView, flows: Flows, except: Entity) {
   let hasManualOrders = false
-  for (const [truck, hauler, cargo] of sim.world.query(Hauler, Inventory)) {
-    if (truck === except) continue
+  sim.world.batch([Hauler, Inventory], (truck, hauler, cargo) => {
+    if (truck === except) return
     if (hauler.order) hasManualOrders = true
-    if (hauler.to === NONE && hauler.from === NONE) continue
+    if (hauler.to === NONE && hauler.from === NONE) return
     const carried = amountOf(cargo, hauler.resource)
     if (hauler.to !== NONE) {
       const delivery = hauler.full ? carried : Math.max(carried, hauler.amount)
@@ -70,7 +70,7 @@ function countAutomaticTrips(sim: GameView, flows: Flows, except: Entity) {
     if (!hauler.full && hauler.from !== NONE) {
       addCargo(flows.outgoing, hauler.from as Entity, hauler.resource, hauler.amount - carried)
     }
-  }
+  })
   return hasManualOrders
 }
 
@@ -81,16 +81,16 @@ export function manualTripAmount(order: CarryOrder, cargo: ReturnType<typeof Inv
 }
 
 function countManualTrips(sim: GameView, flows: Flows, except: Entity) {
-  for (const [truck, hauler, cargo] of sim.world.query(Hauler, Inventory)) {
+  sim.world.batch([Hauler, Inventory], (truck, hauler, cargo) => {
     const order = hauler.order
-    if (truck === except || !order) continue
+    if (truck === except || !order) return
     const carried = amountOf(cargo, order.resource)
     const planned = manualTripAmount(order, cargo, carried)
     addCargo(flows.incoming, order.to as Entity, order.resource, planned)
     if (!order.full && order.from !== NONE) {
       addCargo(flows.outgoing, order.from as Entity, order.resource, planned - carried)
     }
-  }
+  })
 }
 
 export const incomingTo = (sim: Sim, entity: Entity, resource: Good) => flowsOf(sim).incoming.get(entity)?.[resource] ?? 0

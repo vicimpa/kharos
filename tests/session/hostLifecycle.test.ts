@@ -1,14 +1,15 @@
 import { createSim } from '@kharos/sim'
 import { placeBuilding } from '@kharos/sim/base'
-import { Missile, Orders, Owner, Transfer, Unit } from '@kharos/sim/components'
+import { Missile, Orders, Owner, Position, Transfer, Unit } from '@kharos/sim/components'
 import { creditsOf } from '@kharos/sim/economy'
 import { exitAlliance, offerAlliance } from '@kharos/sim/players'
 import { DEFAULT_BATTLE_CONFIG } from '@kharos/sim/settings'
-import { addDeposit, paveCode } from '@kharos/sim/terrain'
+import { TRACE_LIFE, addDeposit, paveCode } from '@kharos/sim/terrain'
 import { spawnUnit } from '@kharos/sim/units'
 import { editTile, packTile } from '@kharos/sim/vision'
 import { expect, test } from 'bun:test'
 import { testHost } from '../fixtures/match'
+import { seconds } from '../fixtures/time'
 import type { Host } from '@kharos/session/host'
 import { createLocalServer, type LocalControl, type LocalPort } from '@kharos/session/local'
 import { decodeServer, type ServerMessage } from '@kharos/session/protocol'
@@ -56,6 +57,192 @@ test('закрытая вкладка завершает сессию один �
   closing.peer.receive(JSON.stringify({ type: 'chat', text: 'После выхода' }))
   expect(host.peers).toBe(1)
   expect(observer.inbox).toEqual([])
+})
+
+test('при неизменном обзоре хост досылает отложенные следы по порядку, а после разведки возвращает скрытые', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 128 })
+  try {
+    const scout = spawnUnit(sim, 'buggy', 1, 0, 0)
+    // В бюджет одного тика помещается один след.
+    const host = testHost(sim, undefined, { players: { first: 1 }, names: {} }, { budget: { bytes: 10_000 } })
+    const tab = connect(host, 'first')
+    const burns = () => tab.inbox.flatMap(message => message.type === 'delta' ? message.traces ?? [] : [])
+      .filter(trace => trace.kind === 'burn').map(trace => trace.x)
+    const run = (ticks: number) => {
+      for (let i = 0; i < ticks; i++) host.advance(step)
+    }
+    run(5)
+    for (const x of [1, 2, 3, 42]) sim.traces.add({ kind: 'burn', x, y: 1 })
+    run(1)
+    expect(burns()).toEqual([1])
+    run(4)
+    expect(burns()).toEqual([1, 2])
+    run(10)
+    expect(burns()).toEqual([1, 2, 3])
+    sim.world.get(scout, Position)!.x = 42.5
+    run(10)
+    expect(burns()).toEqual([1, 2, 3, 42])
+    sim.world.get(scout, Position)!.x = 0.5
+    run(25)
+    expect(burns()).toEqual([1, 2, 3, 42, 1, 2, 3])
+  } finally { sim.destroy() }
+})
+
+test('отложенные следы по разные стороны нуля остаются в порядке ячеек у каждой вкладки', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 128, fog: false })
+  try {
+    const host = testHost(sim, 1, undefined, { budget: { bytes: 10_000 } })
+    const first = connect(host)
+    const burns = (tab: typeof first) => tab.inbox.flatMap(message => message.type === 'delta' ? message.traces ?? [] : [])
+      .filter(trace => trace.kind === 'burn').map(trace => trace.x)
+    for (const x of [2, -3, 1, -2]) sim.traces.add({ kind: 'burn', x, y: -1 })
+    host.advance(step * 5)
+    expect(burns(first)).toEqual([-3, -2, 2, 1])
+    const second = connect(host)
+    expect(burns(second)).toEqual([-3])
+    for (const x of [3, -1]) sim.traces.add({ kind: 'burn', x, y: -1 })
+    for (let i = 0; i < 25; i++) host.advance(step)
+    expect(burns(first)).toEqual([-3, -2, 2, 1, 3, -1])
+    expect(burns(second)).toEqual([-3, 3, -2, -1, 2, 1])
+  } finally { sim.destroy() }
+})
+
+test('после сдвига обзора внутри ячейки хост оставляет только видимые отложенные следы', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 128 })
+  try {
+    const scout = spawnUnit(sim, 'truck', 1, 2, 2)
+    const host = testHost(sim, 1, undefined, { budget: { bytes: 10_000 } })
+    const tab = connect(host)
+    const burns = () => tab.inbox.flatMap(message => message.type === 'delta' ? message.traces ?? [] : [])
+      .filter(trace => trace.kind === 'burn').map(trace => trace.x)
+    for (const x of [1, 2, 14]) sim.traces.add({ kind: 'burn', x, y: 1 })
+    host.advance(step)
+    expect(burns()).toEqual([1])
+    const move = (x: number) => {
+      sim.world.get(scout, Position)!.x = x
+      sim.vision.refresh(1)
+      host.advance(step)
+    }
+    move(14)
+    expect(burns()).toEqual([1, 14])
+    move(2)
+    for (let i = 0; i < 8; i++) host.advance(step)
+    expect(burns()).toEqual([1, 14, 1, 2])
+  } finally { sim.destroy() }
+})
+
+test('при открытии тайлов старые следы и отложенные идут по времени, пропуск ревизии возвращает полный обход', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 128 })
+  try {
+    const scout = spawnUnit(sim, 'truck', 1, 2, 2)
+    for (const x of [14, 2, 6, 48]) sim.traces.add({ kind: 'burn', x, y: 1 })
+    const host = testHost(sim, 1, undefined, { budget: { bytes: 10_000 } })
+    const tab = connect(host)
+    const burns = () => tab.inbox.flatMap(message => message.type === 'delta' ? message.traces ?? [] : [])
+      .filter(trace => trace.kind === 'burn').map(trace => trace.x)
+    const move = (x: number) => {
+      sim.world.get(scout, Position)!.x = x
+      sim.vision.refresh(1)
+    }
+    expect(burns()).toEqual([2])
+    move(10)
+    expect(sim.vision.sees(1, 14, 1)).toBe(true)
+    expect(sim.vision.sees(1, 6, 1)).toBe(true)
+    host.advance(step)
+    expect(burns()).toEqual([2, 14])
+    for (let i = 0; i < 4; i++) host.advance(step)
+    expect(burns()).toEqual([2, 14, 6])
+    move(48)
+    move(46)
+    host.advance(step)
+    expect(burns()).toEqual([2, 14, 6, 48])
+  } finally { sim.destroy() }
+})
+
+test('истёкший отложенный след не уходит вместе с живыми из той же ячейки', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 32, fog: false })
+  try {
+    for (const x of [1, 2]) sim.traces.add({ kind: 'burn', x, y: 1 })
+    sim.traces.add({ kind: 'wreck', type: 'buggy', x: 3, y: 1, facing: 0 })
+    const host = testHost(sim, 1, undefined, { budget: { bytes: 10_000 } })
+    const tab = connect(host)
+    const sent = () => tab.inbox.flatMap(message => message.type === 'delta' ? message.traces ?? [] : []).map(trace => trace.x)
+    expect(sent()).toEqual([1])
+    seconds(sim, TRACE_LIFE.burn + 1)
+    sim.traces.add({ kind: 'burn', x: 4, y: 1 })
+    host.advance(step * 5)
+    expect(sent()).toEqual([1, 3, 4])
+  } finally { sim.destroy() }
+})
+
+test('после опустошения ячейки хост передаёт новый след без просроченного остатка очереди', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64 })
+  try {
+    spawnUnit(sim, 'truck', 1, 2, 2)
+    for (const x of [1, 2]) sim.traces.add({ kind: 'burn', x, y: 1 })
+    const host = testHost(sim, 1, undefined, { budget: { bytes: 10_000 } })
+    const tab = connect(host)
+    const burns = () => tab.inbox.flatMap(message => message.type === 'delta' ? message.traces ?? [] : [])
+      .filter(trace => trace.kind === 'burn').map(trace => trace.x)
+    expect(burns()).toEqual([1])
+    seconds(sim, TRACE_LIFE.burn + 1)
+    host.advance(step * 5)
+    expect(burns()).toEqual([1])
+    sim.traces.add({ kind: 'burn', x: 3, y: 1 })
+    host.advance(step * 5)
+    host.advance(step * 5)
+    expect(burns()).toEqual([1, 3])
+  } finally { sim.destroy() }
+})
+
+test('при повторном открытии тайла хост забывает истёкший след и показывает уцелевший и новый', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 128 })
+  try {
+    const scout = spawnUnit(sim, 'truck', 1, 2, 2)
+    const tile = { x: 14, y: 1 }
+    sim.traces.add({ kind: 'burn', ...tile })
+    sim.traces.add({ kind: 'wreck', type: 'buggy', facing: 0, ...tile })
+    const host = testHost(sim, 1)
+    const tab = connect(host)
+    const sent = () => tab.inbox.flatMap(message => message.type === 'delta' ? message.traces ?? [] : [])
+      .filter(trace => trace.x === tile.x && trace.y === tile.y).map(trace => trace.kind)
+    const move = (x: number) => {
+      sim.world.set(scout, Position, { x })
+      sim.vision.refresh(1)
+      host.advance(step)
+    }
+    expect(sent()).toBeEmpty()
+    move(14)
+    expect(sent()).toEqual(['burn', 'wreck'])
+    move(2)
+    seconds(sim, TRACE_LIFE.burn + 1)
+    sim.traces.add({ kind: 'scar', size: 1, ...tile })
+    host.advance(step)
+    expect(sent()).toEqual(['burn', 'wreck'])
+    move(14)
+    expect(sent()).toEqual(['burn', 'wreck', 'wreck', 'scar'])
+  } finally { sim.destroy() }
+})
+
+test('обход подбирает следы пропущенного тика и оставляет свежую видимую колею клиенту', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 128, fog: false })
+  try {
+    const host = testHost(sim, undefined, { players: { first: 1 }, names: {} })
+    const tab = connect(host, 'first')
+    const traces = () => tab.inbox.flatMap(message => message.type === 'delta' ? message.traces ?? [] : [])
+    host.advance(step * 5)
+    tab.inbox.length = 0
+    sim.traces.add({ kind: 'burn', x: -18, y: 1 })
+    host.advance(step * 2)
+    expect(traces()).toBeEmpty()
+    spawnUnit(sim, 'buggy', 1, -18, 1)
+    host.advance(step)
+    expect(sim.traces.fresh().some(trace => trace.kind === 'track')).toBe(true)
+    host.advance(step * 2)
+    host.advance(step * 5)
+    expect(traces()).toMatchObject([{ kind: 'burn', x: -18, y: 1 }])
+    expect(traces()).toHaveLength(1)
+  } finally { sim.destroy() }
 })
 
 test('замена мира сохраняет режим редактора открытой вкладки', () => {

@@ -1,4 +1,5 @@
 export { orderGroupMove, orderMove } from './destination'
+export type { ContactPass, MovementWork } from './movement'
 export { freeTilesNear, isWalkable, terrainSpeed } from './passability'
 export { SEARCH_LIMIT, findPath, isClear, searchCut, searchedTiles, smoothPath, withSearchQuota } from './path'
 export { INFANTRY_REGEN, notWalledIn, openSpawn, spawnStartingUnits, spawnUnit } from './spawn'

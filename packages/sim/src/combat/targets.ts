@@ -86,8 +86,15 @@ function gridOf(marks: Map<Entity, Mark>) {
         if (!cell || (excludeOwner !== undefined && cell.owner === excludeOwner)) continue
         for (const mark of cell.marks) {
           if (excludeOwner === mark.player) continue
-          if (mark.seen === current) continue
-          mark.seen = current
+          if (mark.radius) {
+            // Юнит лежит только в ячейке центра. Если до края корпуса далеко хотя бы по одной
+            // оси, точная проверка уже не нужна. Касание границы оставляем в выборке.
+            if (Math.abs(mark.x - x) - mark.radius > radius || Math.abs(mark.y - y) - mark.radius > radius) continue
+          } else {
+            // Основание здания может накрывать несколько ячеек.
+            if (mark.seen === current) continue
+            mark.seen = current
+          }
           found.push(mark)
         }
       }

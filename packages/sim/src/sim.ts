@@ -1,4 +1,4 @@
-import { Loop, World, type System } from '@kharos/engine/ecs'
+import { Loop, RowPlan, World, type System } from '@kharos/engine/ecs'
 import { areaOf, createLand, loadLand } from '@kharos/engine/terrain'
 import { createOccupancy } from './base/buildings'
 import { createInbox } from './orders/inbox'
@@ -22,7 +22,8 @@ export function createSim(source: SimOptions | SimSave, hooks: SimHooks = {}): S
 
   const world = new World()
   const inbox = createInbox()
-  const save = snapshotter()
+  const plan = hooks.rows && new RowPlan(hooks.rows)
+  const snapshots = snapshotter()
   // Часы цикла нужны при создании мира. Системы подключаем, когда доступны все его службы.
   const update: System[] = []
   const loop = new Loop({ world, tickRate: TICKS_PER_SECOND, tick: 'tick' in source ? source.tick : 0, update })
@@ -39,7 +40,7 @@ export function createSim(source: SimOptions | SimSave, hooks: SimHooks = {}): S
     paveMemory,
     buildMemory: createBuildMemory('buildMemory' in source ? source.buildMemory : undefined),
     vision: createVision(world, bounds, () => loop.time.tick, options.fog !== false),
-    traces: createTraces(world, () => loop.time.tick, loop.time.step),
+    traces: createTraces(world, () => loop.time.tick, loop.time.step, hooks.tracePhase),
     rules,
     online: null,
     time: loop.time,
@@ -50,15 +51,17 @@ export function createSim(source: SimOptions | SimSave, hooks: SimHooks = {}): S
       return loop.advance(seconds)
     },
     events: [],
-    save: () => save(sim),
+    save: () => snapshots.save(sim),
+    saveForFile: () => snapshots.saveForFile(sim),
     destroy() {
+      plan?.close()
       sim.occupancy.destroy()
       sim.paving.destroy()
       world.clear()
     },
   }
 
-  update.push(...tickSystems(sim, () => inbox.flush(sim), hooks))
+  update.push(...tickSystems(sim, () => inbox.flush(sim), hooks, plan))
   if ('world' in source) restoreWorld(sim, source)
   return sim
 }

@@ -99,6 +99,22 @@ test('при перевозке части кузова склад резерв�
   expect(flowsOf(sim).incoming.get(to)?.metal).toBe(4)
 })
 
+test('при одновременной разгрузке двух кузовов склад принимает только свободный остаток', () => {
+  const { sim, to, trucks } = setup()
+  try {
+    sim.world.add(to, Beam({ radius: 40, give: false, take: true, rate: 20 }))
+    const stock = sim.world.get(to, Inventory)!
+    stock.limits = { metal: 0.25 }
+    for (const truck of trucks) put(sim.world.get(truck, Inventory)!, 'metal', 4)
+    expect(apply(sim, 1, { type: 'carry', units: trucks, from: -1, to, resource: 'metal', amount: 8 })).toBe(true)
+    ticks(sim, 1)
+    expect(amountOf(stock, 'metal')).toBe(0.25)
+    expect(trucks.map(truck => amountOf(sim.world.get(truck, Inventory)!, 'metal')).sort()).toEqual([3.75, 4])
+  } finally {
+    sim.destroy()
+  }
+})
+
 test('ручная разгрузка подъезжает на длину луча, который может принять груз', () => {
   const { sim, to, trucks: [truck] } = setup()
   sim.world.add(to, Beam({ radius: 40, give: true, take: false }))

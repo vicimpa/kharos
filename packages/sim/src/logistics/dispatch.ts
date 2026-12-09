@@ -1,7 +1,7 @@
 import type { Entity } from '@kharos/engine/ecs'
 import { buildingSpec, isReady, isStore } from '../base/buildings'
 import { addCargo, availableIn, emptyFlows, flowsOf, spaceFor, type Flows } from './flows'
-import { barred, minimumLoad, indexRequests, isOutlet, offerIndex, offersOf, outletCargo, type Request, type RequestIndex } from './requests'
+import { barred, cargoIn, minimumLoad, indexRequests, isOutlet, offerIndex, offersOf, outletCargo, type Request, type RequestIndex } from './requests'
 import { NONE } from '../common'
 import { Building, Converting, Drop, Hauler, Inventory, Off, Owner, Path, Position, Unit, Unreachable } from '../components'
 import { unreachable, walledIn } from './haulers'
@@ -10,6 +10,7 @@ import { isOre, type Good, type Ore } from '../economy/resources'
 import type { Sim } from '../state'
 import { loadOf } from '../economy/storage'
 import { allZones, inCircles, networkOf, zonesOf, type Zone } from '../economy/zones'
+import { inPathWindow } from '../units/path'
 
 export { flowsOf, incomingTo, spaceFor, spareOf } from './flows'
 export { AMMO_REORDER, materialsFor, missingFor, requestsOf } from './requests'
@@ -107,24 +108,24 @@ function idleFleets(sim: Sim, staggered: boolean) {
   const { world } = sim
   const fleets = new Map<number, Fleet>()
   const phase = sim.time.tick % DISPATCH_TICKS
-  for (const [truck, hauler, owner] of world.query(Hauler, Owner, Unit)) {
-    if (staggered && (Math.max(0, owner.player - 1) * DISPATCH_STRIDE) % DISPATCH_TICKS !== phase) continue
-    if (hauler.route.length || hauler.order || hauler.mine !== NONE || hauler.pickup !== NONE || hauler.from !== NONE || hauler.to !== NONE) continue
+  world.batch([Hauler, Owner, Unit], (truck, hauler, owner) => {
+    if (staggered && (Math.max(0, owner.player - 1) * DISPATCH_STRIDE) % DISPATCH_TICKS !== phase) return
+    if (hauler.route.length || hauler.order || hauler.mine !== NONE || hauler.pickup !== NONE || hauler.from !== NONE || hauler.to !== NONE) return
     const cargo = world.get(truck, Inventory)
-    if ((cargo && loadOf(cargo) > 1e-9) || world.has(truck, Path) || world.has(truck, Converting)) continue
-    if (hauler.trapped && (hauler.trapped = walledIn(sim, truck))) continue
+    if ((cargo && loadOf(cargo) > 1e-9) || world.has(truck, Path) || world.has(truck, Converting)) return
+    if (hauler.trapped && (hauler.trapped = walledIn(sim, truck))) return
     let fleet = fleets.get(owner.player)
     if (!fleet) fleets.set(owner.player, (fleet = { trucks: [], mines: [], outlets: [] }))
     fleet.trucks.push(truck)
-  }
+  })
   if (!fleets.size) return fleets
-  for (const [entity, building, , owner] of world.query(Building, Inventory, Owner)) {
+  world.batch([Building, Inventory, Owner], (entity, building, _, owner) => {
     const fleet = fleets.get(owner.player)
-    if (!fleet || !isReady(sim, owner.player, entity) || world.has(entity, Converting)) continue
+    if (!fleet || !isReady(sim, owner.player, entity) || world.has(entity, Converting)) return
     const spec = buildingSpec(building.type)
     if (isOutlet(spec)) fleet.outlets.push(entity)
     else if (spec.extract) fleet.mines.push(entity)
-  }
+  })
   return fleets
 }
 
@@ -161,12 +162,7 @@ function dispatchSources(sim: Sim, player: number, fleet: Fleet, bound: Readonly
     const localDrops = zoneDrops.get(zone)
     return localDrops?.length ? [...buildings, ...offeredDrops(localDrops, good)] : buildings
   }
-  const stores = new Map<Zone, Entity[]>()
-  const storesIn = (zone: Zone) => {
-    let list = stores.get(zone)
-    if (!list) stores.set(zone, (list = zone.buildings.filter((entity) => isStore(sim, entity))))
-    return list
-  }
+  const storesIn = (zone: Zone) => cargoIn(sim, zone).stores
   return { outlets, mines, offeringIn, allOffering, localOffering, storesIn }
 }
 
@@ -223,27 +219,34 @@ function requestedJob(sim: Sim, flows: Flows, plan: ReturnType<typeof planReques
   let best: Job | undefined
   const at = centerOf(sim, truck)
   for (const request of requests) {
+    // Заявки идут по убыванию приоритета. Обе части пути могут только уменьшить оценку.
+    const priority = request.priority * PRIORITY_WEIGHT
+    if (best && priority <= best.score) break
     const { resource, to, sale } = request
     const minimum = minimumLoad(request)
     if (request.amount < minimum || (filter.length && !filter.includes(resource)) || (serving && !serving.has(to)) || unreachable(sim, to)) continue
     const { pipes, local, outer } = plan(request, serving !== undefined)
+    if (!local.length && !outer.length) continue
     // В своей сети заказчик получит груз по трубам. Назначенный игроком грузовик сам обслуживает цель.
-    if (pipes.some(source => availableIn(sim, flows, source, resource, sale) >= minimum)) continue
-    const wanted = Math.min(request.amount, room, spaceFor(sim, truck, to, resource, flows))
-    if (wanted < minimum) continue
-
-    const consider = (candidates: readonly DeliveryLeg[]) => {
+    if (pipes.length && pipes.some(source => availableIn(sim, flows, source, resource, sale) >= minimum)) continue
+    // Место у получателя имеет смысл проверять лишь для рейса, который может стать лучшим.
+    let wanted: number | undefined
+    for (const candidates of [local, outer]) {
       let found = false
       for (const leg of candidates) {
+        // Наличие местного груза исключает внешних поставщиков, даже если рейс уступает лучшему.
+        if (candidates === outer && best && priority - leg.distance <= best.score) continue
         const available = availableIn(sim, flows, leg.source, resource, sale)
         if (available < minimum) continue
         found = true
-        const score = request.priority * PRIORITY_WEIGHT - Math.hypot(at.x - leg.at.x, at.y - leg.at.y) - leg.distance
-        if (!best || score > best.score) best = { from: leg.source, to, resource, amount: Math.min(wanted, available), score }
+        const score = priority - Math.hypot(at.x - leg.at.x, at.y - leg.at.y) - leg.distance
+        if (best && score <= best.score) continue
+        wanted ??= Math.min(request.amount, room, spaceFor(sim, truck, to, resource, flows))
+        if (wanted < minimum) break
+        best = { from: leg.source, to, resource, amount: Math.min(wanted, available), score }
       }
-      return found
+      if (found) break
     }
-    if (!consider(local)) consider(outer)
   }
   return best
 }
@@ -295,15 +298,18 @@ export function dispatch(sim: Sim, requests?: () => RequestIndex) {
   const requestsFor = (requests?.() ?? indexRequests(sim, fleets.keys()))()
   // Свободные грузовики оставляют привязанные шахты их собственным возчикам.
   const bound = new Set<Entity>()
-  for (const [, hauler] of world.query(Hauler)) if (hauler.mine !== NONE) bound.add(hauler.mine as Entity)
+  world.batch([Hauler], (_, hauler) => {
+    if (hauler.mine !== NONE) bound.add(hauler.mine as Entity)
+  })
   for (const [player, fleet] of fleets) {
     const sources = dispatchSources(sim, player, fleet, bound)
     const requests = requestsFor(player, flows)
     const plan = planRequests(sim, flows, sources)
     let needs: Request[] | undefined
-    for (const truck of fleet.trucks) {
+    const distant: Entity[] = []
+    const assign = (truck: Entity, retry: boolean) => {
       const room = world.get(truck, Inventory)?.capacity ?? 0
-      if (!room) continue
+      if (!room) return
       const hauler = world.get(truck, Hauler)!
       if (hauler.serve.length) hauler.serve = hauler.serve.filter((building) => isReady(sim, player, building as Entity) && world.has(building as Entity, Inventory))
       // Цель освобождает грузовик после получения всего заказа. Обещанного в рейсах пока недостаточно.
@@ -311,8 +317,18 @@ export function dispatch(sim: Sim, requests?: () => RequestIndex) {
       const serving = hauler.supply !== NONE ? new Set([hauler.supply]) : hauler.serve.length ? new Set(hauler.serve) : undefined
       let job = requestedJob(sim, flows, plan, requests, truck, room, hauler.filter, serving)
       if (!job && !serving) job = outletJob(sim, flows, sources, truck, room, hauler.filter)
-      if (!job) continue
+      if (!job) return
       const { from, to, resource, amount } = job
+      // Дальний порожний пробег оставляем на конец этого прохода. Местные машины успеют забрать
+      // заявку, а явные назначения игрока сохраняют свою очередь.
+      if (!retry && !serving && fleet.trucks.length > 1) {
+        const at = world.get(truck, Position)!
+        const source = centerOf(sim, from)
+        if (!inPathWindow(Math.floor(at.x), Math.floor(at.y), Math.floor(source.x), Math.floor(source.y))) {
+          distant.push(truck)
+          return
+        }
+      }
       hauler.from = from
       hauler.to = to
       hauler.resource = resource
@@ -323,5 +339,8 @@ export function dispatch(sim: Sim, requests?: () => RequestIndex) {
       const request = requests.find((item) => item.to === to && item.resource === resource)
       if (request) request.amount -= amount
     }
+    for (const truck of fleet.trucks) assign(truck, false)
+    // Заново выбираем рейс по оставшимся заявкам, свободному грузу и месту у получателя.
+    for (const truck of distant) assign(truck, true)
   }
 }

@@ -8,9 +8,9 @@ import {
   type Good, REFINE_RATE, REFINE_RATIO, RELIEF_BELOW, RESOURCE_SPECS, REWARDS, SELL_SECONDS, addCredits,
   amountOf, canSell, creditsOf, deliveredTo, gapBetween, rewardsOf, stockOf, zonesOf,
 } from '@kharos/sim/economy'
-import { TRUCK_CAPACITY, requestsOf } from '@kharos/sim/logistics'
+import { TRUCK_CAPACITY, flowsOf, requestsOf } from '@kharos/sim/logistics'
 import {
-  DEPOSIT_CELL, DEPOSIT_KINDS, type DepositSpot, depositAt, depositIn, depositNear, reserveLeft,
+  DEPOSIT_CELL, DEPOSIT_KINDS, type DepositSpot, addDeposit, depositAt, depositIn, depositNear, reserveLeft,
 } from '@kharos/sim/terrain'
 import { isWalkable, spawnUnit } from '@kharos/sim/units'
 import { throughJson } from '../../fixtures/throughJson'
@@ -18,6 +18,40 @@ import { testHost, join } from '../../fixtures/match'
 import { TICK, seconds, until } from '../../fixtures/time'
 
 const options = { generator: DEFAULT_CONFIG, size: 1024, rules: { techTree: false } }
+
+test('диспетчер оставляет руду местному грузовику и в том же тике бронирует остаток для дальнего', () => {
+  for (const mode of ['local', 'filtered', 'split', 'assigned']) {
+    const sim = createSim({ ...options, generator: { ...DEFAULT_CONFIG, blank: true } })
+    try {
+      const { world } = sim
+      addDeposit(sim, { kind: 'metal', x: 200, y: 0, reserve: DEPOSIT_KINDS.metal.max })
+      const mine = placeBuilding(world, 'mine', 200, 0, 1)
+      const smelter = placeBuilding(world, 'smelter', 208, 0, 1)
+      world.get(mine, Inventory)!.items.metalOre = 5
+      const far = spawnUnit(sim, 'truck', 1, -200, 0)
+      const near = spawnUnit(sim, 'truck', 1, 200, 6)
+      if (mode === 'filtered') world.get(near, Hauler)!.filter = ['metal']
+      if (mode === 'split') world.get(near, Inventory)!.capacity = 2
+      if (mode === 'assigned') world.get(far, Hauler)!.serve = [smelter]
+      sim.advance(TICK)
+      const local = world.get(near, Hauler)!
+      const remote = world.get(far, Hauler)!
+      const trip = { from: mine, to: smelter, resource: 'metalOre' }
+      if (mode === 'split') {
+        expect(local).toMatchObject({ ...trip, amount: 2 })
+        expect(remote).toMatchObject(trip)
+        expect(remote.amount).toBeGreaterThan(0)
+      } else {
+        expect(mode === 'local' ? local : remote).toMatchObject(trip)
+        expect((mode === 'local' ? remote : local).from).toBe(-1)
+      }
+      const flows = flowsOf(sim)
+      const ore = world.get(mine, Inventory)!.items.metalOre!
+      expect(flows.outgoing.get(mine)?.metalOre).toBeCloseTo(ore, 9)
+      expect(flows.incoming.get(smelter)?.metalOre).toBeCloseTo(ore, 9)
+    } finally { sim.destroy() }
+  }
+})
 
 /** Симуляция и месторождение, справа от которого есть скала под хранилище. */
 function start() {
@@ -166,6 +200,26 @@ test('назначение из меню грузовика доходит че�
   host.advance(TICK)
   expect(sim.world.get(truck, Hauler)?.mine).toBe(mine)
   expect(sim.world.get(truck, Orders)?.list ?? []).toEqual([])
+})
+
+test('шахта снимает с месторождения только вместившуюся руду и добирает остаток после разгрузки', () => {
+  const sim = createSim({ ...options, size: 64, generator: { ...DEFAULT_CONFIG, blank: true } })
+  try {
+    const reserve = DEPOSIT_KINDS.metal.rate * TICK
+    addDeposit(sim, { kind: 'metal', x: 0, y: 0, reserve })
+    const mine = placeBuilding(sim.world, 'mine', 0, 0, 1)
+    const stock = sim.world.get(mine, Inventory)!
+    stock.limits = { metalOre: reserve / 4 }
+    sim.advance(TICK)
+    sim.advance(TICK)
+    expect(oreIn(sim, mine)).toBeCloseTo(reserve / 4, 9)
+    expect(reserveLeft(sim, 0, 0)).toBeCloseTo(reserve * 0.75, 9)
+    stock.items.metalOre = 0
+    stock.limits = {}
+    sim.advance(TICK)
+    expect(oreIn(sim, mine)).toBeCloseTo(reserve * 0.75, 9)
+    expect(reserveLeft(sim, 0, 0)).toBe(0)
+  } finally { sim.destroy() }
 })
 
 test('шахта копит руду; привязанный грузовик возит её на переработку, а без неё руду не берёт', () => {

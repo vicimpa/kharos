@@ -5,7 +5,7 @@ import { type Sim, createSim, wrap } from '@kharos/sim'
 import { REPAIR_PAUSE, activeRepairs, canPlace, placeBuilding } from '@kharos/sim/base'
 import { TRAINING_PLAYER, WEAPONS, buildingHp, canAttack } from '@kharos/sim/combat'
 import {
-  Armed, Blast, Builds, Carrier, Health, Inventory, Owner, Path, Position, Producer, Repair, Shot, Turret, Unit,
+  Armed, Blast, Builds, Burst, Carrier, Health, Inventory, Owner, Path, Position, Producer, Repair, Shot, Turret, Unit,
 } from '@kharos/sim/components'
 import { addCredits, grantResearch, powerStates, producibleBy, zoneEconomies } from '@kharos/sim/economy'
 import { driveBattle, randomArmy, spawnBattle } from '@kharos/sim/scenarios'
@@ -39,6 +39,69 @@ const health = (sim: Sim, entity: Entity) => sim.world.get(entity, Health)?.valu
 const alive = (sim: Sim, entity: Entity) => sim.world.alive(entity)
 /** Цель первой турели юнита: у танка — башни. */
 const gunTarget = (sim: Sim, entity: Entity) => sim.world.get(sim.world.get(entity, Carrier)!.turrets[0] as Entity, Armed)!.target
+
+test('свободный стрелок перезаряжается между осмотрами и замечает врага в свою очередь', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64, fog: false })
+  try {
+    const mine = spawnUnit(sim, 'infantry', 1, 0, 0)
+    const foe = spawnUnit(sim, 'builder', 2, 3, 0)
+    const armed = sim.world.get(mine, Armed)!
+    armed.cooldown = 10
+    let target = -1
+    for (let tick = 0; tick < 5; tick++) {
+      if ((tick + mine) % 5 === 0) target = foe
+      sim.advance(TICK)
+      expect(armed.cooldown).toBe(9 - tick)
+      expect(armed.target).toBe(target)
+    }
+    sim.world.destroy(foe)
+    sim.advance(TICK)
+    expect(armed.target).toBe(-1)
+  } finally { sim.destroy() }
+})
+
+test('при осмотре учитывается край корпуса, а на диагонали проверяется полное расстояние', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64, fog: false })
+  try {
+    const mine = spawnUnit(sim, 'infantry', 1, -1, -1)
+    const reach = WEAPONS.rifle.range + UNITS.builder.radius
+    // Угол квадрата входит в окно поиска, но находится вне круга.
+    const diagonal = spawnUnit(sim, 'builder', 2, -1 + reach, -1 + reach)
+    const edge = spawnUnit(sim, 'builder', 2, -1 + reach, -1)
+    const armed = sim.world.get(mine, Armed)!
+    armed.cooldown = 20
+    for (let i = 0; i < 5; i++) sim.advance(TICK)
+    expect(armed.target).toBe(edge)
+    sim.world.get(edge, Position)!.x += 0.001
+    for (let i = 0; i < 5; i++) sim.advance(TICK)
+    expect(alive(sim, diagonal)).toBe(true)
+    expect(armed.target).toBe(-1)
+  } finally { sim.destroy() }
+})
+
+test('при равных расстояниях через границу ячеек первой остаётся цель слева', () => {
+  for (const x of [-8, 0, 8]) {
+    const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64, fog: false })
+    try {
+      const mine = spawnUnit(sim, 'infantry', 1, x, 0)
+      spawnUnit(sim, 'builder', 2, x + 3, 0)
+      const left = spawnUnit(sim, 'builder', 2, x - 3, 0)
+      for (let i = 0; i < 5; i++) sim.advance(TICK)
+      expect(sim.world.get(mine, Armed)!.target).toBe(left)
+    } finally { sim.destroy() }
+  }
+})
+
+test('здание на стыке четырёх ячеек учитывается один раз в каждом поиске', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64 })
+  try {
+    const building = placeBuilding(sim.world, 'command', -1, -1, 1)
+    const damage = buildingHp('command') / 10
+    for (let i = 0; i < 2; i++) sim.world.spawn(Position({ x: 0, y: 0 }), Burst({ damage, radius: 2, core: 1 }))
+    sim.advance(TICK)
+    expect(health(sim, building)).toBeCloseTo(0.8, 10)
+  } finally { sim.destroy() }
+})
 
 test('пехотинцы сами стреляют во врага в пределах выстрела: пули летят, цель гибнет и взрывается', () => {
   const { sim, x, y } = field()

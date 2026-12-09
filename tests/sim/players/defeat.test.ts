@@ -3,13 +3,34 @@ import type { Entity } from '@kharos/engine/ecs'
 import { DEFAULT_CONFIG, Terrain, isCliffFoot, terrainAt } from '@kharos/engine/terrain'
 import { type Sim, createSim } from '@kharos/sim'
 import { placeBuilding } from '@kharos/sim/base'
-import { Blast, Building, Health, Owner, Position, Unit } from '@kharos/sim/components'
+import { Blast, Building, Health, Owner, Player, Position, Site, Unit } from '@kharos/sim/components'
 import { armyOf, creditsOf } from '@kharos/sim/economy'
-import { isDefeated } from '@kharos/sim/players'
+import { defeatedPlayers, isDefeated } from '@kharos/sim/players'
 import { spawnStartingUnits, spawnUnit } from '@kharos/sim/units'
 import { TICK, seconds } from '../../fixtures/time'
 
 const options = { generator: DEFAULT_CONFIG, size: 1024 }
+
+test('общая проверка поражений учитывает только игроков со счётом, готовые здания и MCV', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 32 })
+  try {
+    const { world } = sim
+    for (const id of [1, 2, 3, 4]) world.spawn(Player({ id }))
+    const base = world.spawn(Owner({ player: 1 }), Building({ type: 'generator' }))
+    const site = world.spawn(Owner({ player: 2 }), Building, Site)
+    const mcv = world.spawn(Owner({ player: 3 }), Unit({ type: 'mcv' }))
+    world.spawn(Owner({ player: 4 }), Unit({ type: 'truck' }))
+    const check = (expected: number[]) => {
+      expect(defeatedPlayers(sim)).toEqual(new Set(expected))
+      for (let id = 1; id <= 5; id++) expect(isDefeated(sim, id)).toBe(expected.includes(id))
+    }
+    check([2, 4])
+    world.remove(site, Site)
+    world.set(base, Owner, { player: 4 })
+    world.destroy(mcv)
+    check([1, 3])
+  } finally { sim.destroy() }
+})
 
 function start() {
   const sim = createSim(options)

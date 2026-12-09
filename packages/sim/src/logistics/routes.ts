@@ -2,8 +2,8 @@ import type { Entity } from '@kharos/engine/ecs'
 import { isReady } from '../base/buildings'
 import { NONE, isOwn, onTurn } from '../common'
 import { Converting, Hauler, Inventory, Owner, Path } from '../components'
-import { beamFor, reaches, transfer } from '../economy/inventory'
-import { carriedBy, dropJob, HAUL_RETRY_TICKS, ownTrucks, releaseHauler, seekBeam, seekDue } from './haulers'
+import { beamFor, reachesStop, transfer } from '../economy/inventory'
+import { carriedBy, dropJob, HAUL_RETRY_TICKS, ownTrucks, releaseHauler, seekBeam, seekDue, type HaulPhase } from './haulers'
 import { acceptsDelivery, offersOf } from './requests'
 import { givenBy } from './flows'
 import { GOODS, type Good } from '../economy/resources'
@@ -114,14 +114,14 @@ function leave(hauler: { stop: number; full: boolean; amount: number }, stop: nu
  * к ближайшей по кругу остановке, где груз для следующей есть; нет такой — ждёт на месте. Пропавшие остановки
  * выпадают из маршрута, и с одной остановкой маршрут кончается.
  */
-export function runRoutes(sim: Sim) {
+export function runRoutes(sim: Sim, measured?: (phase: HaulPhase) => void) {
   const { world, time } = sim
   const seeking: { truck: Entity; building: Entity }[] = []
   const ended: Entity[] = []
 
-  for (const [truck, hauler, owner] of world.query(Hauler, Owner, Inventory)) {
-    if (!hauler.route.length) continue
-    if (world.has(truck, Path) || world.has(truck, Converting)) continue
+  world.batch([Hauler, Owner, Inventory], (truck, hauler, owner) => {
+    if (!hauler.route.length) return
+    if (world.has(truck, Path) || world.has(truck, Converting)) return
     const player = owner.player
     if (hauler.route.some((stop) => !isStop(sim, player, stop as Entity))) {
       hauler.route = hauler.route.filter((stop) => isStop(sim, player, stop as Entity))
@@ -130,15 +130,15 @@ export function runRoutes(sim: Sim) {
     const route = hauler.route as Entity[]
     if (route.length < 2) {
       ended.push(truck)
-      continue
+      return
     }
     hauler.stop %= route.length
     const retry = onTurn(time, truck, HAUL_RETRY_TICKS)
     const here = route[hauler.stop]
-    if (!reaches(sim, truck, here) && !reaches(sim, here, truck)) {
+    if (!reachesStop(sim, truck, here)) {
       if (seekDue(sim, truck, hauler)) seeking.push({ truck, building: here })
       hauler.waiting = true
-      continue
+      return
     }
     hauler.waiting = false
     const next = route[(hauler.stop + 1) % route.length]
@@ -152,7 +152,7 @@ export function runRoutes(sim: Sim) {
         // Привезённое сюда отсюда же и не забирают.
         hauler.resource = carried!
         hauler.amount = 1
-        continue
+        return
       }
       hauler.full = true
     }
@@ -161,13 +161,13 @@ export function runRoutes(sim: Sim) {
     const unloaded = hauler.amount > 0 ? hauler.resource : undefined
     const wanted = pickFor(sim, player, hauler.filter, here, next, unloaded, carried)
     hauler.loading = !!wanted && transfer(sim, here, truck, wanted, givenBy(sim, here, wanted)) > 0
-    if (hauler.loading) continue
+    if (hauler.loading) return
     if (carried) {
       leave(hauler, (hauler.stop + 1) % route.length)
-      continue
+      return
     }
     // Пустой и брать здесь нечего: едет туда, где груз есть, а нет его нигде — ждёт.
-    if (!retry) continue
+    if (!retry) return
     for (let step = 1; step < route.length; step++) {
       const index = (hauler.stop + step) % route.length
       if (pickFor(sim, player, hauler.filter, route[index], route[(index + 1) % route.length])) {
@@ -175,12 +175,14 @@ export function runRoutes(sim: Sim) {
         break
       }
     }
-  }
+  })
 
   for (const truck of ended) {
     const hauler = world.get(truck, Hauler)!
     hauler.route = []
     hauler.stop = 0
   }
+  measured?.('routes')
   for (const { truck, building } of seeking) seekBeam(sim, truck, building, beamFor(sim, truck, building) ?? beamFor(sim, building, truck))
+  measured?.('paths')
 }

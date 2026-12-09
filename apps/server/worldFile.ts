@@ -7,7 +7,7 @@ export function createWorldWriter(path: string, extras?: Sections) {
   let pending = Promise.resolve()
   const sections = new Map(extras)
   const previous = readJson<Record<string, unknown>>(sections.get('HOST'))
-  return ({ sim, ...players }: HostSave) => {
+  return ({ sim, ...players }: HostSave | HostSave<string>) => {
     const written = pending.then(async () => {
       const temporary = `${path}.tmp`
       sections.set('HOST', jsonSection({ ...previous, ...players }))

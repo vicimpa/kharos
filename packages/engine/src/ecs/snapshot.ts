@@ -15,7 +15,7 @@ export const copyData = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 
 export function capture(
   all: ReadonlySet<Entity>, next: number, stores: Stores,
-  components: Component[], keep?: (entity: Entity) => boolean,
+  components: Component[], read: (value: object) => object, keep?: (entity: Entity) => boolean,
 ): WorldSnapshot {
   const entities: WorldSnapshot['entities'] = []
   const rank = new Map<Entity, number>()
@@ -24,7 +24,7 @@ export function capture(
     const data: [string, object][] = []
     for (const component of components) {
       const value = stores[component.id]?.get(entity)
-      if (value !== undefined) data.push([component.key, copyData(value)])
+      if (value !== undefined) data.push([component.key, read(value)])
     }
     if (!data.length) continue
     rank.set(entity, entities.length)

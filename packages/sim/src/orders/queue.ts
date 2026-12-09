@@ -15,8 +15,12 @@ export function unitsOf(command: Command): Entity[] {
 }
 
 /** Приказ без Shift забывает очередь. */
-export function clearOrders(sim: Sim, units: Entity[]) {
-  for (const entity of units) sim.world.get(entity, Orders)?.list.splice(0)
+export function clearOrders(sim: Sim, units: Entity[], player?: number) {
+  for (const entity of units) {
+    // Компонент остаётся после последнего приказа. Владельца проверяем только перед очисткой.
+    const list = sim.world.get(entity, Orders)?.list
+    if (list?.length && (player === undefined || isOwn(sim, player, entity))) list.length = 0
+  }
 }
 
 const lastGroup = new WeakMap<Sim, number>()

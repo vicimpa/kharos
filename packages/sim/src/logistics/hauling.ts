@@ -4,6 +4,7 @@ import { NONE, isOwn, onTurn, ownerOf } from '../common'
 import { Building, Converting, Drop, Hauler, Inventory, Off, Owner, Path, Position, Site, Trade, Unreachable } from '../components'
 import { DEPOSIT_KINDS, reserveLeft, takeReserve } from '../terrain/deposits'
 import { amountOf, beamFor, put, reaches, resetBeams, roomFor, transfer } from '../economy/inventory'
+import { receive } from '../economy/storage'
 import { emptyFlows, givenBy, spaceFor, spareOf } from './flows'
 import { acceptsDelivery, mineOre, offersOf, requestsOf, type RequestIndex } from './requests'
 import { deliveryFor, dispatch, refineryFor } from './dispatch'
@@ -11,7 +12,7 @@ import { GOODS, resourceOf, type Good } from '../economy/resources'
 import type { GameView, Sim } from '../state'
 import { UNITS } from '../units/unitTypes'
 import { networkOf } from '../economy/zones'
-import { carriedBy, dropJob, HAUL_RETRY_TICKS, MAX_APPROACH_MISSES, ownTrucks, releaseHauler, seekBeam, seekDue, unreachable } from './haulers'
+import { carriedBy, dropJob, HAUL_RETRY_TICKS, MAX_APPROACH_MISSES, ownTrucks, releaseHauler, seekBeam, seekDue, unreachable, type HaulPhase } from './haulers'
 import { runRoutes } from './routes'
 import { runCarry } from './carrying'
 import { dropItems, sweepDrops } from './drops'
@@ -177,9 +178,9 @@ function seek(sim: Sim, truck: Entity, building: Entity, toBuilding: boolean) {
 function extract(sim: Sim) {
   const { world, time } = sim
   const mines: Entity[] = []
-  for (const [entity, building] of world.query(Building, Inventory)) {
+  world.batch([Building, Inventory], (entity, building) => {
     if (buildingSpec(building.type).extract && !world.has(entity, Site)) mines.push(entity)
-  }
+  })
   // Первая добыча заводит месторождению сущность, а состав мира меняется после обхода.
   for (const entity of mines) {
     const ore = mineOre(sim, entity)
@@ -188,7 +189,7 @@ function extract(sim: Sim) {
     const { x, y } = world.get(entity, Position)!
     // Шахта уровнем выше качает быстрее — и месторождение под ней кончается раньше.
     const rate = DEPOSIT_KINDS[resourceOf(ore)].rate * levelFactor(levelOf(world, entity))
-    put(inventory, ore, takeReserve(sim, x, y, Math.min(rate * time.step, roomFor(inventory, ore))))
+    receive(inventory, ore, rate * time.step, limit => takeReserve(sim, x, y, limit))
   }
 }
 
@@ -217,10 +218,11 @@ function isSpent(sim: Sim, mine: Entity) {
  * заказанное или увезти готовое из переработки в хранилище (см. logistics/dispatch.ts). Работа — забрать груз со склада
  * from и сгрузить на склад to. Пропал склад, кончился груз или место — грузовик ищет другой или бросает работу.
  */
-export function haul(sim: Sim, requests?: () => RequestIndex) {
+export function haul(sim: Sim, requests?: () => RequestIndex, measured?: (phase: HaulPhase) => void) {
   const { world, time } = sim
   resetBeams(sim)
   extract(sim)
+  measured?.('mines')
   // Приказы и поиск зданий — после обхода: внутри него нельзя ни обходить мир заново, ни менять его состав.
   const seeking: { truck: Entity; building: Entity; toBuilding: boolean }[] = []
   const working: Entity[] = []
@@ -229,21 +231,21 @@ export function haul(sim: Sim, requests?: () => RequestIndex) {
   /** Набравшие груз, которым надо решить, куда его везти. */
   const homeless: Entity[] = []
 
-  for (const [entity, hauler, owner, cargo] of world.query(Hauler, Owner, Inventory)) {
+  world.batch([Hauler, Owner, Inventory], (entity, hauler, owner, cargo) => {
     hauler.loading = false
     // Грузовик с маршрутом ездит по нему сам, с ручным приказом — по приказу: см. routes.ts и carrying.ts.
-    if (hauler.route.length || hauler.order) continue
+    if (hauler.route.length || hauler.order) return
     if (hauler.mine !== NONE && !canHaul(sim, owner.player, hauler.mine as Entity)) {
       // Шахты больше нет: грузовик свободен. Груз остаётся в кузове.
       released.push(entity)
-      continue
+      return
     }
     if (hauler.pickup !== NONE && !canPickup(sim, hauler.pickup as Entity)) {
       // Дроп вывезли или застроили: грузовик свободен.
       released.push(entity)
-      continue
+      return
     }
-    if (world.has(entity, Path) || world.has(entity, Converting)) continue
+    if (world.has(entity, Path) || world.has(entity, Converting)) return
     const retry = onTurn(time, entity, HAUL_RETRY_TICKS)
 
     if (hauler.from === NONE && hauler.to === NONE) {
@@ -257,14 +259,14 @@ export function haul(sim: Sim, requests?: () => RequestIndex) {
         // Шахта выработана и вывезена: грузовик свободен.
         if (!ore || isSpent(sim, hauler.mine as Entity)) {
           released.push(entity)
-          continue
+          return
         }
         // Руду, которую некуда везти, не берёт: ждёт у шахты, пока на переработке не освободится место. Место
         // бронирует сразу и набирает не больше него: иначе все грузовики шахты набрали бы по кузову на одно место.
-        if (!retry) continue
+        if (!retry) return
         // Переработку в сети шахты руда достигает по трубам: грузовик возит только в другие сети.
         const to = refineryFor(sim, entity, ore, NONE as Entity, networkOf(sim, hauler.mine as Entity))
-        if (to === NONE) continue
+        if (to === NONE) return
         hauler.from = hauler.mine
         hauler.to = to
         hauler.resource = ore
@@ -277,11 +279,11 @@ export function haul(sim: Sim, requests?: () => RequestIndex) {
         const goods = offersOf(sim, drop).filter((good) => !hauler.filter.length || hauler.filter.includes(good))
         if (!goods.length) {
           released.push(entity)
-          continue
+          return
         }
-        if (!retry) continue
+        if (!retry) return
         const job = goods.map((good) => ({ good, to: deliveryFor(sim, entity, good) })).find(({ to }) => to !== NONE)
-        if (!job) continue
+        if (!job) return
         hauler.from = drop
         hauler.to = job.to
         hauler.resource = job.good
@@ -289,7 +291,7 @@ export function haul(sim: Sim, requests?: () => RequestIndex) {
         hauler.full = false
       } else {
         // Свободный и пустой ждёт работы от диспетчера.
-        continue
+        return
       }
     }
 
@@ -298,7 +300,7 @@ export function haul(sim: Sim, requests?: () => RequestIndex) {
       if (hauler.to === NONE || !(back || acceptsDelivery(sim, owner.player, hauler.to as Entity, hauler.resource))) {
         if (retry || hauler.to !== NONE) homeless.push(entity)
         hauler.to = NONE
-        continue
+        return
       }
     } else if ((!isReady(sim, owner.player, hauler.from as Entity) && !world.has(hauler.from as Entity, Drop)) ||
         pickupLimit(sim, hauler) <= EPSILON) {
@@ -307,7 +309,7 @@ export function haul(sim: Sim, requests?: () => RequestIndex) {
       if (!mining) {
         if (amountOf(cargo, hauler.resource) > EPSILON) hauler.full = true
         else dropped.push(entity)
-        continue
+        return
       }
     }
 
@@ -316,11 +318,11 @@ export function haul(sim: Sim, requests?: () => RequestIndex) {
     if (!(toBuilding ? reaches(sim, entity, building) : reaches(sim, building, entity))) {
       if (seekDue(sim, entity, hauler)) seeking.push({ truck: entity, building, toBuilding })
       hauler.waiting = true
-      continue
+      return
     }
     hauler.waiting = false
     working.push(entity)
-  }
+  })
 
   for (const truck of released) releaseHauler(sim, truck)
   for (const truck of dropped) dropJob(sim, truck)
@@ -383,9 +385,13 @@ export function haul(sim: Sim, requests?: () => RequestIndex) {
     if (hauler.to === NONE && !hauler.trapped && blockedTaker(sim, ownerOf(sim, truck), resource)) unload(sim, truck)
   }
 
-  runRoutes(sim)
-  runCarry(sim)
+  measured?.('trips')
+  runRoutes(sim, measured)
+  runCarry(sim, measured)
   sweepDrops(sim)
+  measured?.('drops')
   dispatch(sim, requests)
+  measured?.('dispatch')
   for (const { truck, building, toBuilding } of seeking) seek(sim, truck, building, toBuilding)
+  measured?.('paths')
 }

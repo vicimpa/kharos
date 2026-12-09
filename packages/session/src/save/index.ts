@@ -1,7 +1,7 @@
 import { areaOf, savedArea } from '@kharos/engine/terrain'
 import { SAVE_VERSION, type SimSave, boundsOf } from '@kharos/sim'
 import { t } from '@kharos/i18n/catalog'
-import { jsonSection, packSections, readJson, unpackSections, type Sections } from './sections'
+import { jsonSection, packSections, readJson, textSection, unpackSections, type Sections } from './sections'
 
 export { deflate, inflate } from '../compression'
 export { OLDEST_VERSION, jsonSection, packSections, readJson, unpackSections, type Sections } from './sections'
@@ -18,11 +18,11 @@ export function extraSections(sections: Sections): Sections {
 }
 
 /** Кодирует мир. Дополнительные секции можно передать как JSON или как исходные байты прочитанного файла. */
-export function encodeSave(save: SimSave, extras: Record<string, unknown> | Sections = {}): Promise<Uint8Array> {
+export function encodeSave(save: SimSave | SimSave<string>, extras: Record<string, unknown> | Sections = {}): Promise<Uint8Array> {
   const { version: _, world, explored, land, ...meta } = save
   const sections: Sections = new Map([
     ['META', jsonSection(meta satisfies Meta)],
-    ['WRLD', jsonSection(world)],
+    ['WRLD', typeof world === 'string' ? textSection(world) : jsonSection(world)],
     ['LAND', land],
   ])
   if (explored) sections.set('EXPL', jsonSection(explored))

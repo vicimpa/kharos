@@ -24,7 +24,8 @@ const MIGRATIONS: Record<number, (sections: Sections) => void> = {
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-export const jsonSection = (value: unknown) => encoder.encode(JSON.stringify(value))
+export const textSection = (text: string) => encoder.encode(text)
+export const jsonSection = (value: unknown) => textSection(JSON.stringify(value))
 export const readJson = <T>(bytes: Uint8Array | undefined): T | undefined => (bytes ? (JSON.parse(decoder.decode(bytes)) as T) : undefined)
 
 const validTag = (tag: string) => /^[\x20-\x7e]{4}$/.test(tag)

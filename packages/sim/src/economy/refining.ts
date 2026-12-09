@@ -24,11 +24,11 @@ const EPSILON = 1e-9
 export function refine(sim: Sim, time: Time) {
   const { world } = sim
   const working: Entity[] = []
-  for (const [entity, building, inventory] of world.query(Building, Inventory)) {
+  world.batch([Building, Inventory], (entity, building, inventory) => {
     const ore = buildingSpec(building.type).refines
-    if (!ore || world.has(entity, Site)) continue
+    if (!ore || world.has(entity, Site)) return
     if (amountOf(inventory, ore) > EPSILON) working.push(entity)
-  }
+  })
   if (!working.length) return
   // Считается недёшево, поэтому только когда есть что перерабатывать, и один раз за тик.
   const supply = powerSupply(sim)

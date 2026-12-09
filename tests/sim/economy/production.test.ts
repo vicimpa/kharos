@@ -34,6 +34,24 @@ test('готовый наземный юнит ждёт у закрытого в
   for (const [entity, unit] of sim.world.query(Unit)) if (unit.type === 'builder') expect(sim.world.get(entity, Position)).toMatchObject({ x: 0.5, y: -0.5 })
 })
 
+test('после простоя и удаления соседнего производителя очередь снова выпускает юнита', () => {
+  const sim = blankWorld()
+  try {
+    const idle = placeBuilding(sim.world, 'command', -12, 0, 1)
+    const core = placeBuilding(sim.world, 'command', 0, 0, 1)
+    const producer = sim.world.get(core, Producer)!
+    for (let i = 1; i <= 2; i++) {
+      sim.advance(sim.time.step)
+      if (i === 2) sim.world.destroy(idle)
+      producer.queue.push('builder')
+      producer.progress = buildTicks('builder', sim.time.step)
+      sim.advance(sim.time.step)
+      expect(producer.queue).toBeEmpty()
+      expect(sim.world.count(Unit)).toBe(i)
+    }
+  } finally { sim.destroy() }
+})
+
 test('отмена начатой машины возвращает переполнение на землю только один раз', () => {
   const sim = blankWorld()
   const factory = placeBuilding(sim.world, 'factory', 0, 0, 1)

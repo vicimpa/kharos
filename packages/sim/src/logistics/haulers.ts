@@ -8,6 +8,9 @@ import { SEARCH_LIMIT, searchCut, searchedTiles, withSearchQuota } from '../unit
 import { GOODS, type Good } from '../economy/resources'
 import type { GameView, Sim } from '../state'
 
+/** Подъезды ищутся отдельно после маршрутов, ручных приказов и автоматических рейсов. */
+export type HaulPhase = 'mines' | 'trips' | 'routes' | 'carry' | 'drops' | 'dispatch' | 'paths'
+
 /** Раз во сколько тиков грузовик, не дотянувшийся до луча или не нашедший, куда выгрузиться, пробует снова. */
 export const HAUL_RETRY_TICKS = 20
 /**

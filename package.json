@@ -21,7 +21,7 @@
     "bench": "bun tools/bench.ts",
     "bench:ecs": "bun tools/ecs/bench.ts",
     "test:game": "bun tools/smoke/soak.ts && bun tools/playtest/multiplayer.ts && bun tools/playtest/victory.ts",
-    "test:integration": "bun tools/smoke/serverLifecycle.ts && bun tools/smoke/localTransport.mjs && bun tools/smoke/remoteReconnect.mjs && bun tools/smoke/sharedSave.mjs && bun tools/smoke/saveCompatibility.mjs && bun tools/smoke/gpuResources.mjs && bun tools/smoke/minimap.mjs",
+    "test:integration": "bun tools/smoke/serverLifecycle.ts && bun tools/smoke/localTransport.mjs && bun tools/smoke/rowWorkers.mjs && bun tools/smoke/remoteReconnect.mjs && bun tools/smoke/sharedSave.mjs && bun tools/smoke/saveCompatibility.mjs && bun tools/smoke/gpuResources.mjs && bun tools/smoke/minimap.mjs",
     "stress": "bun tools/load/battle.ts",
     "stress:net": "bun tools/load/network.ts",
     "stress:melee": "bun tools/load/melee.ts",

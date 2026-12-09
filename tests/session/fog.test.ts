@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test'
 import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
 import type { HostSave } from '@kharos/session/host'
+import { decodeServer } from '@kharos/session/protocol'
 import { createSim } from '@kharos/sim'
 import { placeBuilding } from '@kharos/sim/base'
-import { Batch, Building, Ghost, Inventory, Mark, Missile, Owner, Position, Scan, Shot } from '@kharos/sim/components'
+import { Batch, Building, Ghost, Inventory, Mark, Missile, Owner, Player, Position, Scan, Shot } from '@kharos/sim/components'
 import { connectAll } from '@kharos/sim/logistics'
 import { exitAlliance, offerAlliance } from '@kharos/sim/players'
 import { NO_PAVE, paveCode } from '@kharos/sim/terrain'
@@ -36,6 +37,36 @@ test('сетевая сетка находит край здания и точк
   expect(client.sim.world.has(mark, Mark)).toBe(true)
   expect(client.sim.world.has(missile, Missile)).toBe(true)
   expect(client.sim.world.alive(batch)).toBe(false)
+})
+
+test('после отбора из нескольких ячеек у каждой вкладки свой обзор в порядке мира', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 128 })
+  try {
+    spawnUnit(sim, 'buggy', 1, -32, 0)
+    spawnUnit(sim, 'buggy', 2, 32, 0)
+    const host = testHost(sim, undefined, { players: { a: 1, b: 2 }, names: {} })
+    const tabs = Array.from({ length: 8 }, (_, i) => {
+      const received: number[] = []
+      host.join(data => {
+        const message = decodeServer(data)
+        if (message.type === 'delta') for (const [id] of message.set) received.push(id)
+      }, i % 2 ? 'b' : 'a')
+      received.length = 0
+      return received
+    })
+    // Собственные и чужие видимые сущности чередуются на границах слов маски. Часть видна обоим.
+    const ids = Array.from({ length: 101 }, (_, i) => {
+      const x = (i % 2 ? 32 : -32) + i % 3 - 1
+      return sim.world.spawn(Owner({ player: 1 + i % 3 }), Position({ x, y: i % 4 - 2 }))
+    })
+    host.advance(TICK)
+    const added = new Set<number>(ids)
+    for (const [index, received] of tabs.entries()) {
+      const player = 1 + index % 2
+      const expected = ids.filter(id => sim.vision.seesEntity(player, id))
+      expect(received.filter(id => added.has(id))).toEqual(expected)
+    }
+  } finally { sim.destroy() }
 })
 
 test('чужое здание, ушедшее в туман, остаётся призраком, пока место не увидят снова', () => {
@@ -99,6 +130,43 @@ test('новая разведка заменяет призрак актуаль
   settle()
   expect(first.sim.world.has(yard, Ghost)).toBe(false)
   expect(first.sim.world.get(yard, Building)?.level).toBe(2)
+})
+
+test('при длинной очереди смена владельца, вступление в союз и выход из него сразу меняют доступ к складу', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64, fog: false })
+  try {
+    const { world } = sim
+    // В начале у обеих сторон ещё нет счёта. За один круг до склада очередь не доходит.
+    for (let i = 0; i < 120; i++) world.spawn(Owner({ player: 1 }), Position)
+    const store = world.spawn(Owner({ player: 1 }), Position, Inventory({ items: { metal: 5 } }))
+    const host = testHost(sim, undefined, { players: { a: 1, b: 2 }, names: {} }, { budget: { ms: Infinity, rounds: 1 } })
+    const first = join(host, 'a').sim
+    const second = join(host, 'b').sim
+    const advance = () => {
+      host.advance(TICK)
+      first.advance(TICK)
+      second.advance(TICK)
+      expect(host.sending.deferred).toBeGreaterThan(0)
+    }
+    advance()
+    expect(first.world.has(store, Inventory)).toBe(true)
+    expect(second.world.has(store, Inventory)).toBe(false)
+    world.set(store, Owner, { player: 2 })
+    advance()
+    expect(first.world.has(store, Inventory)).toBe(false)
+    expect(second.world.has(store, Inventory)).toBe(true)
+
+    world.spawn(Player({ id: 1 }))
+    world.spawn(Player({ id: 2 }))
+    offerAlliance(sim, 1, 2)
+    offerAlliance(sim, 2, 1)
+    advance()
+    expect(first.world.get(store, Inventory)?.items.metal).toBe(5)
+    exitAlliance(sim, 1)
+    advance()
+    expect(first.world.has(store, Inventory)).toBe(false)
+    expect(second.world.has(store, Inventory)).toBe(true)
+  } finally { sim.destroy() }
 })
 
 test('после выхода из союза скрытое изменение и уничтожение сохраняют прежнее наблюдение для обеих вкладок', () => {

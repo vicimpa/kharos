@@ -2,7 +2,7 @@ import type { Entity } from '@kharos/engine/ecs'
 import { BUILDINGS } from '../base/buildings'
 import { Beam, Building, Drop, Inventory, Position, Site, Trade, Unit } from '../components'
 import type { Good } from './resources'
-import { amountOf, put, roomFor, take } from './storage'
+import { amountOf, receive, take } from './storage'
 import { approachTarget } from '../units/interaction'
 import type { GameView, Sim } from '../state'
 import { UNITS } from '../units/unitTypes'
@@ -77,6 +77,15 @@ export function reaches(sim: Sim, from: Entity, to: Entity) {
   return beam !== undefined && gapBetween(sim, from, to) <= sim.world.get(beam, Beam)!.radius
 }
 
+/** Для остановки достаточно любого направления обмена. Расстояние до здания у них общее. */
+export function reachesStop(sim: Sim, truck: Entity, stop: Entity) {
+  const gap = gapBetween(sim, truck, stop)
+  const giving = beamFor(sim, truck, stop)
+  if (giving !== undefined && gap <= sim.world.get(giving, Beam)!.radius) return true
+  const taking = beamFor(sim, stop, truck)
+  return taking !== undefined && gap <= sim.world.get(taking, Beam)!.radius
+}
+
 /**
  * Переносит лучом до amount ресурса со склада from на склад to, если луч дотягивается. Очереди нет: один луч
  * за тик может работать с любым числом складов, каждый получает до rate в секунду. Возвращает, сколько перенесено.
@@ -90,17 +99,16 @@ export function transfer(sim: Sim, from: Entity, to: Entity, resource: Good, amo
   if (gapBetween(sim, from, to) > beam.radius) return 0
   const source = world.get(from, Inventory)!
   const target = world.get(to, Inventory)!
-  const moved = Math.min(amount, beam.rate * time.step, amountOf(source, resource), roomFor(target, resource))
+  const moved = receive(target, resource, Math.min(amount, beam.rate * time.step), limit => take(source, resource, limit))
   if (moved <= 0) return 0
   const pulling = carrier === to
   if (!beam.links.some((link) => link.target === partner && link.pulling === pulling)) beam.links.push({ target: partner, pulling, resource })
-  put(target, resource, take(source, resource, moved))
   return moved
 }
 
 /** В начале тика лучи забывают, с кем работали в прошлом: клиент рисует только нынешние. */
 export function resetBeams(sim: Sim) {
-  for (const [, beam] of sim.world.query(Beam)) beam.links.length = 0
+  sim.world.batch([Beam], (_, beam) => { beam.links.length = 0 })
 }
 
 /** Подводит юнит на длину луча к зданию, дропу или другому юниту. */

@@ -6,7 +6,7 @@ import { Converting, Path, Position, Unit } from '../components'
 import { SEARCH_LIMIT, beyondWindow, findPath, searchCut, smoothPath } from './path'
 import type { GameView, Sim } from '../state'
 import { unitSpace } from './space'
-import { fastestOf, freeTilesNear, inBounds, isWalkable, roadInSight, terrainSpeed, vehicleReach, type TileSet } from './passability'
+import { fastestOf, freeTilesNear, inBounds, isWalkable, roadInSight, terrainSpeed, vehicleReach } from './passability'
 
 /**
  * Тайлы, занятые стоящими юнитами: путь прокладывается в обход них. Идущие юниты сюда не попадают —
@@ -15,7 +15,7 @@ import { fastestOf, freeTilesNear, inBounds, isWalkable, roadInSight, terrainSpe
  * тайл занят, если, встав в его центр, идущий задел бы стоящего. Так крупная машина не лезет в щель между соседями.
  * air — считать летающих, а не наземных: друг другу они не мешают. jammed — считать и застрявших в заторе.
  */
-function standingUnits(sim: Sim, ignore: ReadonlySet<Entity>, radius: number, air = false, jammed = false): TileSet {
+function standingUnits(sim: Sim, ignore: ReadonlySet<Entity>, radius: number, air = false, jammed = false) {
   return unitSpace(sim).standing(ignore, radius, air, jammed ? JAM_TRIES : Infinity)
 }
 
@@ -42,7 +42,7 @@ const STAND_RADIUS = 8
  * Ближайший к (x, y) тайл, где наземный юнит может стоять и где нет стоящих (taken), не дальше STAND_RADIUS колец;
  * среди равноудалённых — ближний к (fromX, fromY). undefined — такого нет.
  */
-function nearestStand(sim: Sim, x: number, y: number, fromX: number, fromY: number, foot: boolean, taken: TileSet) {
+function nearestStand(sim: Sim, x: number, y: number, fromX: number, fromY: number, foot: boolean, taken: ReturnType<typeof standingUnits>) {
   for (let ring = 1; ring <= STAND_RADIUS; ring++) {
     let best: { x: number; y: number } | undefined
     let bestOrder = Infinity
@@ -51,7 +51,7 @@ function nearestStand(sim: Sim, x: number, y: number, fromX: number, fromY: numb
         if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue
         const tileX = x + dx
         const tileY = y + dy
-        if (!isWalkable(sim, tileX, tileY, foot) || taken.has(tileKey(tileX, tileY))) continue
+        if (!isWalkable(sim, tileX, tileY, foot) || taken.hasTile(tileX, tileY)) continue
         const order = (dx * dx + dy * dy) * 1e6 + (tileX - fromX) ** 2 + (tileY - fromY) ** 2
         if (order >= bestOrder) continue
         best = { x: tileX, y: tileY }
@@ -81,7 +81,7 @@ export function orderMove(sim: Sim, entity: Entity, x: number, y: number, ignore
   // Застрявший в заторе объезжает таких же застрявших: сквозь них путь уже не вышел.
   const jam = tries >= JAM_TRIES
   const taken = standingUnits(sim, ignore ?? new Set([entity]), UNITS[type].radius, air, jam)
-  if (!near && taken.has(tileKey(x, y))) {
+  if (!near && taken.hasTile(x, y)) {
     const [freeX, freeY] = freeTilesNear(sim, x, y, 1, 1, taken, air, onFoot(type))
     if (freeX === undefined) return void world.remove(entity, Path)
     x = freeX
@@ -108,7 +108,7 @@ export function orderMove(sim: Sim, entity: Entity, x: number, y: number, ignore
   // Свой тайл проходим всегда: иначе юнит, вставший вплотную к соседу, не смог бы тронуться.
   const walkable = (tileX: number, tileY: number) => {
     if (tileX === fromX && tileY === fromY) return true
-    return isWalkable(sim, tileX, tileY, foot) && !taken.has(tileKey(tileX, tileY))
+    return isWalkable(sim, tileX, tileY, foot) && !taken.hasTile(tileX, tileY)
   }
   // Шаг по тайлу стоит столько, сколько по нему ехать: медленные пески и болота путь объезжает, если выходит быстрее.
   const slowness = (tileX: number, tileY: number) => 1 / terrainSpeed(sim, type, tileX, tileY)
@@ -151,41 +151,51 @@ export function orderMove(sim: Sim, entity: Entity, x: number, y: number, ignore
   else if (!jam) world.remove(entity, Path)
 }
 
+interface Formation {
+  units: Entity[]
+  radius: number
+  air: boolean
+  foot: boolean
+}
+
 /**
  * Отправляет группу к тайлу (x, y): каждому юниту достаётся свой тайл рядом с целью.
  * Летающие и наземные расходятся по местам порознь: друг другу они не мешают.
  */
 export function orderGroupMove(sim: Sim, all: Entity[], x: number, y: number) {
-  const ground: Entity[] = []
-  const flying: Entity[] = []
+  const ground: Formation = { units: [], radius: 0, air: false, foot: true }
+  const flying: Formation = { units: [], radius: 0, air: true, foot: false }
   for (const entity of all) {
-    const group = flies(sim.world.get(entity, Unit)!.type) ? flying : ground
-    group.push(entity)
+    const { type } = sim.world.get(entity, Unit)!
+    const group = flies(type) ? flying : ground
+    group.units.push(entity)
+    group.radius = Math.max(group.radius, UNITS[type].radius)
+    group.foot &&= onFoot(type)
   }
-  if (ground.length) aimGroup(sim, ground, x, y, false)
-  if (flying.length) aimGroup(sim, flying, x, y, true)
+  if (ground.units.length) aimGroup(sim, ground, x, y)
+  if (flying.units.length) aimGroup(sim, flying, x, y)
 }
 
 /** Проходимость и занятость мест считаются раз для всей группы одного слоя. */
-function aimGroup(sim: Sim, units: Entity[], x: number, y: number, air: boolean) {
-  let radius = 0
-  let foot = true
-  for (const entity of units) {
-    const { type } = sim.world.get(entity, Unit)!
-    radius = Math.max(radius, UNITS[type].radius)
-    foot &&= onFoot(type)
-  }
+function aimGroup(sim: Sim, group: Formation, x: number, y: number) {
+  const { units, radius, air, foot } = group
   const taken = standingUnits(sim, new Set(units), radius, air)
   const tiles = freeTilesNear(sim, x, y, units.length, 0, taken, air, foot)
   if (!tiles.length) return
   const { world } = sim
-  units.forEach((entity, i) => {
-    if (world.has(entity, Converting)) return
+  for (let i = 0; i < units.length; i++) {
+    const entity = units[i]
+    if (world.has(entity, Converting)) continue
     const at = Math.min(i * 2, tiles.length - 2)
     const x = tiles[at]
     const y = tiles[at + 1]
-    world.set(entity, Path, Path.create({ points: [x + 0.5, y + 0.5], goalX: x, goalY: y, direct: !air }))
-  })
+    const path = Path.create()
+    path.points.push(x + 0.5, y + 0.5)
+    path.goalX = x
+    path.goalY = y
+    path.direct = !air
+    world.set(entity, Path, path)
+  }
 }
 
 /** Рассылает юнитов по тайлам (x, y подряд), каждого в свой. Друг другу юниты group не препятствие. */

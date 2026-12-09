@@ -1,10 +1,47 @@
-import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
+import { DEFAULT_CONFIG, tileKey } from '@kharos/engine/terrain'
 import { expect, test } from 'bun:test'
 import type { Entity } from '@kharos/engine/ecs'
 import { createSim } from '@kharos/sim'
 import { canPlace, placeBuilding } from '@kharos/sim/base'
 import { Path, Position } from '@kharos/sim/components'
-import { orderGroupMove, spawnUnit } from '@kharos/sim/units'
+import { freeTilesNear, orderGroupMove, spawnUnit } from '@kharos/sim/units'
+
+test('поиск мест обходит края колец по строкам и останавливается на последнем нужном месте', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64 })
+  try {
+    const blocked = new Set([tileKey(-8, -10)])
+    // Первое кольцо без центра, затем верхняя строка и два края следующего кольца.
+    expect(freeTilesNear(sim, -8, -8, 14, 1, blocked, true)).toEqual([
+      -10, -10, -6, -10,
+      -10, -8, -6, -8,
+      -10, -6, -8, -6, -6, -6,
+      -12, -12, -10, -12, -8, -12, -6, -12, -4, -12,
+      -12, -10, -4, -10,
+    ])
+  } finally { sim.destroy() }
+})
+
+test('занятость цели учитывает выступающие за край ячейки корпуса по обеим осям', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 64 })
+  try {
+    const mover = spawnUnit(sim, 'tank', 1, -22, -22)
+    const blocker = spawnUnit(sim, 'tank', 2, 0, 0)
+    const aimsAtCenter = (x: number, y: number, dx: number, dy: number) => {
+      sim.world.set(blocker, Position, { x: x + 0.5 + dx, y: y + 0.5 + dy })
+      orderGroupMove(sim, [mover], x, y)
+      const path = sim.world.get(mover, Path)!
+      return path.goalX === x && path.goalY === y
+    }
+    // Сумма радиусов 1,4. В последнем случае по каждой оси близко, по диагонали уже нет.
+    for (const sign of [-1, 1]) {
+      const edge = sign < 0 ? -8 : 7
+      expect(aimsAtCenter(edge, edge, sign * 1.39, 0)).toBe(false)
+      expect(aimsAtCenter(edge, edge, 0, sign * 1.39)).toBe(false)
+      expect(aimsAtCenter(edge, edge, sign * 1.41, 0)).toBe(true)
+      expect(aimsAtCenter(edge, edge, sign, sign)).toBe(true)
+    }
+  } finally { sim.destroy() }
+})
 
 test('большая армия сразу трогается, каждый юнит — к своему месту, и доходит', () => {
   const sim = createSim({ generator: DEFAULT_CONFIG, size: 1024 })

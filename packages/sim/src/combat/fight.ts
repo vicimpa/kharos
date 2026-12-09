@@ -140,17 +140,23 @@ export function orderAttack(sim: Sim, player: number, units: Entity[], target: E
   return ordered
 }
 
+export type CombatPhase = 'targets' | 'shots' | 'gunners' | 'destruction'
+
 /**
  * Раз в тик: бой. Вооружённые юниты бьют врагов — чужих юнитов и здания. Свободный юнит сам стреляет в тех, до кого
  * достаёт с места; получив приказ атаковать или попав под огонь, гонится за целью. Стреляет он только стоя
  * и повернувшись к цели. Снаряды летят и бьют, долетев; прочность, упавшая до нуля, — гибель.
  */
-export function fight(sim: Sim) {
+export function fight(sim: Sim, measured?: (phase: CombatPhase) => void) {
   const targets = combatTargets(sim)
+  measured?.('targets')
   const shots = new WeaponFire(sim, targets)
   shots.advance()
+  measured?.('shots')
   withUnitSpace(sim, () => fireGunners(sim, targets, shots))
+  measured?.('gunners')
   resolveDestruction(sim, targets, shots.blasts)
+  measured?.('destruction')
 }
 
 function fireGunners(sim: Sim, targets: CombatTargets, shots: WeaponFire) {
@@ -185,14 +191,15 @@ function fireGunners(sim: Sim, targets: CombatTargets, shots: WeaponFire) {
 
   // Стрелки. Список собирается заранее: дальше мир и обходится заново, и меняется.
   const shooters: Row<[typeof Armed]>[] = []
-  for (const [entity, armed] of world.query(Armed)) shooters.push([entity, armed])
+  world.batch([Armed], (entity, armed) => { shooters.push([entity, armed]) })
   const slotOf = attackPositions(sim, shooters, targets)
 
-  /** Гонится ли носитель или одна из его турелей за целью: тогда его путь проложил бой, а не игрок. */
-  const inChase = (carrier: Entity) => [carrier, ...turretsOf(sim, carrier)].some((gunner) => {
+  const chasingTarget = (gunner: Entity) => {
     const armed = world.get(gunner, Armed)
     return !!armed && armed.chase && armed.target !== NONE
-  })
+  }
+  /** Путь погони достаточно найти у самого носителя или у одной из его турелей. */
+  const inChase = (carrier: Entity) => chasingTarget(carrier) || turretsOf(sim, carrier).some(chasingTarget)
 
   let searches = 0
   /** Носители, которым в этот тик уже проложен путь к цели. */
@@ -203,6 +210,9 @@ function fireGunners(sim: Sim, targets: CombatTargets, shots: WeaponFire) {
   for (let index = 0; index < shooters.length; index++) {
     const [entity, armed] = shooters[(first + index) % shooters.length]
     if (armed.cooldown > 0) armed.cooldown--
+    // У свободного стрелка между осмотрами меняется только таймер. Место в обходе сохраняем для очереди погонь.
+    const scanning = onTurn(time, entity, SCAN_TICKS)
+    if (!scanning && armed.target === NONE && !armed.chase && !armed.ordered) continue
     // Турель стреляет с носителя: её место — своё, а чей выстрел и кому отвечать огнём — носителя.
     const carrier = carrierOf(sim, entity)
     const mounted = carrier !== entity
@@ -212,9 +222,9 @@ function fireGunners(sim: Sim, targets: CombatTargets, shots: WeaponFire) {
     const weaponType = weaponOf(sim, entity)
     if (!body || !position || !turner || !weaponType || world.has(carrier, Converting) || world.has(carrier, Site) || world.has(carrier, Off)) continue
     const weapon: WeaponSpec = WEAPONS[weaponType]
-    const range = weapon.range + (world.has(carrier, Building) ? TOWER_RANGE : 0)
+    const range = weapon.range + (body.armor === 'building' ? TOWER_RANGE : 0)
 
-    let target = marks.get(armed.target as Entity)
+    let target = armed.target === NONE ? undefined : marks.get(armed.target as Entity)
     if (target && !canHit(weapon, body.player, target)) target = undefined
     // Маршрут до последней виденной позиции остаётся. Новые координаты цели в тумане в погоню не попадут.
     if (target && (!armed.ordered || armed.visibleOnly) && !sim.vision.seesEntity(body.player, target.entity)) target = undefined
@@ -236,8 +246,8 @@ function fireGunners(sim: Sim, targets: CombatTargets, shots: WeaponFire) {
     const patrolling = !!tactics?.patrol.length || (stance === 'aggressive' && !!tactics?.away)
     // Агрессивный высматривает на всю дальность обзора и гонится за найденным. Турель носителя, едущего по приказу
     // игрока, — только на выстрел: стреляет на ходу, но носитель за врагом не уводит.
-    const led = moving && !patrolling && !inChase(carrier)
-    const lookout = stance === 'aggressive' && unitCarrier && !led ? Math.max(range, unitSight(unitCarrier.type)) : range
+    const lookout = scanning && stance === 'aggressive' && unitCarrier && (!moving || patrolling || inChase(carrier))
+      ? Math.max(range, unitSight(unitCarrier.type)) : range
     /**
      * Ближайший враг в пределах обзора: сперва те, кто стрелку опасен, потом юниты, потом здания. dangerous —
      * только опасные.
@@ -259,7 +269,7 @@ function fireGunners(sim: Sim, targets: CombatTargets, shots: WeaponFire) {
       return found
     }
     // Занятый целью, которую выбрал сам и которая ему не опасна, бросает её ради того, кто опасен.
-    if (target && !armed.ordered && stance !== 'passive' && onTurn(time, entity, SCAN_TICKS) && !threatens(target, body.air)) {
+    if (target && !armed.ordered && stance !== 'passive' && scanning && !threatens(target, body.air)) {
       const danger = look(true)
       if (danger) {
         target = danger
@@ -277,7 +287,7 @@ function fireGunners(sim: Sim, targets: CombatTargets, shots: WeaponFire) {
       armed.ordered = false
       // Свободный юнит высматривает врага в пределах выстрела: сперва юнитов, потом здания. Идущий по приказу не
       // высматривает, патрульный — высматривает. Кому велено не стрелять — не высматривает вовсе.
-      if (stance === 'passive' || (moving && !mounted && !patrolling) || !onTurn(time, entity, SCAN_TICKS)) continue
+      if (stance === 'passive' || (moving && !mounted && !patrolling) || !scanning) continue
       // В походе и по дороге назад агрессивный отвлекается только на тех, кто ему опасен: безобидное приказу идти
       // не помеха — иначе от чужих построек его было бы не увести.
       target = look(moving && !tactics?.patrol.length && !!tactics?.away)

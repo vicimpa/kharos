@@ -81,6 +81,8 @@ export interface Sim extends GameView {
   /** События последнего advance, по порядку. Следующий advance начинает список заново. */
   readonly events: SimEvent[]
   save(): SimSave
+  /** Для записи в файл мир уже переведён в JSON. */
+  saveForFile(): SimSave<string>
   destroy(): void
 }
 

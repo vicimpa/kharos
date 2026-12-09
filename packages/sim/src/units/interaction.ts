@@ -6,10 +6,10 @@ import { ownerOf, rectDistance } from '../common'
 import { Converting, Path, Position, Unit } from '../components'
 import { findPathToArea, smoothPath } from './path'
 import type { Sim } from '../state'
-import { unitSpace } from './space'
+import { indexedSpace, unitSpace } from './space'
 import { JAM_TRIES } from './destination'
 import { UNITS, flies, onFoot } from './unitTypes'
-import { canStand, fastestOf, roadInSight, terrainSpeed, vehicleReach, type TileSet } from './passability'
+import { canStand, fastestOf, roadInSight, terrainSpeed, vehicleReach } from './passability'
 
 interface Target {
   x: number
@@ -23,6 +23,47 @@ const MARGIN = 0.5
 const YIELD_DISTANCE = 6
 /** Заливка меньшего размера означает, что тайл в замкнутом кармане. */
 export const POCKET_TILES = 48
+
+// Для следующей машины у той же остановки подходят только тайлы, не зависящие от места старта.
+// Индекс юнитов живёт один проход. Занятость и путь проверяются заново для каждой машины.
+const openAreas = new WeakMap<ReturnType<typeof unitSpace>, ReturnType<typeof approachArea>>()
+
+function approachArea(sim: Sim, target: Target, span: number, air: boolean, foot: boolean, from: number, claimed?: Set<number>) {
+  const { x, y, width, height } = target
+  const goals = new Set<number>()
+  for (let ty = Math.ceil(y - span - 0.5); ty <= Math.floor(y + height + span - 0.5); ty++) {
+    for (let tx = Math.ceil(x - span - 0.5); tx <= Math.floor(x + width + span - 0.5); tx++) {
+      const distance = rectDistance(x, y, width, height, tx + 0.5, ty + 0.5)
+      const key = tileKey(tx, ty)
+      if (distance > span || (width > 0 && distance === 0) || claimed?.has(key) || !canStand(sim, air, tx, ty, foot) || siteAt(sim, tx, ty) !== undefined) continue
+      goals.add(key)
+    }
+  }
+  // Закрытый карман у здания можно обнаружить короткой заливкой, не обыскивая всю карту со стороны юнита.
+  let open = false
+  if (!air) {
+    const initial = goals.size
+    for (const key of goals) {
+      const { x, y } = keyTile(key)
+      const pocket = vehicleReach(sim, x, y, POCKET_TILES, foot)
+      if (pocket.size >= POCKET_TILES) {
+        open = goals.size === initial
+        break
+      }
+      if (pocket.has(from)) break
+      for (const tile of pocket) goals.delete(tile)
+    }
+  }
+  const area = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity }
+  for (const key of goals) {
+    const { x, y } = keyTile(key)
+    area.left = Math.min(area.left, x)
+    area.top = Math.min(area.top, y)
+    area.right = Math.max(area.right, x)
+    area.bottom = Math.max(area.bottom, y)
+  }
+  return { x, y, width, height, span, foot, goals, area, open }
+}
 
 /** Подводит юнита к любой свободной точке, откуда он достаёт до цели. Радиус включает вылет от центра юнита. */
 export function approachTarget(sim: Sim, entity: Entity, target: Target, radius: number, claimed?: Set<number>) {
@@ -38,43 +79,28 @@ export function approachTarget(sim: Sim, entity: Entity, target: Target, radius:
   const foot = onFoot(unit.type)
   const size = UNITS[unit.type].radius
   const stand = (tx: number, ty: number) => canStand(sim, air, tx, ty, foot)
-  const goals = new Set<number>()
-  for (let ty = Math.ceil(y - span - 0.5); ty <= Math.floor(y + height + span - 0.5); ty++) {
-    for (let tx = Math.ceil(x - span - 0.5); tx <= Math.floor(x + width + span - 0.5); tx++) {
-      const distance = rectDistance(x, y, width, height, tx + 0.5, ty + 0.5)
-      const key = tileKey(tx, ty)
-      if (distance > span || (width > 0 && distance === 0) || claimed?.has(key) || !stand(tx, ty) || siteAt(sim, tx, ty) !== undefined) continue
-      goals.add(key)
-    }
-  }
-  // Закрытый карман у здания можно обнаружить короткой заливкой, не обыскивая всю карту со стороны юнита.
-  if (!air) {
-    const from = tileKey(fromX, fromY)
-    for (const key of goals) {
-      const { x, y } = keyTile(key)
-      const pocket = vehicleReach(sim, x, y, POCKET_TILES, foot)
-      if (pocket.size >= POCKET_TILES || pocket.has(from)) break
-      for (const tile of pocket) goals.delete(tile)
-    }
-  }
+  const index = indexedSpace(sim)
+  const last = index && !air && !claimed ? openAreas.get(index) : undefined
+  const region = last && last.x === x && last.y === y && last.width === width && last.height === height && last.span === span && last.foot === foot
+    ? last
+    : approachArea(sim, target, span, air, foot, tileKey(fromX, fromY), claimed)
+  const { goals, area } = region
   if (!goals.size) {
     world.remove(entity, Path)
     return false
   }
 
+  const space = index ?? unitSpace(sim)
+  if (region !== last && region.open && !claimed) openAreas.set(space, region)
   const fastest = fastestOf(unit.type) > 1 && roadInSight(sim, entity) ? 1 / fastestOf(unit.type) : 1
   const slowness = (tx: number, ty: number) => 1 / terrainSpeed(sim, unit.type, tx, ty)
-  const area = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity }
-  for (const key of goals) {
-    const { x, y } = keyTile(key)
-    area.left = Math.min(area.left, x)
-    area.top = Math.min(area.top, y)
-    area.right = Math.max(area.right, x)
-    area.bottom = Math.max(area.bottom, y)
-  }
   const ignore = new Set([entity])
-  const plan = (taken: TileSet) => {
-    const reached = (tx: number, ty: number) => goals.has(tileKey(tx, ty)) && !taken.has(tileKey(tx, ty))
+  const plan = (taken: ReturnType<typeof space.standing>) => {
+    const reached = (tx: number, ty: number) => {
+      if (tx < area.left || tx > area.right || ty < area.top || ty > area.bottom) return false
+      const key = tileKey(tx, ty)
+      return goals.has(key) && !taken.hasTile(tx, ty)
+    }
     let tx = fromX
     let ty = fromY
     let points: number[]
@@ -93,7 +119,7 @@ export function approachTarget(sim: Sim, entity: Entity, target: Target, radius:
       if (best === Infinity) return false
       points = [tx + 0.5, ty + 0.5]
     } else {
-      const walkable = (x: number, y: number) => (x === fromX && y === fromY) || (stand(x, y) && !taken.has(tileKey(x, y)))
+      const walkable = (x: number, y: number) => (x === fromX && y === fromY) || (stand(x, y) && !taken.hasTile(x, y))
       const path = findPathToArea(walkable, fromX, fromY, area, reached, slowness, fastest)
       if (!path) return false
       const { tiles } = path
@@ -107,7 +133,6 @@ export function approachTarget(sim: Sim, entity: Entity, target: Target, radius:
     return true
   }
 
-  const space = unitSpace(sim)
   const planAround = () => plan(space.standing(ignore, size, air, JAM_TRIES))
   if (planAround()) return true
   // Соседи у здания могут уступить проезд. Чужих стоящих и разворачивающиеся MCV по-прежнему объезжаем.

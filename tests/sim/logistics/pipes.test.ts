@@ -4,7 +4,7 @@ import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
 import { type Sim, createSim } from '@kharos/sim'
 import { BUILDINGS, freeCredits, placeBuilding, refundOf, siteAt } from '@kharos/sim/base'
 import { Assembly, Batch, Building, Builds, Hauler, Inventory, Orders, Site, Trade } from '@kharos/sim/components'
-import { type Zone, addCredits, amountOf, networkOf, powerSupply, put } from '@kharos/sim/economy'
+import { type Zone, addCredits, amountOf, gridOf, networkOf, powerSupply, put } from '@kharos/sim/economy'
 import { BATCH, pipeFlow, pipeStroke, pipeSwap, wellPartners } from '@kharos/sim/logistics'
 import { apply } from '@kharos/sim/orders'
 import { spawnUnit } from '@kharos/sim/units'
@@ -90,6 +90,29 @@ test('энергия идёт по зоне: рядом — и без трубы
   expect(powerSupply(sim).get(far)).toBeGreaterThan(0)
 })
 
+test('энергосеть доходит до угла на радиусе и распадается при удалении промежуточного здания', () => {
+  const sim = createSim(options)
+  try {
+    const { world } = sim
+    // У всех основание 2×2. От центра генератора до ближнего угла первого радара 3 и 4 тайла по осям.
+    const generator = placeBuilding(world, 'generator', -8, -8, 1)
+    const corner = placeBuilding(world, 'radar', -4, -3, 1)
+    const end = placeBuilding(world, 'radar', 2, -3, 1)
+    const outside = placeBuilding(world, 'radar', -12, -2, 1)
+    const foreign = placeBuilding(world, 'generator', -5, -8, 2)
+    const grid = gridOf(sim, generator)!
+    expect(grid.buildings).toEqual([generator, corner, end])
+    expect(networkOf(sim, generator)).not.toBe(networkOf(sim, corner))
+    expect(gridOf(sim, foreign)).not.toBe(grid)
+    expect(powerSupply(sim).get(outside)).toBe(0)
+    expect(powerSupply(sim).get(end)).toBe(1)
+    world.destroy(corner)
+    expect(gridOf(sim, corner)).toBeUndefined()
+    expect(gridOf(sim, end)).not.toBe(gridOf(sim, generator))
+    expect(powerSupply(sim).get(end)).toBe(0)
+  } finally { sim.destroy() }
+})
+
 test('колодцы связываются подземным отрезком по прямой', () => {
   const sim = createSim(options)
   const { x, y } = rock(sim.land, 16, 4)
@@ -128,6 +151,102 @@ test('пачка идёт тайл за тик и приходит на скла
   const next = []
   for (const [, item] of sim.world.query(Batch)) next.push({ ...item })
   expect(next.some((item) => item.sent > batch.sent && item.to === plant)).toBe(true)
+})
+
+test('пачка и обратный вывоз проходят одни и те же повороты в противоположном порядке', () => {
+  const sim = createSim(options, { systems: list => list.filter(([name]) => name === 'pipeFlow') })
+  try {
+    const { world } = sim
+    const yard = placeBuilding(world, 'metalYard', -1, -2, 1)
+    const station = placeBuilding(world, 'requestStation', 6, 5, 1)
+    for (const y of [0, 1]) placeBuilding(world, 'pipe', 0, y, 1)
+    const row = lay(sim, 0, 2, 7)
+    placeBuilding(world, 'pipe', 6, 3, 1)
+    const end = placeBuilding(world, 'pipe', 6, 4, 1)
+    // У склада первый отрезок прямой, у станции последний шаг к центру идёт по диагонали.
+    const path = [yard, row[0], row[6], end, station]
+    put(world.get(yard, Inventory)!, 'metal', BATCH)
+    const want = (amount: number) => apply(sim, 1, { type: 'want', buildings: [station], resource: 'metal', amount })
+    expect(want(BATCH)).toBe(true)
+    ticks(sim, 1)
+    const batches = () => [...world.query(Batch)].map(([, batch]) => batch)
+    const [sent] = batches()
+    expect(sent).toMatchObject({ from: yard, to: station, path, push: false, amount: BATCH })
+    ticks(sim, sent.arrive - sent.sent)
+    expect(amountOf(world.get(station, Inventory)!, 'metal')).toBe(BATCH)
+    expect(want(0)).toBe(true)
+    ticks(sim, 1)
+    expect(batches()).toMatchObject([{ from: station, to: yard, path: [...path].reverse(), push: true, amount: BATCH }])
+    expect(sent.path).toEqual(path)
+  } finally { sim.destroy() }
+})
+
+test('при равной длине труб выбирается первый доступный склад сети с учётом свежего резерва', () => {
+  const sim = createSim(options)
+  try {
+    const { world } = sim
+    const right = placeBuilding(world, 'metalYard', 7, 0, 1)
+    const left = placeBuilding(world, 'metalYard', -8, 0, 1)
+    const station = placeBuilding(world, 'requestStation', 0, 0, 1)
+    lay(sim, -6, 2, 14)
+    for (const yard of [left, right]) put(world.get(yard, Inventory)!, 'metal', 2 * BATCH)
+    expect(apply(sim, 1, { type: 'want', buildings: [station], resource: 'metal', amount: 2 * BATCH })).toBe(true)
+    const zone = networkOf(sim, station)
+    ticks(sim, 1)
+    const [[, first]] = world.query(Batch)
+    expect(first.from).toBe(right)
+    expect(apply(sim, 1, { type: 'reserve', buildings: [right], amount: BATCH })).toBe(true)
+    ticks(sim, first.arrive - first.sent + 1)
+    const [[, second]] = world.query(Batch)
+    expect(networkOf(sim, station)).toBe(zone)
+    expect(second.from).toBe(left)
+    expect(second.arrive - second.sent).toBe(first.arrive - first.sent)
+    expect(amountOf(world.get(right, Inventory)!, 'metal')).toBe(BATCH)
+  } finally { sim.destroy() }
+})
+
+test('в той же сети выключенный цех начинает отдавать сырьё своего рецепта', () => {
+  const sim = createSim(options)
+  try {
+    const { world } = sim
+    const plant = placeBuilding(world, 'blockPlant', -6, 0, 1)
+    const station = placeBuilding(world, 'requestStation', 0, 0, 1)
+    lay(sim, -5, 2, 6)
+    put(world.get(plant, Inventory)!, 'metal', 4)
+    expect(apply(sim, 1, { type: 'want', buildings: [station], resource: 'metal', amount: 3 })).toBe(true)
+    const assembly = world.get(plant, Assembly)!
+    assembly.on = true
+    pipeFlow(sim)
+    expect(world.count(Batch)).toBe(0)
+    assembly.on = false
+    pipeFlow(sim)
+    expect([...world.query(Batch)].map(([, batch]) => batch)).toMatchObject([
+      { from: plant, to: station, resource: 'metal', amount: 3 },
+    ])
+  } finally { sim.destroy() }
+})
+
+test('равные заявки цехов после смены состава делят последнюю пачку в порядке обхода цехов', () => {
+  const sim = createSim(options)
+  try {
+    const { world } = sim
+    const yard = placeBuilding(world, 'metalYard', 0, 0, 1)
+    const near = placeBuilding(world, 'blockPlant', 5, 0, 1)
+    const far = placeBuilding(world, 'blockPlant', 10, 0, 1)
+    lay(sim, 1, 2, 10)
+    for (const plant of [near, far]) world.get(plant, Assembly)!.on = true
+    pipeFlow(sim)
+    expect(world.count(Batch)).toBe(0)
+    // У складов прежний порядок, у цехов дальний теперь первый.
+    world.remove(near, Assembly)
+    world.add(near, Assembly({ on: true, recipe: 'blocks' }))
+    put(world.get(yard, Inventory)!, 'metal', BATCH)
+    pipeFlow(sim)
+    expect([...world.query(Batch)].map(([, batch]) => batch)).toMatchObject([
+      { from: yard, to: far, resource: 'metal', amount: BATCH },
+    ])
+    expect(amountOf(world.get(yard, Inventory)!, 'metal')).toBe(0)
+  } finally { sim.destroy() }
 })
 
 test('труба отправляет только груз, оставшийся после резерва ручного рейса', () => {

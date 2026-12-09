@@ -2,10 +2,10 @@ import { expect, test } from 'bun:test'
 import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
 import { createSim } from '@kharos/sim'
 import { placeBuilding } from '@kharos/sim/base'
-import { Beam, Hauler, Inventory, Path } from '@kharos/sim/components'
+import { Beam, Hauler, Inventory, Path, Position } from '@kharos/sim/components'
 import { amountOf, approach, beamFor } from '@kharos/sim/economy'
 import { seekBeam } from '@kharos/sim/logistics'
-import { SEARCH_LIMIT, searchedTiles, spawnUnit } from '@kharos/sim/units'
+import { SEARCH_LIMIT, searchCut, searchedTiles, spawnUnit, withSearchQuota } from '@kharos/sim/units'
 
 test('из двух подходящих лучей работает дальний, при равном радиусе — луч отправителя', () => {
   const sim = createSim({ generator: DEFAULT_CONFIG, size: 32 })
@@ -21,7 +21,63 @@ test('из двух подходящих лучей работает дальн�
   expect(beamFor(sim, from, to)).toBeUndefined()
 })
 
-test('грузовик едет к зданию дальше окна поиска пути: путь до края окна, остальное — на ходу', () => {
+test('дальние рейсы в обе стороны получают участок пути после короткого поиска в том же тике', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 1024 })
+  try {
+    const { world } = sim
+    const before = searchedTiles()
+    for (const [from, to, y] of [[0, 10, 0], [-400, 400, -20], [400, -400, 20]]) {
+      const building = placeBuilding(world, 'metalYard', to, y, 1)
+      const truck = spawnUnit(sim, 'truck', 1, from, y)
+      seekBeam(sim, truck, building, beamFor(sim, truck, building))
+      const path = world.get(truck, Path)
+      expect(path?.interaction).toBe(true)
+      expect(Math.abs(path!.goalX - to)).toBeLessThan(6)
+      const end = path!.points.at(-2)!
+      expect(Math.abs(end - to)).toBeLessThan(Math.abs(from - to))
+      if (from) expect(Math.abs(end - to)).toBeGreaterThan(500)
+      expect(world.get(truck, Hauler)!.misses).toBe(0)
+    }
+    expect(searchedTiles() - before).toBeLessThan(SEARCH_LIMIT)
+  } finally { sim.destroy() }
+})
+
+test('если в окно попадает только край подъезда, грузовик едет сразу к нему с обеих сторон', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 1024, rules: { vehicleSand: 0 } })
+  try {
+    const { world } = sim
+    // У склада шириной три тайла первая доступная точка с каждой стороны попадает ровно на край окна.
+    for (const [x, y, end] of [[257, 10, 255], [-260, -10, -256]]) {
+      const building = placeBuilding(world, 'metalYard', x, y, 1)
+      const truck = spawnUnit(sim, 'truck', 1, 0, y)
+      expect(approach(sim, truck, building, 2)).toBe(true)
+      const path = world.get(truck, Path)!
+      expect(path.goalX).toBe(end)
+      expect(path.points.at(-2)).toBe(end + 0.5)
+    }
+  } finally { sim.destroy() }
+})
+
+test('дальний рейс ждёт при обрыве поиска и объезжает преграду после восстановления нормы', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 1024 })
+  try {
+    const { world } = sim
+    const building = placeBuilding(world, 'metalYard', 400, 0, 1)
+    const truck = spawnUnit(sim, 'truck', 1, 0, 0)
+    for (let y = -5; y <= 5; y++) placeBuilding(world, 'pipe', 8, y, 1)
+    const start = { ...world.get(truck, Position)! }
+    expect(withSearchQuota(4, () => approach(sim, truck, building, 2))).toBe(false)
+    expect(searchCut()).toBe(true)
+    expect(world.has(truck, Path)).toBe(false)
+    expect(world.get(truck, Position)).toEqual(start)
+    expect(approach(sim, truck, building, 2)).toBe(true)
+    const path = world.get(truck, Path)!
+    expect(path.points.some((v, i) => i % 2 === 1 && (v < -5 || v > 6))).toBe(true)
+    expect(path.points.at(-2)!).toBeGreaterThan(8)
+  } finally { sim.destroy() }
+})
+
+test('грузовик едет к зданию дальше окна поиска пути и доставляет груз за несколько участков', () => {
   const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 1024 })
   const building = placeBuilding(sim.world, 'metalYard', 200, 0, 1)
   const truck = spawnUnit(sim, 'truck', 1, -150, 0)
@@ -29,6 +85,52 @@ test('грузовик едет к зданию дальше окна поиск
   sim.send(1, { type: 'carry', units: [truck], from: -1, to: building, resource: 'metal', amount: 5 })
   for (let tick = 0; tick < 3600 && amountOf(sim.world.get(building, Inventory)!, 'metal') < 5; tick++) sim.advance(sim.time.step)
   expect(amountOf(sim.world.get(building, Inventory)!, 'metal')).toBeCloseTo(5)
+})
+
+test('грузовик объезжает занятое место у склада и возвращается к нему после освобождения', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 128 })
+  try {
+    const { world } = sim
+    const building = placeBuilding(world, 'metalYard', 9, -8, 1)
+    const truck = spawnUnit(sim, 'truck', 1, -24, -8)
+    const destination = () => {
+      expect(approach(sim, truck, building, 2)).toBe(true)
+      const { goalX, goalY } = world.get(truck, Path)!
+      return [goalX, goalY]
+    }
+    const first = destination()
+    const blocker = spawnUnit(sim, 'tank', 2, first[0], first[1])
+    expect(destination()).not.toEqual(first)
+    world.destroy(blocker)
+    expect(destination()).toEqual(first)
+  } finally { sim.destroy() }
+})
+
+// В первом случае сосед стоит в самой точке подъезда. В остальных его центр в ячейке слева,
+// но корпус перекрывает точку справа от границы полосы.
+test.each([[-8, 0], [-256, 0.6], [0, 0.6], [256, 0.6]])('у границы x = %i грузовики учитывают занятость каждый на своей высоте', (x, offset) => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 1024 })
+  try {
+    const { world } = sim
+    const building = placeBuilding(world, 'metalYard', x + 2, -8, 1)
+    const ground = spawnUnit(sim, 'truck', 1, x - 16, -8)
+    const air = spawnUnit(sim, 'airTruck', 1, x - 16, -8)
+    const goal = (truck: typeof ground) => {
+      expect(approach(sim, truck, building, 2)).toBe(true)
+      const { goalX, goalY } = world.get(truck, Path)!
+      return [goalX, goalY]
+    }
+    const spot = goal(ground)
+    expect(spot).toEqual([x, -8])
+    expect(goal(air)).toEqual(spot)
+    const blocker = spawnUnit(sim, 'tank', 2, x - offset, -8)
+    expect(goal(ground)).not.toEqual(spot)
+    expect(goal(air)).toEqual(spot)
+    world.destroy(blocker)
+    spawnUnit(sim, 'drone', 2, x - offset, -8)
+    expect(goal(ground)).toEqual(spot)
+    expect(goal(air)).not.toEqual(spot)
+  } finally { sim.destroy() }
 })
 
 test('места в замкнутом кармане между зданиями грузовик не пробует: подъезжает с открытой стороны', () => {

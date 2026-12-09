@@ -7,7 +7,7 @@ import type { Sim } from '../state'
 import { UnitGrid } from './grid'
 import { withUnitSpace } from './space'
 import { JAM_TRIES, orderMove } from './destination'
-import { UNITS, flies, onFoot } from './unitTypes'
+import { UNITS } from './unitTypes'
 import { canStand, fastestOf, roadInSight, terrainSpeed } from './passability'
 
 /**
@@ -68,14 +68,39 @@ const ROAD_LOOK_TICKS = 20
 const SENSE = 2.5
 /** Сторона ячейки сетки, по которой ищутся соседи, в тайлах. Чем мельче, тем меньше в толпе лишних проверок. */
 const CELL = 2
-/** На сколько тайлов тело могло сдвинуться за тик от места, по которому строилась сетка: ходом и расталкиванием. */
+/** Максимальная поправка к окну поиска на ход и расталкивание за один тик. */
 const DRIFT = 1
+/** Запас на округление при пересчёте расстояния в номера ячеек. */
+const CELL_EPSILON = 1e-6
 /** Юниты крупнее этого радиуса — редкость: в сетку они не кладутся, их проверяет каждый. */
 const LARGE = 0.9
+
+export type MovementPhase = 'grid' | 'steer' | 'contacts' | 'arrivals' | 'routes'
+
+/** На последнем этапе известна работа за весь тик. Одну пару могут растолкнуть несколько раз. */
+export interface MovementWork {
+  movers: number
+  overlaps: number
+  replans: number
+}
+
+/** Размер очереди на начало одного прохода и число пересечений в нём. */
+export interface ContactPass {
+  bodies: number
+  overlaps: number
+}
+
+export type MeasureMovement = (phase: MovementPhase, work?: MovementWork, pass?: ContactPass) => void
+
+type UnitPath = DataOf<[typeof Path]>[0]
+
+/** Номера юнитов с путём могут быть далеко друг от друга после долгой партии. */
+const PAGE_SIZE = 256
 
 interface Body {
   entity: Entity
   position: { x: number; y: number }
+  unit: { prevX: number; prevY: number }
   radius: number
   /** Масса для расталкивания: крупный сдвигает мелкого сильнее, чем тот его. */
   mass: number
@@ -86,11 +111,37 @@ interface Body {
   air: boolean
   /** Пехота: ей можно к подножию обрыва, см. isWalkable. */
   foot: boolean
-  /** Едет куда-то: стоящего своего едущий сдвигает с дороги. */
-  moving: boolean
+  /** Путь на начало тика. Стоящего своего едущий сдвигает с дороги. */
+  path?: UnitPath
+  /** Пришлось остановиться или скользить вдоль препятствия. */
+  blocked: boolean
   /** Разворачивается в здание: с места его не сдвинуть. */
   rooted: boolean
+  /** Уже в очереди расталкивания. */
+  queued: boolean
+  /** Последний проверенный свободный тайл в этом проходе. */
+  openX: number
+  openY: number
   owner: number
+}
+
+const inReach = (self: Body, other: Body, dx: number, dy: number, reach: number) => {
+  const range = self.radius + other.radius + reach
+  return dx * dx + dy * dy < range * range
+}
+
+/** Список соседей фиксируем до первого толчка. Координаты каждого читаем заново при расталкивании. */
+function gatherInto(self: Body, reach: number, neighbours: Body[], count: number, cells: readonly (readonly Body[])[]) {
+  neighbours.length = 0
+  const { x, y } = self.position
+  for (let i = 0; i < count; i++) {
+    const cell = cells[i]
+    for (let j = 0; j < cell.length; j++) {
+      const other = cell[j]
+      if (other === self) continue
+      if (inReach(self, other, other.position.x - x, other.position.y - y, reach)) neighbours.push(other)
+    }
+  }
 }
 
 /**
@@ -100,51 +151,78 @@ interface Body {
  * а скользит вдоль неё. Зашедших друг в друга после хода расталкивает: едущий сдвигает стоящего своего, тяжёлый —
  * лёгкого; стоящего чужого не сдвинуть. Летающие летят по прямой над всем и мешают только друг другу.
  */
-export function moveUnits(sim: Sim, time: Time) {
+export function moveUnits(sim: Sim, time: Time, measured?: MeasureMovement) {
   const { world } = sim
-  const grid = new UnitGrid<Body>(CELL)
-  const large: Body[] = []
-  const bodies = new Map<Entity, Body>()
+  // Соседи с другого слоя не участвуют ни в объезде, ни в толчках, ни в проверке занятой цели.
+  const layer = () => ({ grid: new UnitGrid<Body>(CELL), large: [] as Body[] })
+  const ground = layer()
+  const sky = layer()
+  let extent = 0
+  // Заполняем только страницы едущих. Деление сохраняет старшие биты номера из сохранения.
+  const moving: Body[][] = []
+  const movingBody = (entity: Entity) => {
+    const page = Math.floor(entity / PAGE_SIZE)
+    return moving[page][entity - page * PAGE_SIZE]
+  }
   // Клиент рисует юнит между прошлым и нынешним положением, поэтому прошлое запоминается у всех, даже у стоящих.
   world.batch([Position, Unit], (entity, position, unit) => {
-    const { radius, speed } = UNITS[unit.type]
+    const { radius, speed, kind } = UNITS[unit.type]
     // Скорость за прошлый тик — по тому, где юнит был тогда. Телепорт (выселение из-под здания) скоростью не считается.
     let vx = (position.x - unit.prevX) / time.step
     let vy = (position.y - unit.prevY) / time.step
-    if (Math.hypot(vx, vy) > speed * 1.5) vx = vy = 0
+    // Если обе проекции не превышают speed, длина вектора не больше √2 × speed.
+    if ((Math.abs(vx) > speed || Math.abs(vy) > speed) && Math.hypot(vx, vy) > speed * 1.5) vx = vy = 0
     unit.prevX = position.x
     unit.prevY = position.y
     unit.prevFacing = unit.facing
     const body: Body = {
-      entity, position, radius, mass: radius * radius, vx, vy, air: flies(unit.type), foot: onFoot(unit.type),
-      moving: world.has(entity, Path), rooted: world.has(entity, Converting), owner: ownerOf(sim, entity),
+      entity, position, unit, radius, mass: radius * radius, vx, vy, air: kind === 'air', foot: kind === 'infantry',
+      path: world.get(entity, Path), blocked: false, rooted: world.has(entity, Converting), owner: ownerOf(sim, entity),
+      queued: false, openX: NaN, openY: NaN,
     }
-    bodies.set(entity, body)
+    if (body.path) {
+      const page = Math.floor(entity / PAGE_SIZE)
+      const bodies = moving[page] ??= []
+      bodies[entity - page * PAGE_SIZE] = body
+    }
+    const { grid, large } = body.air ? sky : ground
     if (radius > LARGE) {
       large.push(body)
       return
     }
     // Сетка строится по местам на начало тика; за тик юнит сдвигается куда меньше, чем на ячейку.
+    extent = Math.max(extent, radius)
     grid.add(position.x, position.y, body)
   })
 
-  /** Соседи тела, чьи края ближе reach тайлов к его краю. Массив один на все поиски — обходить его сразу. */
+  // Сетка хранит центры на начало тика. По каждой оси край любого тела отстоит от своего центра
+  // в сетке не дальше extent. Учитываем и движение по пути, и каждый толчок.
+  const shift = (body: Body, x: number, y: number) => {
+    if (body.radius <= LARGE) {
+      const unit = body.unit
+      extent = Math.max(extent, body.radius + Math.max(Math.abs(x - unit.prevX), Math.abs(y - unit.prevY)))
+    }
+    body.position.x = x
+    body.position.y = y
+  }
+
+  measured?.('grid')
+
+  const cells: (readonly Body[])[] = []
+  const nearbyCells = (self: Body, reach: number) => {
+    const { x, y } = self.position
+    // Учитываем смещение от начальных мест. Крупные корпуса всегда идут после обычных.
+    const far = Math.min(self.radius + LARGE + reach + DRIFT, self.radius + extent + reach + CELL_EPSILON)
+    const { grid, large } = self.air ? sky : ground
+    let count = grid.cells(x - far, y - far, x + far, y + far, cells)
+    if (large.length) cells[count++] = large
+    return count
+  }
+
   const neighbours: Body[] = []
   const gather = (self: Body, reach: number) => {
-    neighbours.length = 0
-    const { x, y } = self.position
-    const check = (other: Body) => {
-      if (other === self || other.air !== self.air) return
-      const far = self.radius + other.radius + reach
-      const offsetX = other.position.x - x
-      const offsetY = other.position.y - y
-      if (offsetX * offsetX + offsetY * offsetY < far * far) neighbours.push(other)
-    }
-    // Ячейки — те, что накрывает круг досягаемости, с запасом на то, что за тик тела сдвинулись от мест, по которым
-    // строилась сетка.
-    const far = self.radius + LARGE + reach + DRIFT
-    grid.visit(x - far, y - far, x + far, y + far, check)
-    for (const other of large) check(other)
+    const count = nearbyCells(self, reach)
+    gatherInto(self, reach, neighbours, count, cells)
   }
 
   /**
@@ -153,48 +231,70 @@ export function moveUnits(sim: Sim, time: Time) {
    * мешает, встречного объезжают заранее. Лоб в лоб оба берут вправо — и расходятся, а не зеркалят друг друга.
    */
   const steer = (self: Body, dirX: number, dirY: number, speed: number) => {
-    gather(self, SENSE)
+    // До выбора курса никто не сдвинется. Тот же вектор до соседа нужен и для отбора, и для объезда.
+    const count = nearbyCells(self, SENSE)
+    const { x, y } = self.position
     let awayX = 0
     let awayY = 0
     const ownX = dirX * speed
     const ownY = dirY * speed
-    for (const other of neighbours) {
-      const offsetX = other.position.x - self.position.x
-      const offsetY = other.position.y - self.position.y
-      // Скорость юнита относительно соседа: как сосед видит его приближение.
-      const relativeX = ownX - other.vx
-      const relativeY = ownY - other.vy
-      const closing = relativeX * relativeX + relativeY * relativeY
-      const reach = self.radius + other.radius + GAP
-      // Когда они будут ближе всего — и насколько.
-      const when = closing > 1e-6 ? (offsetX * relativeX + offsetY * relativeY) / closing : 0
-      // Расходятся — не мешает; зашедших друг в друга разведёт расталкивание.
-      if (when <= 0 || when > HORIZON) continue
-      const missX = offsetX - relativeX * when
-      const missY = offsetY - relativeY * when
-      const miss = Math.hypot(missX, missY)
-      if (miss >= reach) continue
-      // Уходит от того места, где был бы сосед; прямо на него — вправо от сближения.
-      const length = Math.sqrt(closing)
-      const sideX = miss > 1e-3 ? -missX / miss : -relativeY / length
-      const sideY = miss > 1e-3 ? -missY / miss : relativeX / length
-      const urgency = (1 - when / HORIZON) * ((reach - miss) / reach)
-      awayX += sideX * urgency
-      awayY += sideY * urgency
+    for (let i = 0; i < count; i++) {
+      const cell = cells[i]
+      for (let j = 0; j < cell.length; j++) {
+        const other = cell[j]
+        if (other === self) continue
+        const offsetX = other.position.x - x
+        const offsetY = other.position.y - y
+        if (!inReach(self, other, offsetX, offsetY, SENSE)) continue
+        // Скорость юнита относительно соседа: как сосед видит его приближение.
+        const relativeX = ownX - other.vx
+        const relativeY = ownY - other.vy
+        const approach = offsetX * relativeX + offsetY * relativeY
+        // Уже расходятся. Если корпуса пересеклись, их разведёт расталкивание.
+        if (approach <= 0) continue
+        const closing = relativeX * relativeX + relativeY * relativeY
+        if (closing <= 1e-6) continue
+        // Когда они будут ближе всего — и насколько.
+        const when = approach / closing
+        if (when <= 0 || when > HORIZON) continue
+        const missX = offsetX - relativeX * when
+        const missY = offsetY - relativeY * when
+        const reach = self.radius + other.radius + GAP
+        if (Math.abs(missX) >= reach || Math.abs(missY) >= reach) continue
+        const miss = Math.hypot(missX, missY)
+        if (miss >= reach) continue
+        // Уходит от того места, где был бы сосед; прямо на него — вправо от сближения.
+        const length = Math.sqrt(closing)
+        const sideX = miss > 1e-3 ? -missX / miss : -relativeY / length
+        const sideY = miss > 1e-3 ? -missY / miss : relativeX / length
+        const urgency = (1 - when / HORIZON) * ((reach - miss) / reach)
+        awayX += sideX * urgency
+        awayY += sideY * urgency
+      }
     }
     return Math.atan2(dirY + awayY * AVOIDANCE, dirX + awayX * AVOIDANCE)
   }
 
   /** Можно ли телу встать в точку: местность пускает, или оно уже внутри здания и выходит из него. */
-  const open = (body: Body, x: number, y: number, inside: boolean) => inside || canStand(sim, body.air, Math.floor(x), Math.floor(y), body.foot)
+  const open = (body: Body, x: number, y: number, inside: boolean) => {
+    if (inside) return true
+    const tx = Math.floor(x)
+    const ty = Math.floor(y)
+    // Здания, ворота и местность до конца прохода не меняются.
+    if (tx === body.openX && ty === body.openY) return true
+    if (!canStand(sim, body.air, tx, ty, body.foot)) return false
+    body.openX = tx
+    body.openY = ty
+    return true
+  }
 
   // Ход. Пути меняются после всех проходов: во время них состав мира трогать нельзя.
-  const movers: { entity: Entity; body: Body; path: DataOf<[typeof Path]>[0]; walled: boolean; slid: boolean; inside: boolean }[] = []
   /** Увидевшие дорогу на ходу: перестраивают путь с ней. */
   const roadward: { entity: Entity; x: number; y: number; near: number }[] = []
   const stopped: Entity[] = []
+  const pushed: Body[] = []
   world.batch([Position, Unit, Path], (entity, position, unit, path) => {
-    const body = bodies.get(entity)!
+    const body = movingBody(entity)
     const { points } = path
     const { speed, turn, radius } = UNITS[unit.type]
     // Рабочее задание заново выбирает место, если прежнюю точку перекрыло здание или изменился рельеф.
@@ -203,67 +303,78 @@ export function moveUnits(sim: Sim, time: Time) {
       return
     }
     // Путь проложен без дороги, а она показалась в обзоре — юнит прикинет путь заново. Смотрит не каждый тик.
-    if (!path.roads && fastestOf(unit.type) > 1 && onTurn(time, entity, ROAD_LOOK_TICKS) && roadInSight(sim, entity)) {
+    if (!path.roads && onTurn(time, entity, ROAD_LOOK_TICKS) && fastestOf(unit.type) > 1 && roadInSight(sim, entity)) {
       if (path.interaction) stopped.push(entity)
       else roadward.push({ entity, x: path.goalX, y: path.goalY, near: path.near })
     }
     // Юнит, под которым выросло здание, выходит из него: внутри здания тайлы ему не преграда.
-    const inside = !canStand(sim, body.air, Math.floor(position.x), Math.floor(position.y), body.foot)
-    const mover = { entity, body, path, walled: false, slid: false, inside }
-    movers.push(mover)
+    const inside = !open(body, position.x, position.y, false)
+    pushed.push(body)
+    body.queued = true
     if (body.rooted) return
     const dx = points[0] - position.x
     const dy = points[1] - position.y
     const distance = Math.hypot(dx, dy)
-    const wanted = distance ? Math.atan2(dy, dx) : unit.facing
     const last = points.length === 2
     // К последней точке юнит подъезжает прямо: объезжая соседей у самой цели, он вертелся бы вокруг неё.
-    const heading = distance && !(last && distance < radius + SETTLE) ? steer(body, dx / distance, dy / distance, speed) : wanted
+    const avoid = distance > 0 && !(last && distance < radius + SETTLE)
+    const heading = avoid ? steer(body, dx / distance, dy / distance, speed) : distance ? Math.atan2(dy, dx) : unit.facing
 
     unit.facing = turnToward(unit.facing, heading, turn * time.step)
     // Чем сильнее юнит смотрит в сторону, тем медленнее едет; развернувшись больше чем на четверть оборота, крутится на месте.
     const askew = Math.abs(wrap(heading - unit.facing))
     // Песок и болото замедляют наземных: см. terrainSpeed.
-    let move = speed * terrainSpeed(sim, unit.type, Math.floor(position.x), Math.floor(position.y)) * time.step * Math.max(0, Math.cos(askew))
+    const move = speed * terrainSpeed(sim, unit.type, Math.floor(position.x), Math.floor(position.y)) * time.step * Math.max(0, Math.cos(askew))
+    if (!move) return
     // Точка внутри круга, который юнит описывает на полном ходу: в неё не попасть, сколько ни кружи.
     // Тогда он доворачивает на месте. Запас — на то, что поворот идёт шагами. Объезжающий соседа едет не к точке,
     // а мимо него: стой он доворачивать к точке, от которой его отводят, — не тронулся бы никогда.
-    const off = Math.abs(wrap(wanted - unit.facing))
-    const avoiding = Math.abs(wrap(heading - wanted)) > AIMED
-    if (!avoiding && distance < ((2 * speed) / turn) * Math.sin(Math.min(off, Math.PI / 2)) * ORBIT_MARGIN) move = 0
-    if (!move) return
-    // Глядя точно на точку пути, юнит приходит в неё ровно, без перелёта.
-    if (unit.facing === wanted && move >= distance) {
-      if (open(body, points[0], points[1], inside)) {
-        position.x = points[0]
-        position.y = points[1]
-      } else mover.walled = true
-      return
+    // Дальше полного диаметра разворота точка заведомо достижима на ходу.
+    const diameter = (2 * speed) / turn
+    if (distance < diameter * ORBIT_MARGIN || move >= distance) {
+      const wanted = avoid ? Math.atan2(dy, dx) : heading
+      if (distance < diameter * ORBIT_MARGIN && Math.abs(wrap(heading - wanted)) <= AIMED) {
+        const off = Math.abs(wrap(wanted - unit.facing))
+        if (distance < diameter * Math.sin(Math.min(off, Math.PI / 2)) * ORBIT_MARGIN) return
+      }
+      // Глядя точно на точку пути, юнит приходит в неё ровно, без перелёта.
+      if (move >= distance && unit.facing === wanted) {
+        if (open(body, points[0], points[1], inside)) {
+          shift(body, points[0], points[1])
+        } else body.blocked = true
+        return
+      }
     }
     const stepX = Math.cos(unit.facing) * move
     const stepY = Math.sin(unit.facing) * move
     if (open(body, position.x + stepX, position.y + stepY, inside)) {
-      position.x += stepX
-      position.y += stepY
+      shift(body, position.x + stepX, position.y + stepY)
       return
     }
     // Впереди непроходимое — скользит вдоль него: по той оси, по которой можно и которая ближе к точке.
     const alongX = open(body, position.x + stepX, position.y, inside) ? stepX * dx : -Infinity
     const alongY = open(body, position.x, position.y + stepY, inside) ? stepY * dy : -Infinity
-    if (alongX > 0 && alongX >= alongY) position.x += stepX
-    else if (alongY > 0) position.y += stepY
-    else mover.walled = true
-    mover.slid = true
+    if (alongX > 0 && alongX >= alongY) shift(body, position.x + stepX, position.y)
+    else if (alongY > 0) shift(body, position.x, position.y + stepY)
+    body.blocked = true
   })
+
+  // В начале очереди только юниты с путём, в порядке его обхода. Только у них проверяем прибытие.
+  const movers = pushed.length
+  measured?.('steer')
 
   // Расталкивание: зашедших друг в друга разводят. Начинают те, кто ехал, — стоящие, которых сдвинули, продолжают
   // цепочку. Стоящих вдали никто не трогает: армия без дела ничего не стоит.
-  const pushed = new Set<Body>(movers.map((mover) => mover.body))
   /** Сдвигается ли тело, когда в него въехал by: своё — да, стоящее чужое — нет, как и разворачивающееся. */
-  const yields = (body: Body, by: Body) => !body.rooted && (body.moving || body.owner === by.owner || allied(sim, body.owner, by.owner))
+  const yields = (body: Body, by: Body) => !body.rooted && (!!body.path || body.owner === by.owner || allied(sim, body.owner, by.owner))
+  let overlaps = 0
   for (let pass = 0, moved = true; pass < SEPARATIONS && moved; pass++) {
     moved = false
-    for (const body of [...pushed]) {
+    // Сдвинутые в этом проходе вступят только со следующего.
+    const end = pushed.length
+    const before = overlaps
+    for (let i = 0; i < end; i++) {
+      const body = pushed[i]
       gather(body, 0)
       for (const other of neighbours) {
         let normalX = other.position.x - body.position.x
@@ -271,6 +382,7 @@ export function moveUnits(sim: Sim, time: Time) {
         const distance = Math.hypot(normalX, normalY)
         const overlap = body.radius + other.radius - distance
         if (overlap <= 0) continue
+        overlaps++
         if (distance > 1e-6) {
           normalX /= distance
           normalY /= distance
@@ -284,7 +396,7 @@ export function moveUnits(sim: Sim, time: Time) {
         const bodyFree = yields(body, other)
         const otherFree = yields(other, body)
         let bodyShare = !bodyFree ? 0 : !otherFree ? 1 : other.mass / (body.mass + other.mass)
-        if (bodyFree && otherFree && body.moving !== other.moving) bodyShare = body.moving ? 0 : 1
+        if (bodyFree && otherFree && !!body.path !== !!other.path) bodyShare = body.path ? 0 : 1
         let otherShare = otherFree ? 1 - bodyShare : 0
         const otherX = other.position.x + normalX * overlap * otherShare
         const otherY = other.position.y + normalY * overlap * otherShare
@@ -296,18 +408,20 @@ export function moveUnits(sim: Sim, time: Time) {
         const bodyX = body.position.x - normalX * overlap * bodyShare
         const bodyY = body.position.y - normalY * overlap * bodyShare
         if (bodyShare && open(body, bodyX, bodyY, false)) {
-          body.position.x = bodyX
-          body.position.y = bodyY
+          shift(body, bodyX, bodyY)
           moved = true
         }
         if (otherShare) {
           moved = true
-          other.position.x = otherX
-          other.position.y = otherY
-          pushed.add(other)
+          shift(other, otherX, otherY)
+          if (!other.queued) {
+            pushed.push(other)
+            other.queued = true
+          }
         }
       }
     }
+    measured?.('contacts', undefined, { bodies: end, overlaps: overlaps - before })
   }
 
   const lost: { entity: Entity; x: number; y: number; tries: number; near: number }[] = []
@@ -317,36 +431,40 @@ export function moveUnits(sim: Sim, time: Time) {
    */
   const further: { entity: Entity; x: number; y: number; tries: number; near: number; blocked?: [number, number] }[] = []
   /** Юнит не может идти дальше: прокладывает путь заново или, если уже пробовал, встаёт. */
-  const giveUp = (entity: Entity, path: { goalX: number; goalY: number; tries: number; near: number; wait: number; direct: boolean; stuck: boolean; interaction?: true }, walled: boolean) => {
+  const giveUp = (entity: Entity, path: UnitPath) => {
     if (path.interaction) {
       stopped.push(entity)
       return
     }
     const position = world.get(entity, Position)!
     const close = Math.hypot(position.x - path.goalX - 0.5, position.y - path.goalY - 0.5) <= path.near + GIVE_UP_REACH
-    // Ехал напрямую: упёрся в местность или здание — путь ему проложит planPaths, по очереди с другими упёршимися.
-    // Мешают только юниты — толпа обычно разъезжается сама, искать путь незачем. Не разъехалась за MAX_TRIES
-    // ожиданий — это затор: передние упёрлись в местность, а задние за ними её не видят и давят дальше. Тогда путь
-    // нужен и ему.
+    // Столкновение с преградой на прямом пути обрабатывается раньше. Здесь юнит ждёт, пока толпа
+    // разъедется. После MAX_TRIES попыток он тоже ищет обход, даже если его сдерживают только соседи.
     if (path.direct) {
       path.wait = 0
-      if (walled || ++path.tries >= MAX_TRIES) path.stuck = true
-    }
-    else if (path.tries >= MAX_TRIES && close) stopped.push(entity)
+      if (++path.tries >= MAX_TRIES) path.stuck = true
+    } else if (path.tries >= MAX_TRIES && close) stopped.push(entity)
     // Сверх нормы — юнит просто ждёт дальше и попробует в следующий тик.
     else if (lost.length < LOST_SEARCHES) lost.push({ entity, x: path.goalX, y: path.goalY, tries: Math.min(path.tries + 1, MAX_TRIES), near: path.near })
   }
   /** Кто стоит в точке (x, y), не давая юниту в неё встать: тот, чей край ближе края юнита. */
   const occupant = (self: Body, x: number, y: number) => {
     gather(self, SENSE)
-    return neighbours.find((other) => Math.hypot(other.position.x - x, other.position.y - y) < self.radius + other.radius)
+    for (const other of neighbours) {
+      const dx = other.position.x - x
+      const dy = other.position.y - y
+      const range = self.radius + other.radius
+      if (Math.abs(dx) < range && Math.abs(dy) < range && Math.hypot(dx, dy) < range) return other
+    }
   }
 
-  for (const { entity, body, path, walled, slid } of movers) {
+  for (let i = 0; i < movers; i++) {
+    const body = pushed[i]
+    const { entity, position, radius, air } = body
+    const path = body.path!
     const { points } = path
-    const { position, radius, air } = body
     // Угол при повороте можно задеть и на хорошем пути. Снимаем рабочий путь, только если закрылась сама прямая.
-    if (path.interaction && (walled || slid) && !isClear((x, y) => canStand(sim, air, x, y, body.foot), position.x, position.y, points[0], points[1])) {
+    if (path.interaction && body.blocked && !isClear((x, y) => canStand(sim, air, x, y, body.foot), position.x, position.y, points[0], points[1])) {
       stopped.push(entity)
       continue
     }
@@ -366,7 +484,7 @@ export function moveUnits(sim: Sim, time: Time) {
     }
     // Последнюю точку занял тот, кого не сдвинуть, — чужой или разворачивающийся, — или свой, что едет туда же: ближе
     // не подъехать, юнит встаёт, где стоит. Иначе толкался бы за неё без конца. Стоящего своего он сдвинет плечом.
-    const settled = blocker && last && left < radius + blocker.radius + SETTLE && (!yields(blocker, body) || (blocker.moving && blocker.entity < entity))
+    const settled = blocker && last && left < radius + blocker.radius + SETTLE && (!yields(blocker, body) || (blocker.path && blocker.entity < entity))
     if (left === 0 || settled || (!last && left < REACHED)) {
       points.splice(0, 2)
       path.tries = 0
@@ -386,7 +504,7 @@ export function moveUnits(sim: Sim, time: Time) {
       continue
     }
     // Ехал напрямую и упёрся в местность или здание: путь нужен сразу, продвижение вдоль стены не в счёт.
-    if (path.direct && (slid || walled)) {
+    if (path.direct && body.blocked) {
       if (++path.wait >= SLIDE_TICKS) {
         path.stuck = true
         path.wait = 0
@@ -399,13 +517,15 @@ export function moveUnits(sim: Sim, time: Time) {
       path.best = left
       path.wait = 0
     } else if (++path.wait >= WAIT_TICKS) {
-      giveUp(entity, path, walled)
+      giveUp(entity, path)
       path.wait = 0
       path.best = -1
     }
   }
 
   for (const entity of stopped) world.remove(entity, Path)
+  measured?.('arrivals')
+  let replans = 0
   const searchedBefore = searchedTiles()
   // Новые поиски начинаются, пока не вышла норма; а все вместе они не осмотрят больше одного обычного поиска сверх неё:
   // первый в тике получает полный поиск, а долгий повторный (см. orderMove) норму не перешагнёт.
@@ -416,6 +536,7 @@ export function moveUnits(sim: Sim, time: Time) {
       const position = world.get(entity, Position)!
       const fromX = Math.floor(position.x)
       const fromY = Math.floor(position.y)
+      replans++
       orderMove(sim, entity, x, y, undefined, 0, near)
       // Ближе к цели не подойти — встаёт: иначе искал бы на месте каждый тик. Так и когда новый путь кончается там же,
       // где стоит сосед, не дававший встать в прежний конец: юнит упирался бы в него и искал бы путь каждый тик.
@@ -427,23 +548,26 @@ export function moveUnits(sim: Sim, time: Time) {
       if (searchedTiles() - searchedBefore >= LOST_TILES) break
       if (!world.has(entity, Path)) continue
       // Новый путь помнит, что дорогу уже учёл, и второй раз её не ищет.
+      replans++
       orderMove(sim, entity, x, y, undefined, 0, near)
     }
     for (const { entity, x, y, tries, near } of lost) {
       // Не уложившиеся в норму ждут дальше: их путь цел, и после следующего ожидания они попробуют снова.
       if (searchedTiles() - searchedBefore >= LOST_TILES) break
       const before = world.get(entity, Path)?.points
+      replans++
       orderMove(sim, entity, x, y, undefined, tries, near)
       // Нового пути нет — не из-за нормы, а потому, что юнита обступили со всех сторон. Обступили те, кто уже стоит
       // без приказа, — значит, он упёрся в доехавших и сам доехал: встаёт, исчерпав попытки. С приказом он не отвечал
       // бы на огонь. Обступили такие же застрявшие — затор разойдётся: юнит ждёт до следующей попытки.
       const path = world.get(entity, Path)
       if (!path || path.points !== before || searchCut()) continue
-      const body = bodies.get(entity)!
+      const body = movingBody(entity)
       gather(body, GAP)
-      if (tries >= MAX_TRIES && neighbours.length > 0 && neighbours.every((other) => !other.moving)) world.remove(entity, Path)
+      if (tries >= MAX_TRIES && neighbours.length > 0 && neighbours.every((other) => !other.path)) world.remove(entity, Path)
     }
   }))
+  measured?.('routes', { movers, overlaps, replans })
 }
 
 /** Сколько тайлов за тик осматривают поиски пути упёршихся юнитов, ехавших напрямую. */

@@ -1,17 +1,19 @@
-import { type System } from '@kharos/engine/ecs'
+import type { RowExecution, RowPlan, System } from '@kharos/engine/ecs'
 import { updateLandMemory } from './vision/landMemory'
-import { fight, recover } from './combat/fight'
+import { fight, recover, type CombatPhase } from './combat/fight'
 import { assemble } from './economy/assembly'
 import { research, triggers } from './economy/research'
 import { scan } from './vision/radar'
 import { gates } from './base/gates'
 import { renewDeposits } from './terrain/renewal'
+import type { TracePhase } from './terrain/traces'
 import { construct } from './base/construction'
 import { chargeShields } from './combat/shields'
 import { convert, deployOrders } from './base/conversion'
 import { haul } from './logistics/hauling'
+import type { HaulPhase } from './logistics/haulers'
 import { fetchMaterials } from './logistics/fetching'
-import { pipeFlow } from './logistics/pipes'
+import { pipeFlow, type PipePhase } from './logistics/pipes'
 import { indexRequests, type RequestIndex } from './logistics/requests'
 import { allZones } from './economy/zones'
 import { markBusy } from './economy/busy'
@@ -20,7 +22,7 @@ import { burnFuel } from './economy/reactors'
 import { launchMissiles } from './combat/silos'
 import { ferry } from './economy/ferry'
 import { trade } from './economy/trade'
-import { moveUnits, planPaths } from './units/movement'
+import { moveUnits, planPaths, type MeasureMovement } from './units/movement'
 import { produceUnits } from './economy/production'
 import { refine } from './economy/refining'
 import { followCarriers, restTurrets } from './combat/turrets'
@@ -37,12 +39,24 @@ export type SimSystem = [name: string, system: System]
 
 /** Как встроиться в симуляцию снаружи, не меняя её: можно подставить другой список систем тика. */
 export interface SimHooks {
+  /** Способ исполнения независимых строк. По умолчанию работаем прямо в обходе мира. */
+  rows?: RowExecution
+  /** Этапы движения. Для contacts отметка ставится после каждого прохода, итог тика приходит с routes. */
+  movementPhase?: MeasureMovement
+  /** Конец каждого этапа боя. */
+  combatPhase?: (phase: CombatPhase) => void
+  /** Заявки и отправка по трубам измеряются отдельно для каждого владельца сетей. */
+  pipePhase?: (phase: PipePhase) => void
+  /** Конец этапа перевозок. У поиска подъезда несколько проходов за тик. */
+  haulPhase?: (phase: HaulPhase) => void
+  /** Колея измеряется каждый тик, очистка следов только в тики проверки срока жизни. */
+  tracePhase?: (phase: TracePhase) => void
   /** Получает системы тика по порядку и возвращает те, что пойдут в тик: часть можно заменить своими. */
   systems?: (systems: readonly SimSystem[]) => readonly SimSystem[]
 }
 
 /** Порядок выполнения систем общий для локальной игры, сервера и повторов. */
-export function tickSystems(sim: Sim, commands: System, hooks: SimHooks): System[] {
+export function tickSystems(sim: Sim, commands: System, hooks: SimHooks, plan?: RowPlan): System[] {
   // Трубы и грузовики видят один и тот же состав заказчиков. Запасы и резервы они читают в свою очередь.
   let freightIndex: RequestIndex | undefined
   let indexedTick = -1
@@ -80,14 +94,14 @@ export function tickSystems(sim: Sim, commands: System, hooks: SimHooks): System
     ['gates', (_, time) => gates(sim, time)],
     // До движения: едущие к цели напрямую получают пути, сколько успеет поиск за тик.
     ['planPaths', () => withUnitSpace(sim, () => planPaths(sim))],
-    ['moveUnits', (_, time) => moveUnits(sim, time)],
+    ['moveUnits', (_, time) => moveUnits(sim, time, hooks.movementPhase)],
     // Турели встают на носители, уже сдвинувшиеся за этот тик.
-    ['followCarriers', () => followCarriers(sim)],
+    ['followCarriers', () => followCarriers(sim, plan)],
     // После движения: работающий строитель поворачивается к стройке, и поворот сглаживается, как у идущих.
     ['construct', () => construct(sim)],
     // До грузовиков: что идёт по трубам, грузовики уже не везут.
-    ['pipeFlow', () => pipeFlow(sim, freightRequests)],
-    ['haul', () => withUnitSpace(sim, () => haul(sim, freightRequests))],
+    ['pipeFlow', () => pipeFlow(sim, freightRequests, hooks.pipePhase)],
+    ['haul', () => withUnitSpace(sim, () => haul(sim, freightRequests, hooks.haulPhase))],
     // После грузовиков: лучи уже забыли прошлый тик, и что везут грузовики, строители не повезут.
     ['fetchMaterials', () => fetchMaterials(sim)],
     ['trade', () => trade(sim)],
@@ -96,7 +110,7 @@ export function tickSystems(sim: Sim, commands: System, hooks: SimHooks): System
     // До боя: взрыв долетевшей ракеты бьёт в этот же бой.
     ['launchMissiles', () => launchMissiles(sim)],
     // После движения и работ: стреляющий юнит поворачивается к цели, и погибшие в этот тик уже ничего не делают.
-    ['fight', () => fight(sim)],
+    ['fight', () => fight(sim, hooks.combatPhase)],
     // После боя: вставшие без цели продолжают патруль или возвращаются на место.
     ['patrol', () => patrol(sim)],
     // После боя: потратившие магазин пополняют его в своей сети, пустые идут за боеприпасами.

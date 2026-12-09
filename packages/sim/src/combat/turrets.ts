@@ -1,10 +1,11 @@
-import type { Entity, World, WorldView } from '@kharos/engine/ecs'
+import type { DataOf, Entity, RowPlan, World, WorldView } from '@kharos/engine/ecs'
 import { TURRETS, type TurretType, type TurretSpec } from '../data/turrets'
 import { BUILDINGS, buildingSpec } from '../base/buildingTypes'
 import { NONE, turnToward, wrap } from '../common'
 import { Armed, Attached, Building, Carrier, Owner, Position, Repair, Turret, Unit } from '../components'
 import type { GameView, Sim } from '../state'
 import { UNITS, unitSpec } from '../units/unitTypes'
+import { mountedAt, mounts, type MountInput } from './mount'
 import { WEAPONS, hitsLayer, type WeaponType } from './weapons'
 
 export { TURRETS, type TurretSpec, type MountSpec, type TurretType } from '../data/turrets'
@@ -12,14 +13,9 @@ export { TURRETS, type TurretSpec, type MountSpec, type TurretType } from '../da
 export const TURRET_TYPES = Object.keys(TURRETS) as TurretType[]
 export const turretSpec = (type: TurretType): TurretSpec => TURRETS[type]
 
-/** Где турель с таким креплением стоит, когда носитель в (x, y) смотрит под углом facing. */
-const mountedAt = (x: number, y: number, facing: number, along: number, across: number) => ({
-  x: x + along * Math.cos(facing) - across * Math.sin(facing),
-  y: y + along * Math.sin(facing) + across * Math.cos(facing),
-})
-
 /** Центр и направление носителя: у здания Position — левый верхний угол, у юнита — уже центр. */
 function carrierPose(world: WorldView, entity: Entity) {
+  if (entity === NONE) return undefined
   const position = world.get(entity, Position)
   const unit = world.get(entity, Unit)
   const building = unit ? undefined : world.get(entity, Building)
@@ -81,15 +77,18 @@ export function canHitLayer(sim: Sim, entity: Entity, air: boolean) {
   return false
 }
 
+function clearTarget(sim: Sim, gunner: Entity) {
+  const armed = sim.world.get(gunner, Armed)
+  if (!armed) return
+  armed.target = NONE
+  armed.chase = false
+  armed.ordered = false
+}
+
 /** Снимает с юнита и его турелей цель: они снова бьют только тех, до кого достают с места. */
 export function stopAttack(sim: Sim, entity: Entity) {
-  for (const gunner of [entity, ...turretsOf(sim, entity)]) {
-    const armed = sim.world.get(gunner, Armed)
-    if (!armed) continue
-    armed.target = NONE
-    armed.chase = false
-    armed.ordered = false
-  }
+  clearTarget(sim, entity)
+  for (const turret of turretsOf(sim, entity)) clearTarget(sim, turret)
 }
 
 export interface Turner {
@@ -126,7 +125,7 @@ export function turnerOf(sim: GameView, entity: Entity): Turner | undefined {
  * не шлёт, см. wire.ts.
  */
 export function placeTurret(world: WorldView, attached: { parent: number; along: number; across: number }, position: { x: number; y: number }) {
-  const pose = attached.parent === NONE ? undefined : carrierPose(world, attached.parent as Entity)
+  const pose = carrierPose(world, attached.parent as Entity)
   if (!pose) return false
   const { x, y } = mountedAt(pose.x, pose.y, pose.facing, attached.along, attached.across)
   position.x = x
@@ -134,20 +133,45 @@ export function placeTurret(world: WorldView, attached: { parent: number; along:
   return true
 }
 
-/**
- * Раз в тик, после движения: турели встают на свои места на юнитах и зданиях, а турели погибших носителей исчезают.
- * Поворот турели — относительно носителя: поворачиваясь, юнит поворачивает и её.
- */
-export function followCarriers(sim: Sim) {
+type MountTarget = DataOf<[typeof Position, typeof Turret]>
+
+function remember(position: MountTarget[0], turret: MountTarget[1]) {
+  turret.prevX = position.x
+  turret.prevY = position.y
+  turret.prevAngle = turret.angle
+}
+
+/** После движения берём позы носителей. Координаты и удаления публикует только владелец мира. */
+export function followCarriers(sim: Sim, plan?: RowPlan) {
   const { world } = sim
   const orphans: Entity[] = []
-  world.batch([Attached, Position, Turret], (entity, attached, position, turret) => {
-    turret.prevX = position.x
-    turret.prevY = position.y
-    turret.prevAngle = turret.angle
-    if (!placeTurret(world, attached, position)) orphans.push(entity)
-  })
-  // Состав мира меняется после обхода.
+  if (plan?.accepts(world.count(Attached))) {
+    const poses: MountInput[] = []
+    const targets: MountTarget[] = []
+    world.batch([Attached, Position, Turret], (entity, attached, position, turret) => {
+      const pose = carrierPose(world, attached.parent as Entity)
+      if (!pose) {
+        remember(position, turret)
+        orphans.push(entity)
+        return
+      }
+      poses.push({ x: pose.x, y: pose.y, facing: pose.facing, along: attached.along, across: attached.across })
+      targets.push([position, turret])
+    })
+    plan.run(mounts, sim.time, poses, results => {
+      for (let i = 0; i < results.length; i++) {
+        const [position, turret] = targets[i]
+        remember(position, turret)
+        position.x = results[i].x
+        position.y = results[i].y
+      }
+    })
+  } else {
+    world.batch([Attached, Position, Turret], (entity, attached, position, turret) => {
+      remember(position, turret)
+      if (!placeTurret(world, attached, position)) orphans.push(entity)
+    })
+  }
   for (const entity of orphans) world.destroy(entity)
 }
 

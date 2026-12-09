@@ -1,3 +1,4 @@
+import { configuredWorkers } from '@kharos/server/workers'
 import assert from 'node:assert/strict'
 import { batchLand, DEFAULT_CONFIG, setTile, Terrain } from '@kharos/engine/terrain'
 import type { Entity } from '@kharos/engine/ecs'
@@ -25,7 +26,7 @@ const saved = resume ? (await loadWorld(resume))?.state : undefined
 if (resume && !saved) throw new Error(`Нет сохранения кампании: ${resume}`)
 if ((mode === '--war' || mode === '--strategic' || mode === '--replay') && !saved) throw new Error('Для этой фазы нужно сохранение укреплённых баз')
 const profile = process.env.KHAROS_CAMPAIGN_PROFILE ? tickProfile() : undefined
-const sim = createSim(saved?.sim ?? { generator: { ...DEFAULT_CONFIG, blank: true }, size: 192, rules: { protection: 0 } }, profile?.hooks)
+const sim = createSim(saved?.sim ?? { generator: { ...DEFAULT_CONFIG, blank: true }, size: 192, rules: { protection: 0 } }, { ...profile?.hooks, rows: configuredWorkers() })
 profile?.attach(sim)
 const { time, world } = sim
 const report = (event: string, data: object) => console.log(JSON.stringify({ event, seconds: Math.round(time.tick * time.step), ...data }))
@@ -64,6 +65,7 @@ const match = network(sim, saved ?? {
   players: Object.fromEntries(tokens.map((token, i) => [token, i + 1])),
   names: Object.fromEntries(names.map((name, i) => [i + 1, name])),
 }, {
+  replicationPhase: profile?.replicationPhase,
   onCommand(player, command) {
     if (ordersPath && mode === '--war') orders.push({ tick: time.tick, player, command })
   },

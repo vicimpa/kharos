@@ -25,7 +25,10 @@ function refuse(socket: ServerWebSocket<SocketData>, cause: string, message: Ref
 
 const digest = (text: string) => createHash('sha256').update(text).digest()
 
-export function createListener(host: Host, port: number, limits: ConnectLimits, password: string, isStopping: () => boolean, hostname?: string) {
+export function createListener(
+  host: Host, port: number, limits: ConnectLimits, password: string, isStopping: () => boolean,
+  hostname?: string, log: (line: string) => void = console.log,
+) {
   const gate = createGate(limits)
   const expectedPassword = password ? digest(password) : undefined
 
@@ -57,18 +60,18 @@ export function createListener(host: Host, port: number, limits: ConnectLimits, 
         if (version !== PROTOCOL_VERSION) {
           const reason = hostText(version < PROTOCOL_VERSION ? 'versionOld' : 'versionNew', { server: PROTOCOL_VERSION, client: version })
           refuse(socket, 'version', { type: 'refused', reason })
-          console.log(`× клиент версии ${version}`)
+          log(`× клиент версии ${version}`)
           return
         }
         if (expectedPassword && !timingSafeEqual(digest(password), expectedPassword)) {
           const reason = hostText(password ? 'wrongPassword' : 'passwordNeeded')
           refuse(socket, 'password', { type: 'refused', reason, password: true })
-          console.log(`× ${textOf(reason).toLowerCase()}`)
+          log(`× ${textOf(reason).toLowerCase()}`)
           return
         }
         if (!host.knows(id) && !gate.newcomer(address)) {
           refuse(socket, 'newcomers', { type: 'refused', reason: hostText('tooManyNewcomers') })
-          console.log(`× слишком много новых игроков с ${address}`)
+          log(`× слишком много новых игроков с ${address}`)
           return
         }
         try {
@@ -78,7 +81,7 @@ export function createListener(host: Host, port: number, limits: ConnectLimits, 
           refuse(socket, 'no starting site', { type: 'refused', reason: hostText('noStartingSite') })
           return
         }
-        console.log(`+ игрок ${socket.data.peer.player} ${name ?? ''}`)
+        log(`+ игрок ${socket.data.peer.player} ${name ?? ''}`)
       },
       message(socket, text) {
         if (!isStopping() && typeof text === 'string') socket.data.peer?.receive(text)
@@ -88,7 +91,7 @@ export function createListener(host: Host, port: number, limits: ConnectLimits, 
         gate.closed(address)
         if (!peer) return
         peer.leave()
-        console.log(`- игрок ${peer.player}`)
+        log(`- игрок ${peer.player}`)
       },
     },
   })

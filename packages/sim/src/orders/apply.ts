@@ -3,7 +3,7 @@ import { setWorking } from '../economy/assembly'
 import { setCarry } from '../logistics/carrying'
 import { orderAttack } from '../combat/fight'
 import { isOwn, ownUnits } from '../common'
-import { Building, Converting, Deploys, Producer } from '../components'
+import { Building, Converting, Deploys, Orders, Producer } from '../components'
 import { cancelBuild, demolish } from '../base/construction'
 import { cancelDeploy, orderDeploy, orderPack } from '../base/conversion'
 import { scuttle, surrender } from '../players/defeat'
@@ -73,10 +73,19 @@ function dispatch(sim: Sim, player: number, order: Command, source: OrderSource)
 
   // Настройки и стройка из меню сохраняют текущую работу и очередь.
   if (command.type === 'stance' || command.type === 'filter' || command.type === 'build') return true
-  const own = unitsOf(command).filter(entity => isOwn(sim, player, entity))
-  if (source === 'player') clearOrders(sim, own)
-  for (const entity of own) {
-    if (!sim.world.has(entity, Converting)) sim.world.remove(entity, Deploys)
+  const { world } = sim
+  const clearQueue = source === 'player' && world.count(Orders) > 0
+  // При обходе мира добавление Deploys может ещё ждать в очереди.
+  const cancelPending = world.defersStructuralChanges || world.count(Deploys) > 0
+  if (!clearQueue && !cancelPending) return true
+
+  const units = unitsOf(command)
+  if (clearQueue) clearOrders(sim, units, player)
+  if (cancelPending) {
+    const own = units.filter(entity => isOwn(sim, player, entity))
+    for (const entity of own) {
+      if (!world.has(entity, Converting)) world.remove(entity, Deploys)
+    }
   }
   return true
 }

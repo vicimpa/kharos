@@ -3,7 +3,7 @@ import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
 import { createSim } from '@kharos/sim'
 import { placeBuilding } from '@kharos/sim/base'
 import {
-  Armed, Beam, Building, Burst, Converting, Deploys, Drop, Health, Inventory, Owner, Path, Position, Producer,
+  Armed, Beam, Building, Burst, Carrier, Converting, Deploys, Drop, Health, Inventory, Magazine, Owner, Path, Player, Position, Producer,
   SAVED, Unit,
 } from '@kharos/sim/components'
 import { createBuildMemory } from '@kharos/sim/vision'
@@ -24,6 +24,182 @@ test('новый сетевой кадр видит изменения поле�
   const next = createWireFrame(world, 2)(id, 1, [], false)
   expect(JSON.parse(next.parts.get(Health.key)!)).toMatchObject({ value: 0.4 })
   expect(JSON.parse(next.parts.get(Inventory.key)!)).toMatchObject({ items: { metal: 3 } })
+})
+
+test('замена компонента и изменение списка на месте видны только в следующей сводке', () => {
+  const world = new World()
+  const id = world.spawn(Owner({ player: 1 }), Health({ value: 0.8 }), Carrier({ turrets: [10, 11] }))
+  const other = world.spawn(Owner({ player: 1 }), Health({ value: 0.5 }))
+  const first = createWireFrame(world, 7)(id, 1, [], false)
+  world.remove(id, Health)
+  world.add(id, Health({ value: 0.2 }))
+  world.get(id, Carrier)!.turrets[0] = 12
+  const next = createWireFrame(world, 7)
+  const seen = next(id, 2, [], false).parts
+  expect(JSON.parse(seen.get(Health.key)!)).toMatchObject({ value: 0.2 })
+  expect(JSON.parse(seen.get(Carrier.key)!)).toEqual({ turrets: [12, 11] })
+  expect(JSON.parse(first.parts.get(Carrier.key)!)).toEqual({ turrets: [10, 11] })
+  expect(JSON.parse(next(other, 1, [], false).parts.get(Health.key)!)).toMatchObject({ value: 0.5 })
+})
+
+test('маршрут и крепления сохраняют отдельные снимки при замене списков и правке на месте', () => {
+  const world = new World()
+  const id = world.spawn(Owner({ player: 1 }), Carrier({ turrets: [8, 9] }), Path({ points: [8, 9] }))
+  const read = () => createWireFrame(world, 7)
+  const first = read()(id, 1, [], false)
+  const path = world.get(id, Path)!
+  const carrier = world.get(id, Carrier)!
+  path.points = [8.0004, 9]
+  carrier.turrets = [8, 9]
+  expect(read()(id, 1, [], false).parts).toBe(first.parts)
+
+  path.points[0] = -3.14159
+  carrier.turrets[1] = 11
+  const next = read()
+  const enemy = next(id, 2, [], false)
+  expect(enemy.parts.has(Path.key)).toBe(false)
+  expect(enemy.parts.get(Carrier.key)).toBe('{"turrets":[8,11]}')
+  expect(next(id, 2, [1], false).parts.get(Path.key)).toBe('{"points":[-3.142,9]}')
+  expect(first.parts.get(Path.key)).toBe('{"points":[8,9]}')
+  expect(first.parts.get(Carrier.key)).toBe('{"turrets":[8,9]}')
+
+  carrier.turrets.pop()
+  world.remove(id, Path)
+  const stopped = read()(id, 1, [], false)
+  expect(stopped.parts.has(Path.key)).toBe(false)
+  expect(stopped.parts.get(Carrier.key)).toBe('{"turrets":[8]}')
+  world.add(id, Path({ points: [1, 2] }))
+  expect(read()(id, 1, [], false).parts.get(Path.key)).toBe('{"points":[1,2]}')
+})
+
+test('после world.set хост берёт актуальный снимок отслеживаемого счёта', () => {
+  const world = new World()
+  const account = world.spawn(Player({ id: 1, credits: 25 }))
+  const read = () => JSON.parse(wireOf(world, account, 1, 7).parts.get(Player.key)!)
+  expect(read().credits).toBe(25)
+  world.set(account, Player, { credits: 5 })
+  expect(read().credits).toBe(5)
+})
+
+test('две рассылки в одном тике различают правки здания с учётом сетевого округления', () => {
+  const world = new World()
+  const id = placeBuilding(world, 'pipe', 0, 0, 1)
+  const first = createWireFrame(world, 7)
+  const pipe = first.quiet(id)!
+  expect(pipe).toBeDefined()
+  expect(first(id, 1, [], false)).toBe(pipe)
+  world.get(id, Health)!.value = 0.9999
+  expect(createWireFrame(world, 7).quiet(id)).toBe(pipe)
+  world.get(id, Health)!.value = 0.75
+  const next = createWireFrame(world, 7)
+  expect(next.quiet(id)).not.toBe(pipe)
+  expect(JSON.parse(next(id, 2, [], false).parts.get(Health.key)!)).toMatchObject({ value: 0.75 })
+  world.add(id, Path({ points: [8, 8] }))
+  expect(createWireFrame(world, 7).quiet(id)).toBeUndefined()
+})
+
+test('пассивная сводка учитывает каждое открытое поле и пропускает скрытый тик попадания', () => {
+  const world = new World()
+  const id = world.spawn(Position, Building, Health, Owner({ player: 1 }))
+  const read = () => createWireFrame(world, 7).quiet(id)!
+  const first = read()
+  world.get(id, Health)!.hit = 6
+  expect(read()).toBe(first)
+  for (const patch of [{ phase: 3 }, { level: 2 }, { type: 'pipe' as const }]) {
+    world.set(id, Building, patch)
+    const next = read()
+    expect(JSON.parse(next.parts.get(Building.key)!)).toMatchObject(patch)
+    expect(read()).toBe(next)
+  }
+  for (const patch of [{ value: 0.5 }, { max: 0.8 }, { repairable: false }, { regen: 0.01 }]) {
+    world.set(id, Health, patch)
+    const next = read()
+    expect(JSON.parse(next.parts.get(Health.key)!)).toMatchObject(patch)
+    expect(read()).toBe(next)
+  }
+  world.set(id, Owner, { player: 2 })
+  expect(read().owner).toBe(2)
+  expect(JSON.parse(read().parts.get(Owner.key)!)).toEqual({ player: 2 })
+  expect(JSON.parse(first.parts.get(Owner.key)!)).toEqual({ player: 1 })
+})
+
+test('обе вкладки узнают о переносе пассивного здания и смене владельца в кадре изменения', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 32, fog: false })
+  try {
+    const { world } = sim
+    const id = placeBuilding(world, 'pipe', 0, 0, 1)
+    const host = testHost(sim, undefined, { players: { a: 1, b: 2 }, names: {} })
+    const clients = [join(host, 'a').sim, join(host, 'b').sim]
+    const advance = () => {
+      host.advance(TICK)
+      for (const client of clients) client.advance(TICK)
+    }
+    advance()
+    world.get(id, Position)!.x = 0.0001
+    advance()
+    expect(host.sending.motions).toBe(0)
+    expect(host.sending.checked).toBe(0)
+    world.set(id, Position, { x: 1.25, y: -2 })
+    advance()
+    expect(host.sending.motions).toBe(2)
+    for (const client of clients) expect(client.world.get(id, Position)).toMatchObject({ x: 1.25, y: -2 })
+    world.set(id, Owner, { player: 2 })
+    advance()
+    for (const client of clients) expect(client.world.get(id, Owner)?.player).toBe(2)
+  } finally { sim.destroy() }
+})
+
+test('сводки разных тиков сохраняют прежние координаты, права на путь и цель при изменениях на месте', () => {
+  const world = new World()
+  const id = world.spawn(Owner({ player: 1 }), Position(), Unit(), Armed({ target: 9, cooldown: 4 }), Path({ points: [5, 6] }))
+  const first = createWireFrame(world, 7)
+  const own = first(id, 1, [], false)
+  const foreign = first(id, 2, [], false)
+  world.get(id, Position)!.x = 2
+  world.get(id, Armed)!.cooldown--
+  const second = createWireFrame(world, 8)
+  const other = second(id, 2, [], false)
+  expect(other.motion).not.toEqual(foreign.motion)
+  expect(other.parts).toBe(foreign.parts)
+  expect(other.parts.has(Path.key)).toBe(false)
+  expect(JSON.parse(other.parts.get(Armed.key)!)).toEqual({ until: 11 })
+  expect(second(id, 2, [1], false).parts).toBe(own.parts)
+  expect(second(id, 2, [], true).parts.has(Path.key)).toBe(false)
+
+  world.get(id, Path)!.points[0] = 8
+  world.get(id, Armed)!.target = 10
+  world.set(id, Owner, { player: 2 })
+  const third = createWireFrame(world, 8)
+  expect(third(id, 1, [], false).parts.has(Path.key)).toBe(false)
+  expect(JSON.parse(third(id, 2, [], false).parts.get(Path.key)!)).toEqual({ points: [8, 6] })
+  expect(JSON.parse(third(id, 2, [], false).parts.get(Armed.key)!)).toEqual({ target: 10, until: 11 })
+  expect(JSON.parse(own.parts.get(Path.key)!)).toEqual({ points: [5, 6] })
+  expect(JSON.parse(own.parts.get(Armed.key)!)).toEqual({ target: 9, until: 11 })
+  expect(JSON.parse(foreign.parts.get(Armed.key)!)).toEqual({ until: 11 })
+})
+
+test('изменение одного закрытого поля доходит союзнику и не меняет прежний кадр владельца', () => {
+  const world = new World()
+  const id = world.spawn(Owner({ player: 1 }), Magazine({ ammo: 3 }))
+  const before = wireOf(world, id, 1, 4)
+  world.get(id, Magazine)!.ammo--
+  const next = createWireFrame(world, 4)
+  expect(next(id, 2, [], false).parts.has(Magazine.key)).toBe(false)
+  const ally = next(id, 2, [1], false)
+  expect(JSON.parse(ally.parts.get(Magazine.key)!)).toEqual({ ammo: 2 })
+  expect(JSON.parse(before.parts.get(Magazine.key)!)).toEqual({ ammo: 3 })
+})
+
+test('снятый путь исчезает при возврате здания к пассивной сводке', () => {
+  const world = new World()
+  const id = placeBuilding(world, 'pipe', 2, 2, 1)
+  world.add(id, Path({ points: [4, 4] }))
+  const before = wireOf(world, id, 1, 0)
+  world.remove(id, Path)
+  const next = createWireFrame(world, 0)
+  expect(next.quiet(id)).toBeDefined()
+  expect(next(id, 1, [], false).parts.has(Path.key)).toBe(false)
+  expect(before.parts.has(Path.key)).toBe(true)
 })
 
 test('пассивное здание вновь попадает в очередь после правки здоровья или состава компонентов', () => {

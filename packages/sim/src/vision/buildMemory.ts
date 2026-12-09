@@ -24,8 +24,16 @@ export interface BuildMemorySave {
   known: Record<string, number[]>
 }
 
-/** Копирует только наблюдаемые поля. Тем же списком отсеиваются частные компоненты из старых KHRS. */
-function snapshot(position: Remembered['Position'], building: Remembered['Building'], owner?: Remembered['Owner'], health?: Remembered['Health'], site?: Remembered['Site']): Remembered {
+/** Сверяем только наблюдаемые поля. При загрузке тем же списком отсеиваем частные сведения из старых KHRS. */
+function snapshot(
+  position: Remembered['Position'], building: Remembered['Building'], owner?: Remembered['Owner'],
+  health?: Remembered['Health'], site?: Remembered['Site'], old?: Remembered,
+): Remembered {
+  if (old && old.Position.x === position.x && old.Position.y === position.y &&
+      old.Building.type === building.type && old.Building.phase === building.phase && old.Building.level === building.level &&
+      old.Owner?.player === owner?.player && old.Health?.value === health?.value && old.Health?.max === health?.max &&
+      old.Site?.type === site?.type && old.Site?.progress === site?.progress &&
+      old.Site?.demolish === site?.demolish && old.Site?.undo === site?.undo) return old
   return {
     Position: { x: position.x, y: position.y },
     Building: { type: building.type, phase: building.phase, level: building.level },
@@ -72,13 +80,6 @@ function seesBuilding(sees: (x: number, y: number) => boolean, at: Remembered['P
   return seesFootprint(sees, at.x, at.y, width, height)
 }
 
-/** Учитывает только примитивы, вошедшие в сохранённую проекцию компонента. */
-function unchanged<T extends object>(before: T | undefined, now: T | undefined) {
-  if (!before || !now) return before === now
-  for (const key in before) if (before[key] !== now[key]) return false
-  return true
-}
-
 /** В симуляции и при полном сетевом снимке игрок запоминает здания, пока видит хотя бы один тайл основания. */
 export function observeBuildings(sim: Sim, player: number) {
   if (sim.options.fog === false) return
@@ -86,29 +87,32 @@ export function observeBuildings(sim: Sim, player: number) {
   const sees = vision.seer(player)
   const seen = new Set<number>()
   let known = buildMemory.known.get(player)
+  // Искать снесённые и перенесённые здания нужно, только если встретили не все прежние записи.
+  let unseen = known?.size ?? 0
   for (const cell of vision.seenCells(player, TRACE_CELL)) {
-    for (const id of occupancy.inCell(cell) ?? []) {
+    const buildings = occupancy.inCell(cell)
+    if (!buildings) continue
+    for (const id of buildings) {
       if (seen.has(id)) continue
       const owner = world.get(id, Owner)
       if (owner?.player === player) {
-        known?.delete(id)
+        if (known?.delete(id)) unseen--
         continue
       }
       const position = world.get(id, Position)!
       const building = world.get(id, Building)!
       if (!seesBuilding(sees, position, building.type)) continue
       seen.add(id)
-      const health = world.get(id, Health)
-      const site = world.get(id, Site)
       const old = known?.get(id)
-      if (old && unchanged(old.Position, position) && unchanged(old.Building, building) &&
-          unchanged(old.Owner, owner) && unchanged(old.Health, health) && unchanged(old.Site, site)) continue
+      if (old) unseen--
+      const current = snapshot(position, building, owner, world.get(id, Health), world.get(id, Site), old)
+      if (current === old) continue
       if (!known) buildMemory.known.set(player, (known = new Map()))
-      known.set(id, snapshot(position, building, owner, health, site))
+      known.set(id, current)
     }
   }
   // В тумане здание могли снести или перенести редактором. Его прежнее место забывается лишь при осмотре.
-  if (known) for (const [id, old] of known) {
+  if (known && unseen) for (const [id, old] of known) {
     if (!seen.has(id) && seesBuilding(sees, old.Position, old.Building.type)) known.delete(id)
   }
 }

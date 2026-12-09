@@ -32,6 +32,8 @@ export function isWalkable(sim: GameView, x: number, y: number, foot = false, oc
   return building === undefined || isOpenGate(sim, building)
 }
 
+const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const
+
 /**
  * Куда техника доедет из тайла (x, y): тайлы заливкой по isWalkable, не больше limit штук; ключи — tileKey.
  * Сам тайл (x, y) в наборе, даже если стоять в нём нельзя (например, под ним здание). foot — куда дойдёт пехота.
@@ -42,7 +44,7 @@ export function vehicleReach(sim: Sim, x: number, y: number, limit: number, foot
   for (let at = 0; at < queue.length && reached.size < limit; at += 2) {
     const fromX = queue[at]
     const fromY = queue[at + 1]
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    for (const [dx, dy] of SIDES) {
       const tileX = fromX + dx
       const tileY = fromY + dy
       const key = tileKey(tileX, tileY)
@@ -150,13 +152,14 @@ export function freeTilesNear(sim: Sim, x: number, y: number, count: number, fro
   const tiles: number[] = []
   for (let radius = fromRadius; radius <= searchRadius && tiles.length < count * 2; radius++) {
     for (let dy = -radius; dy <= radius; dy++) {
-      for (let dx = -radius; dx <= radius; dx++) {
-        // Только кольцо на расстоянии radius: внутренние тайлы уже проверены.
-        if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue
+      // Первая и последняя строки целиком, в остальных только левый и правый края.
+      const step = Math.abs(dy) === radius ? 1 : radius * 2
+      for (let dx = -radius; dx <= radius; dx += step) {
         const tileX = x + dx * GROUP_SPACING
         const tileY = y + dy * GROUP_SPACING
-        if (tiles.length >= count * 2 || blocked?.has(tileKey(tileX, tileY))) continue
-        if (canStand(sim, air, tileX, tileY, foot)) tiles.push(tileX, tileY)
+        if (blocked?.has(tileKey(tileX, tileY)) || !canStand(sim, air, tileX, tileY, foot)) continue
+        tiles.push(tileX, tileY)
+        if (tiles.length >= count * 2) return tiles
       }
     }
   }

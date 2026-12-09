@@ -5,7 +5,7 @@ import {
   Magazine, Mark, Missile, Off, Orders, Owner, Path, Pave, Player, Position, Producer, Reactor, Repair, Research,
   Scan, Shield, Shot, Silo, Site, Tactics, Trade, Transfer, Turret, Unit, Unreachable, Upgrade, Wanted,
 } from '@kharos/sim/components'
-import type { Remembered } from '@kharos/sim/vision'
+import type { Remembered, Sighting } from '@kharos/sim/vision'
 import { POSITION, quantize, WIRE_PRECISION, type Motion } from './codec'
 
 /** Округление убирает из рассылки дрожь в последних знаках у стоящих юнитов. */
@@ -14,7 +14,7 @@ const round = (_key: string, value: unknown) =>
 
 /** Сущность, какой она уходит игроку: JSON компонентов по имени и движение — место и поворот, см. codec.ts. */
 export interface Wired {
-  parts: Map<string, string>
+  parts: ReadonlyMap<string, string>
   motion?: Motion
   /** Чей это: чужим видны только разрешённые поля. undefined — ничей. */
   owner?: number
@@ -26,9 +26,21 @@ export interface Wired {
 
 interface WirePart {
   component: Component
-  encode: (data: object, tick: number) => string
+  encode: (data: object, tick: number, slot: WireSlot) => string
   /** Есть у сведений, открытых противнику. Для шахты, ракеты, стрелка и строящейся базы ему видна часть данных. */
   foreign?: true | ((json: string, wired: Wired) => string | undefined)
+}
+
+/** Запись живёт от добавления компонента до его удаления. Данные и копия открытых полей относятся к одной сущности. */
+interface WireSlot {
+  part: WirePart
+  /** Неотслеживаемые компоненты сохраняют ссылку при set(). Отслеживаемые читаем через WorldView. */
+  data?: object
+  cached?: { fields: object; json: string }
+  /** Крепления относятся к текущему компоненту Carrier. */
+  turrets?: ListSnapshot
+  /** Строка последней сводки. При замене компонента заменяется и вся запись. */
+  json?: string
 }
 
 function project<T extends object>(component: Component<T>, select: (data: T, tick: number) => object, foreign: WirePart['foreign']): WirePart {
@@ -36,28 +48,43 @@ function project<T extends object>(component: Component<T>, select: (data: T, ti
   return { component, encode: (data, tick) => JSON.stringify(select(data as T, tick), round), foreign }
 }
 
+/** ECS может менять данные на месте. Сверяем примитивы, вложенные массивы и объекты кодируем каждый раз. */
+function encodeFields<T extends object>(source: T, keys: readonly (keyof T)[], slot: WireSlot) {
+  if (!keys.length) return '{}'
+  const cached = slot.cached
+  if (cached) {
+    const previous = cached.fields as Partial<T>
+    let i = 0
+    while (i < keys.length && previous[keys[i]] === source[keys[i]]) i++
+    if (i === keys.length) return cached.json
+  }
+  const visible: Partial<T> = {}
+  let nested = false
+  for (const key of keys) {
+    const value = source[key]
+    visible[key] = value
+    if (value !== null && typeof value === 'object') nested = true
+  }
+  const json = JSON.stringify(visible, round)
+  slot.cached = nested ? undefined : { fields: visible, json }
+  return json
+}
+
 /** Поля, открытые всем, кто видит сущность. Новое поле ECS появляется в сети после решения о его видимости. */
 function fields<T extends object>(component: Component<T>, ...keys: (keyof T)[]): WirePart {
-  const cache = new WeakMap<T, { fields: Partial<T>; json: string }>()
+  return { component, foreign: true, encode: (data, _tick, slot) => encodeFields(data as T, keys, slot) }
+}
+
+/** Эти поля сверяются у каждого пассивного здания. Читаем их напрямую, при совпадении возвращаем прежнюю копию. */
+function scalarFields<T extends object>(component: Component<T>, select: (data: T, old?: Partial<T>) => Partial<T>): WirePart {
   return {
-    component,
-    foreign: true,
-    encode(data) {
-      if (!keys.length) return '{}'
-      const source = data as T
-      const cached = cache.get(source)
-      if (cached && keys.every(key => cached.fields[key] === source[key])) return cached.json
-      const visible: Partial<T> = {}
-      let nested = false
-      for (const key of keys) {
-        const value = source[key]
-        visible[key] = value
-        if (value !== null && typeof value === 'object') nested = true
-      }
-      const json = JSON.stringify(visible, round)
-      // ECS может менять данные на месте. Сверяем примитивы, вложенные массивы и объекты кодируем каждый раз.
-      if (!nested) cache.set(source, { fields: visible, json })
-      else if (cached) cache.delete(source)
+    component, foreign: true,
+    encode(data, _tick, slot) {
+      const cached = slot.cached
+      const fields = select(data as T, cached?.fields as Partial<T> | undefined)
+      if (cached && fields === cached.fields) return cached.json
+      const json = JSON.stringify(fields, round)
+      slot.cached = { fields, json }
       return json
     },
   }
@@ -65,6 +92,23 @@ function fields<T extends object>(component: Component<T>, ...keys: (keyof T)[])
 
 /** Состояние для владельца, союзника и редактора. У ничейного объекта прежняя видимость полных сведений. */
 const side = (component: Component): WirePart => ({ component, encode: data => JSON.stringify(data, round) })
+
+interface ListSnapshot {
+  values: number[]
+  json: string
+}
+
+/** Элементы могут меняться на месте. Копию и строку храним у той же сущности, что и остальные сетевые поля. */
+function numberList(key: 'points' | 'turrets', values: number[], previous?: ListSnapshot): ListSnapshot {
+  if (previous && previous.values.length === values.length) {
+    let i = 0
+    while (i < values.length && values[i] === previous.values[i]) i++
+    if (i === values.length) return previous
+  }
+  return { values: values.slice(), json: JSON.stringify({ [key]: values }, round) }
+}
+
+const armedFields = ['target', 'until'] as const
 
 function missileCourse(json: string): string {
   const { fromX, fromY, toX, toY, born } = JSON.parse(json) as ReturnType<typeof Missile.create>
@@ -74,17 +118,27 @@ function missileCourse(json: string): string {
 
 /**
  * Порядок задаёт формат пакета. Для каждого нового сохраняемого компонента надо решить, что получит клиент.
- * Путь уходит отдельно своим через pathOf. Последствие аварии представлено взрывом Blast.
+ * Путь уходит только своей стороне. Последствие аварии представлено взрывом Blast.
  */
 const transmitted: WirePart[] = [
   fields(Position, 'x', 'y'),
-  fields(Building, 'type', 'phase', 'level'),
-  fields(Health, 'value', 'max', 'repairable', 'regen'),
+  scalarFields(Building, ({ type, phase, level }, old) =>
+    old && old.type === type && old.phase === phase && old.level === level ? old : { type, phase, level }),
+  scalarFields(Health, ({ value, max, repairable, regen }, old) =>
+    old && old.value === value && old.max === max && old.repairable === repairable && old.regen === regen
+      ? old : { value, max, repairable, regen }),
   side(Repair),
   fields(Turret, 'type', 'angle'),
   fields(Attached, 'parent', 'along', 'across'),
-  fields(Carrier, 'turrets'),
-  fields(Owner, 'player'),
+  {
+    component: Carrier, foreign: true,
+    encode(data, _tick, slot) {
+      const { turrets } = data as ReturnType<typeof Carrier.create>
+      slot.turrets = numberList('turrets', turrets, slot.turrets)
+      return slot.turrets.json
+    },
+  },
+  scalarFields(Owner, ({ player }, old) => old && old.player === player ? old : { player }),
   fields(Unit, 'type'),
   // Счёт игрока и груз в трубе (Batch) целиком доступны только своей стороне, см. shownBy в vision/entities.ts.
   fields(Player, 'id', 'credits', 'earned', 'rewards', 'away', 'camera', 'research', 'plan', 'progress', 'lab', 'safe', 'allies', 'head', 'offered', 'asked'),
@@ -104,8 +158,14 @@ const transmitted: WirePart[] = [
   side(Trade),
   side(Transfer),
   // Тики конца перезарядки и рождения эффекта постоянны при меняющемся таймере.
-  project(Armed, ({ target, cooldown }, tick) => ({ target, until: cooldown > 0 ? tick + cooldown : 0 }),
-    json => JSON.stringify({ until: JSON.parse(json).until })),
+  {
+    component: Armed,
+    encode(data, tick, slot) {
+      const { target, cooldown } = data as ReturnType<typeof Armed.create>
+      return encodeFields({ target, until: cooldown > 0 ? tick + cooldown : 0 }, armedFields, slot)
+    },
+    foreign: json => JSON.stringify({ until: JSON.parse(json).until }),
+  },
   project(Shot, ({ weapon, player, source, target, fromX, fromY, toX, toY, life, blocked, air, age }, tick) =>
     ({ weapon, player, source, target, fromX, fromY, toX, toY, life, blocked, air, born: tick - age }), true),
   project(Blast, ({ size, life, lift, age }, tick) => ({ size, life, lift, born: tick - age }), true),
@@ -132,7 +192,7 @@ const transmitted: WirePart[] = [
   fields(Glare, 'radius', 'until'),
   fields(Dig, 'kind', 'cost', 'work', 'peakX', 'peakY'),
   side(Unreachable),
-  side(Magazine),
+  { ...fields(Magazine, 'ammo'), foreign: undefined },
   side(Wanted),
 ]
 
@@ -144,11 +204,13 @@ const partOrder = new Map(entityParts.map((part, at) => [part, at]))
 const quietParts = new Set<Component>([Building, Health, Owner])
 
 interface WireLayout {
-  parts: WirePart[]
-  /** Неотслеживаемые компоненты сохраняют ссылку при set(). Отслеживаемые читаем через WorldView. */
-  data: (object | undefined)[]
+  slots: WireSlot[]
   quiet: boolean
   snapshot?: Wired
+  /** Путь сверяется отдельно от компонентов, доступ к нему зависит от стороны получателя. */
+  path?: ListSnapshot
+  /** За один тик возможны несколько рассылок, например при входе новой вкладки. */
+  checked?: symbol
 }
 
 const layouts = new WeakMap<WorldView, Map<Entity, WireLayout>>()
@@ -159,23 +221,20 @@ function layoutsOf(world: WorldView) {
   if (saved) return saved
   const byEntity = new Map<Entity, WireLayout>()
   const changed = (layout: WireLayout) => {
-    layout.quiet = layout.parts.length === quietParts.size && layout.parts.every(part => quietParts.has(part.component))
+    layout.quiet = layout.slots.length === quietParts.size && layout.slots.every(slot => quietParts.has(slot.part.component))
     layout.snapshot = undefined
   }
   for (const [part, order] of partOrder) {
     world.observe([part.component], (entity, value) => {
       let layout = byEntity.get(entity)
-      if (!layout) byEntity.set(entity, (layout = { parts: [], data: [], quiet: false }))
-      const next = layout.parts.findIndex(other => partOrder.get(other)! > order)
-      const at = next === -1 ? layout.parts.length : next
-      layout.parts.splice(at, 0, part)
-      layout.data.splice(at, 0, part.component.tracked ? undefined : value)
+      if (!layout) byEntity.set(entity, (layout = { slots: [], quiet: false }))
+      const slot = { part, data: part.component.tracked ? undefined : value }
+      const next = layout.slots.findIndex(other => partOrder.get(other.part)! > order)
+      layout.slots.splice(next === -1 ? layout.slots.length : next, 0, slot)
       changed(layout)
       return () => {
-        const at = layout.parts.indexOf(part)
-        layout.parts.splice(at, 1)
-        layout.data.splice(at, 1)
-        if (!layout.parts.length) byEntity.delete(entity)
+        layout.slots.splice(layout.slots.indexOf(slot), 1)
+        if (!layout.slots.length) byEntity.delete(entity)
         else changed(layout)
       }
     })
@@ -184,7 +243,7 @@ function layoutsOf(world: WorldView) {
   return byEntity
 }
 
-const noParts: readonly WirePart[] = []
+const noParts: readonly WireSlot[] = []
 
 /**
  * Владелец и союзники получают полный набор компонентов. У противника виден пуск шахты и курс ракеты.
@@ -205,19 +264,41 @@ function seenBy(wired: Wired, viewer: number, friends: readonly number[] = []): 
 }
 
 /**
- * Сущность, какой она уходит игрокам, кроме пути: хозяину целиком, чужим — через seenBy; пусто — сущности в сети нечего показать. Не зависит от того,
- * кто смотрит: хост собирает её раз за тик и раздаёт всем, кто её видит. Турель на носителе клиент ставит на место
- * сам: её место меняется с каждым шагом носителя.
+ * Карта частей остаётся у подключений до их следующей сверки. При правке собираем новую,
+ * а при одном лишь движении оставляем ту же карту. Смена состава компонентов сбрасывает snapshot.
  */
-function projectEntity(world: WorldView, entity: Entity, tick: number, components: readonly WirePart[], data?: WireLayout['data']): Wired {
-  const parts = new Map<string, string>()
-  for (let at = 0; at < components.length; at++) {
-    const { component, encode } = components[at]
-    const value = data?.[at] ?? world.get(entity, component)
-    if (value !== undefined) parts.set(component.key, encode(value, tick))
+function projectEntity(world: WorldView, entity: Entity, tick: number, layout?: WireLayout): Wired {
+  const previous = layout?.snapshot
+  const slots = layout?.slots ?? noParts
+  let changed = false
+  for (const slot of slots) {
+    const { component, encode } = slot.part
+    const value = slot.data ?? world.get(entity, component)
+    const json = value === undefined ? undefined : encode(value, tick, slot)
+    if (slot.json !== json) {
+      slot.json = json
+      changed = true
+    }
   }
-  const owner = world.get(entity, Owner)?.player ?? world.get(entity, Missile)?.player ?? world.get(entity, Chaser)?.player
-  return { parts, owner, drop: world.has(entity, Drop), motion: motionOf(world, entity) }
+  const player = world.get(entity, Owner)?.player
+  const path = player === undefined ? undefined : world.get(entity, Path)
+  const points = path && numberList('points', path.points, layout?.path)
+  if (layout) layout.path = points
+  const route = points?.json
+  const owner = player ?? world.get(entity, Missile)?.player ?? world.get(entity, Chaser)?.player
+  const motion = motionOf(world, entity)
+  let result: Wired
+  if (previous && !changed && previous.parts.get(Path.key) === route) {
+    result = { parts: previous.parts, owner, drop: previous.drop, motion }
+    if (previous.foreign) result.foreign = { parts: previous.foreign.parts, motion }
+  } else {
+    const parts = new Map<string, string>()
+    for (const slot of slots) if (slot.json !== undefined) parts.set(slot.part.component.key, slot.json)
+    if (route !== undefined) parts.set(Path.key, route)
+    result = { parts, owner, drop: world.has(entity, Drop), motion }
+  }
+  if (layout) layout.snapshot = result
+  return result
 }
 
 /** Застывшие публичные поля последнего наблюдения. Активные системы и частные поля остаются в живой проекции. */
@@ -235,15 +316,6 @@ function motionOf(world: WorldView, entity: Entity): Motion | undefined {
 
 const ownsPath = (owner: number | undefined, viewer: number, friends: readonly number[]) =>
   owner === viewer || (owner !== undefined && friends.includes(owner))
-const routes = new WeakMap<number[], { points: number[]; json: string }>()
-
-function pathJson({ points }: ReturnType<typeof Path.create>) {
-  const known = routes.get(points)
-  if (known && known.points.length === points.length && points.every((point, index) => point === known.points[index])) return known.json
-  const json = JSON.stringify({ points }, round)
-  routes.set(points, { points: points.slice(), json })
-  return json
-}
 
 /** Чтение одной сущности вне групповой рассылки. */
 export function wireOf(world: WorldView, entity: Entity, viewer: number, tick: number, friends: readonly number[] = []): Wired {
@@ -259,20 +331,14 @@ export function createWireFrame(world: WorldView, tick: number) {
     let shared = entities.get(entity)
     if (!shared) {
       const layout = layouts.get(entity)
-      shared = quiet(entity) ?? projectEntity(world, entity, tick, layout?.parts ?? noParts, layout?.data)
+      const stable = layout?.quiet ? quiet(entity) : undefined
+      shared = stable ?? projectEntity(world, entity, tick, layout)
       entities.set(entity, shared)
     }
     const view = editor ? shared : seenBy(shared, viewer, friends)
     // У чужой проекции маршрут уже отфильтрован общими правилами.
     if (view !== shared) return view
-    const path = world.get(entity, Path)
-    if (!path) return shared
-    const owner = world.get(entity, Owner)?.player
-    if (owner === undefined) return shared
-    if (ownsPath(owner, viewer, friends)) {
-      if (!shared.parts.has(Path.key)) shared.parts.set(Path.key, pathJson(path))
-      return shared
-    }
+    if (!shared.parts.has(Path.key) || ownsPath(shared.owner, viewer, friends)) return shared
     // Редактор и зритель ничейного юнита видят его компоненты, кроме маршрута.
     let restricted = withoutRoutes.get(entity)
     if (!restricted) {
@@ -286,26 +352,29 @@ export function createWireFrame(world: WorldView, tick: number) {
 
   // Пассивные здания попадают в очередь по изменению сетевого состояния. Данные ECS читаются как обычно, в том числе
   // после правки на месте. Смена состава компонентов возвращает сущность к обычному обходу.
-  const quietStates = new Map<Entity, Wired>()
-  function quiet(entity: Entity): Wired | undefined {
+  const frame = Symbol()
+  function quiet(entity: Entity, sight?: Sighting): Wired | undefined {
     const layout = layouts.get(entity)
-    if (!layout?.quiet || world.has(entity, Path)) return
-    const checked = quietStates.get(entity)
-    if (checked) return checked
+    if (!layout?.quiet) return
     const old = layout.snapshot
-    const position = world.get(entity, Position)
-    if (!position || world.has(entity, Attached)) return
-    const owner = world.get(entity, Owner)?.player
-    if (old?.motion && old.owner === owner &&
-        old.motion[0] === Math.round(position.x * POSITION) && old.motion[1] === Math.round(position.y * POSITION) &&
-        layout.parts.every(({ component, encode }, at) => old.parts.get(component.key) === encode(layout.data[at] ?? world.get(entity, component)!, tick))) {
-      quietStates.set(entity, old)
-      return old
+    if (old && layout.checked === frame) return old
+    // В quietParts нет Attached. У такого здания обзор содержит его собственные координаты и владельца.
+    // Путь передаётся отдельно и в состав сетевых полей не входит.
+    if (sight?.width === 0 || world.has(entity, Path)) return
+    const position = sight ?? world.get(entity, Position)
+    if (!position) return
+    layout.checked = frame
+    if (old?.motion && !old.parts.has(Path.key) && old.owner === (sight?.owner ?? world.get(entity, Owner)?.player) &&
+        old.motion[0] === Math.round(position.x * POSITION) && old.motion[1] === Math.round(position.y * POSITION)) {
+      let at = 0
+      for (; at < layout.slots.length; at++) {
+        const slot = layout.slots[at]
+        const { component, encode } = slot.part
+        if (slot.json !== encode(slot.data ?? world.get(entity, component)!, tick, slot)) break
+      }
+      if (at === layout.slots.length) return old
     }
-    const next = projectEntity(world, entity, tick, layout.parts, layout.data)
-    layout.snapshot = next
-    quietStates.set(entity, next)
-    return next
+    return projectEntity(world, entity, tick, layout)
   }
 
   return Object.assign(read, { quiet })

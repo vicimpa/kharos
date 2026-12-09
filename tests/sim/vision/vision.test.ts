@@ -1,10 +1,11 @@
-import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
+import { World } from '@kharos/engine/ecs'
+import { DEFAULT_CONFIG, tileKey } from '@kharos/engine/terrain'
 import { expect, test } from 'bun:test'
 import { type Sim, createSim } from '@kharos/sim'
 import { BUILDINGS, placeBuilding } from '@kharos/sim/base'
-import { Position } from '@kharos/sim/components'
+import { Glare, Position } from '@kharos/sim/components'
 import { spawnUnit } from '@kharos/sim/units'
-import { buildingSight, unitSight } from '@kharos/sim/vision'
+import { buildingSight, createVision, unitSight } from '@kharos/sim/vision'
 import { throughJson } from '../../fixtures/throughJson'
 import { createHost } from '@kharos/session/host'
 import { decodeServer } from '@kharos/session/protocol'
@@ -12,6 +13,76 @@ import { createReplica, type Replica } from '@kharos/session/replica'
 import { TICK } from '../../fixtures/time'
 
 const options = { generator: DEFAULT_CONFIG, size: 256 }
+
+test('перекрывающиеся круги сохраняют порядок ячеек и слов при открытии и потере тайлов', () => {
+  const world = new World()
+  const vision = createVision(world, { left: 0, top: 0, right: 65, bottom: 1 }, () => 0)
+  const light = (x: number) => world.spawn(Glare({ radius: 7, until: 1 }), Position({ x: x + 0.5, y: 0.5 }))
+  const right = light(38)
+  const left = light(14)
+  light(26)
+  // Сначала открыты тайлы 31–45, затем 7–21 и оставшийся промежуток 22–30.
+  const field = vision.field(1)
+  const revision = field.changed
+  expect([...vision.seenCells(1, 8)]).toEqual([3, 4, 5, 0, 1, 2].map(x => tileKey(x, 0)))
+  world.set(right, Position, { x: 59.5 })
+  world.set(left, Position, { x: 0.5 })
+  vision.refresh(1)
+  // Новый обзор состоит из 52–64, 0–7 и 19–33. В обоих полных словах часть тайлов закрылась.
+  expect(vision.sightSince(1, revision)?.words).toEqual([1, 0xfff00003, 2, 1, 0, 0xfff800ff])
+  expect([...vision.seenCells(1, 8)]).toEqual([6, 7, 8, 0, 2, 3, 4].map(x => tileKey(x, 0)))
+  const changed: number[] = []
+  expect(vision.changedTiles(1, revision, x => changed.push(x))).toBe(true)
+  const range = (start: number, end: number) => Array.from({ length: end - start + 1 }, (_, i) => start + i)
+  expect(changed).toEqual([...range(34, 45), ...range(52, 64), ...range(0, 6), ...range(8, 18)])
+  expect(vision.map(1)).toEqual([0, 46, 6, 13])
+  vision.refresh(1)
+  expect(field.changed).toBe(revision + 1)
+})
+
+test('реплика видит ячейки в порядке тайлов, даже когда одно слово охватывает несколько строк', () => {
+  const bounds = { left: -5, top: -3, right: 6, bottom: 3 }
+  const vision = createVision(new World(), bounds, () => 0, true, 'replica')
+  vision.receiveSight(1, { words: [0, 0x80000007, 1, 0xf0ffaffc, 2, 3] })
+  for (const size of [1, 3, 8, 16]) {
+    const expected = new Set<number>()
+    for (let y = bounds.top; y < bounds.bottom; y++) {
+      for (let x = bounds.left; x < bounds.right; x++) {
+        if (vision.sees(1, x, y)) expected.add(tileKey(Math.floor(x / size), Math.floor(y / size)))
+      }
+    }
+    expect([...vision.seenCells(1, size)]).toEqual([...expected])
+  }
+})
+
+test('карта разведки объединяет отрезки через границы слов и строк, без хвоста последнего слова', () => {
+  const sim = createSim({ ...options, size: 35, height: 3 })
+  try {
+    const { vision } = sim
+    // У первого игрока открыты тайлы 0, 31–63 и 96–104. У второго границы точно между словами.
+    const runs = [[0, 1, 30, 33, 32, 9], [32, 32, 41], [105], [0, 105], [104, 1]]
+    for (const [i, map] of runs.entries()) {
+      vision.explore(i + 1, map)
+      expect(vision.map(i + 1)).toEqual(map)
+    }
+    const saved = sim.save()
+    vision.explore(1, [0, 105])
+    expect(vision.map(1)).toEqual([0, 105])
+    expect(saved.explored?.[1]).toEqual(runs[0])
+    expect(vision.map(2)).toEqual(runs[1])
+  } finally { sim.destroy() }
+})
+
+test('карта разведки сохраняет чередование на каждом бите двух полных слов', () => {
+  const sim = createSim({ ...options, size: 32, height: 2 })
+  try {
+    const alternating = Array(64).fill(1)
+    sim.vision.explore(1, alternating)
+    sim.vision.explore(2, [0, ...alternating])
+    expect(sim.vision.map(1)).toEqual(alternating)
+    expect(sim.vision.map(2)).toEqual([0, ...alternating])
+  } finally { sim.destroy() }
+})
 
 test('реплика применяет обзор и сущности одного кадра, даже когда положение разведчика сглаживается', () => {
   const sim = createSim(options)
@@ -71,6 +142,39 @@ test('догоняющий кадр восстанавливает развед�
   expect(replica.vision.explored(1, 0, 0)).toBe(true)
   expect(replica.vision.cells(1).cells).toEqual(vision.cells(1).cells)
   expect(replica.vision.seenCells(1, 16)).toEqual(vision.seenCells(1, 16))
+})
+
+test('разница обзора включает открытые и потерянные тайлы, при пропуске ревизии нужен полный обход', () => {
+  const sim = createSim({ ...options, size: 143, height: 83 })
+  try {
+    const scout = spawnUnit(sim, 'infantry', 1, -50, -8)
+    const { vision } = sim
+    const field = vision.field(1)
+    const revision = field.changed
+    const before = vision.cells(1).cells.slice()
+    sim.world.set(scout, Position, { x: 50, y: 8 })
+    vision.refresh(1)
+    const after = vision.cells(1).cells
+    const expected = new Set<number>()
+    for (let i = 0; i < before.length; i++) {
+      if (before[i] === after[i]) continue
+      const x = i % 143 + sim.bounds.left
+      const y = Math.floor(i / 143) + sim.bounds.top
+      expected.add(tileKey(x, y))
+    }
+    const changed: number[] = []
+    const record = (x: number, y: number) => changed.push(tileKey(x, y))
+    expect(vision.changedTiles(1, revision, record)).toBe(true)
+    expect(new Set(changed)).toEqual(expected)
+    expect(changed).toHaveLength(expected.size)
+    changed.length = 0
+    expect(vision.changedTiles(1, field.changed, record)).toBe(true)
+    expect(changed).toBeEmpty()
+    sim.world.set(scout, Position, { x: 0, y: 0 })
+    vision.refresh(1)
+    expect(vision.changedTiles(1, revision, record)).toBe(false)
+    expect(changed).toBeEmpty()
+  } finally { sim.destroy() }
 })
 
 test('битовый обзор передаёт границы изменённых тайлов, а разведка остаётся после ухода юнита', () => {
@@ -159,6 +263,8 @@ test('без тумана войны видно всё, и параметр пе
   expect(sim.vision.seesEntity(1, far)).toBe(true)
   // У игрока, у которого на карте ничего нет, — тоже.
   expect(sim.vision.sees(3, 0, 0)).toBe(true)
+  expect(sim.vision.map(3)).toEqual([0, options.size ** 2])
+  expect(sim.vision.players()).toContain(3)
   expect(createSim(throughJson(sim.save())).vision.sees(1, 100, -100)).toBe(true)
   expect(createSim(options).options.fog).toBeUndefined()
 })

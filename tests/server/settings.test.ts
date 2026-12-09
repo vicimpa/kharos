@@ -2,6 +2,16 @@ import { expect, test } from 'bun:test'
 import { defaultSettings, mergeSettings } from '@kharos/server/settings'
 import { needsRenewal, sslipName } from '@kharos/server/tls'
 
+test('по умолчанию сервер компенсирует опоздания, обычный интервал доступен для сравнения', () => {
+  const defaults = defaultSettings()
+  expect(defaults.timer).toBe('compensated')
+  expect(mergeSettings(defaults, { timer: 'interval' }).timer).toBe('interval')
+  const warnings: string[] = []
+  expect(mergeSettings(defaults, { timer: 'other' }, warnings).timer).toBe('compensated')
+  expect(warnings).toHaveLength(1)
+  expect(warnings[0]).toContain('timer')
+})
+
 test('настройки сервера: известное берётся, опечатки и чужие типы пропускаются с предупреждением', () => {
   const defaults = defaultSettings()
   const warnings: string[] = []

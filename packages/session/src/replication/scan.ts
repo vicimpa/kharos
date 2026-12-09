@@ -21,7 +21,7 @@ function sightIndex(sightings: readonly Sighting[]) {
   const add = (index: Map<number, number[]>, key: number, at: number) => {
     let list = index.get(key)
     if (!list) index.set(key, (list = []))
-    if (list.at(-1) !== at) list.push(at)
+    if (list[list.length - 1] !== at) list.push(at)
   }
   const cell = (x: number) => Math.floor(x / CELL)
   for (let at = 0; at < sightings.length; at++) {
@@ -70,7 +70,7 @@ export function scanWorld(sim: Sim, viewers = 1) {
     ids.push(entity)
     sightings.push(sightingOf(world, entity))
   }
-  const briefs: (Brief | undefined)[] = []
+  const briefs: (Brief | undefined)[] = new Array(ids.length)
   const visibleByPlayer = new Map<number, number[]>()
 
   /** Что о сущности нужно очереди. Берётся из её Sighting, где можно: он уже собран, а сущностей тысячи. */
@@ -103,6 +103,7 @@ export function scanWorld(sim: Sim, viewers = 1) {
   let allVisible: number[] | undefined
   let indexed: ReturnType<typeof sightIndex> | undefined
   let checked: Uint32Array | undefined
+  let selected: Uint32Array | undefined
   let pass = 0
   const visible = (player: number, friends: readonly number[], editor: boolean) => {
     if (editor) return allVisible ??= ids.map((_, at) => at)
@@ -115,13 +116,14 @@ export function scanWorld(sim: Sim, viewers = 1) {
     } else {
       const { publicIndices, byOwner, byAlly, byViewer, byCell } = indexed ??= sightIndex(sightings)
       const seen = checked ??= new Uint32Array(ids.length)
+      const bits = selected ??= new Uint32Array(Math.ceil(ids.length / 32))
       const revision = ++pass
       const include = (list: readonly number[] | undefined, checkSight = false) => {
         if (!list) return
         for (const at of list) {
           if (seen[at] === revision) continue
           seen[at] = revision
-          if (!checkSight || shownBy(player, sees, sightings[at], friends)) found.push(at)
+          if (!checkSight || shownBy(player, sees, sightings[at], friends)) bits[at >>> 5] |= 1 << (at & 31)
         }
       }
       include(publicIndices)
@@ -129,8 +131,17 @@ export function scanWorld(sim: Sim, viewers = 1) {
       include(byViewer.get(player))
       for (const friend of friends) include(byAlly.get(friend))
       for (const cell of sim.vision.seenCells(player, CELL)) include(byCell.get(cell), true)
-      // Порядок обхода мира решает при равном приоритете рассылки.
-      found.sort((a, b) => a - b)
+      // При равном приоритете важен порядок мира. Читаем биты от младших к старшим и освобождаем
+      // буфер перед следующим игроком. Готовый список остаётся у всех вкладок этого игрока.
+      for (let word = 0; word < bits.length; word++) {
+        let mask = bits[word]
+        if (!mask) continue
+        bits[word] = 0
+        while (mask) {
+          found.push(word * 32 + 31 - Math.clz32(mask & -mask))
+          mask &= mask - 1
+        }
+      }
     }
     visibleByPlayer.set(player, found)
     return found

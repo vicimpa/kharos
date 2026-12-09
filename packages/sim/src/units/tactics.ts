@@ -2,7 +2,7 @@ import type { Entity } from '@kharos/engine/ecs'
 import { NONE, isOwn, onTurn } from '../common'
 import { Armed, Path, Position, Tactics, Unit } from '../components'
 import type { GameView, Sim } from '../state'
-import { stopAttack, turretsOf, weaponOf } from '../combat/turrets'
+import { canFight, stopAttack, turretsOf, weaponOf } from '../combat/turrets'
 import { inBounds } from './passability'
 import { orderMove } from './destination'
 
@@ -131,11 +131,15 @@ export function clearTactics(sim: Sim, entity: Entity) {
  * стойках приказ идти — просто идти.
  */
 export function startMarch(sim: Sim, units: Entity[]) {
+  const { world } = sim
+  // Без компонента тактики юнит в обороне. Путь нужен только для агрессивной стойки.
+  if (!world.count(Tactics)) return
   for (const entity of units) {
-    const path = sim.world.get(entity, Path)
-    if (!path || stanceOf(sim, entity) !== 'aggressive') continue
-    if (![entity, ...turretsOf(sim, entity)].some((gunner) => sim.world.has(gunner, Armed))) continue
-    Object.assign(tacticsOf(sim, entity), { away: true, march: true, homeX: path.goalX, homeY: path.goalY })
+    const tactics = world.get(entity, Tactics)
+    if (tactics?.stance !== 'aggressive') continue
+    const path = world.get(entity, Path)
+    if (!path || !canFight(sim, entity)) continue
+    Object.assign(tactics, { away: true, march: true, homeX: path.goalX, homeY: path.goalY })
   }
 }
 

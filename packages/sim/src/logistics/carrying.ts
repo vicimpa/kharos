@@ -2,7 +2,7 @@ import type { Entity } from '@kharos/engine/ecs'
 import { NONE, isOwn, ownerOf } from '../common'
 import { Converting, Drop, Hauler, Inventory, Path, Site, Unit } from '../components'
 import { amountOf, beamFor, reaches, roomFor, transfer } from '../economy/inventory'
-import { ownTrucks, releaseHauler, seekBeam, seekDue } from './haulers'
+import { ownTrucks, releaseHauler, seekBeam, seekDue, type HaulPhase } from './haulers'
 import { manualTripAmount, spareOf } from './flows'
 import { GOODS, type Good } from '../economy/resources'
 import type { GameView, Sim } from '../state'
@@ -71,12 +71,12 @@ const foreignCargo = (sim: Sim, truck: Entity, resource: Good) => {
 }
 
 /** Раз в тик, после маршрутов: грузовики с ручным приказом возят по нему. */
-export function runCarry(sim: Sim) {
+export function runCarry(sim: Sim, measured?: (phase: HaulPhase) => void) {
   const { world } = sim
   const seeking: { truck: Entity; building: Entity; beam: Entity | undefined }[] = []
-  for (const [truck, hauler, cargo] of world.query(Hauler, Inventory)) {
+  world.batch([Hauler, Inventory], (truck, hauler, cargo) => {
     const order = hauler.order
-    if (!order || world.has(truck, Path) || world.has(truck, Converting)) continue
+    if (!order || world.has(truck, Path) || world.has(truck, Converting)) return
     const end = () => {
       hauler.order = null
       hauler.waiting = false
@@ -87,7 +87,7 @@ export function runCarry(sim: Sim) {
     const player = ownerOf(sim, truck)
     if (!isCarryTarget(sim, player, to, order.resource) || foreignCargo(sim, truck, order.resource) !== undefined) {
       end()
-      continue
+      return
     }
     const carried = amountOf(cargo, order.resource)
     const planned = manualTripAmount(order, cargo, carried)
@@ -98,29 +98,29 @@ export function runCarry(sim: Sim) {
         if (!reaches(sim, from, truck)) {
           if (seekDue(sim, truck, hauler)) seeking.push({ truck, building: from, beam: beamFor(sim, from, truck) })
           hauler.waiting = true
-          continue
+          return
         }
         hauler.waiting = false
         const moved = transfer(sim, from, truck, order.resource, Math.min(want, spare))
         hauler.loading = moved > EPSILON
-        if (moved > EPSILON) continue
+        if (moved > EPSILON) return
       }
       // Набрал, сколько нужно и влезает, или брать больше нечего: везёт, что есть, а пустой — приказ кончен.
       if (carried <= EPSILON) {
         end()
-        continue
+        return
       }
       order.full = true
     }
     if (carried <= EPSILON) {
       if (order.left <= EPSILON || order.from === NONE) end()
       else order.full = false
-      continue
+      return
     }
     if (!reaches(sim, truck, to)) {
       if (seekDue(sim, truck, hauler)) seeking.push({ truck, building: to, beam: beamFor(sim, truck, to) })
       hauler.waiting = true
-      continue
+      return
     }
     hauler.waiting = false
     const moved = transfer(sim, truck, to, order.resource, planned)
@@ -128,6 +128,8 @@ export function runCarry(sim: Sim) {
     order.left -= moved
     // Получателю некуда класть — приказ кончен: остаток грузовик отвезёт в хранилище сам.
     if (moved <= EPSILON) end()
-  }
+  })
+  measured?.('carry')
   for (const { truck, building, beam } of seeking) seekBeam(sim, truck, building, beam)
+  measured?.('paths')
 }

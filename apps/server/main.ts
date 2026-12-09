@@ -2,13 +2,17 @@ import { createHost, type Caller } from '@kharos/session/host'
 import { hostText } from '@kharos/i18n/messages'
 import { loadCatalog, t, textOf } from '@kharos/i18n/catalog'
 import { createSim } from '@kharos/sim'
+import { configuredWorkers } from './workers'
 import { createListener } from './listener'
 import { readSettings } from './settings'
+import { tickSchedule } from './timer'
 import { startWithTls } from './tls'
 import { createWorldWriter, loadWorld } from './worldFile'
 
 const REPORT_INTERVAL_SECONDS = 5
 const SAVE_INTERVAL_SECONDS = 30
+// На большой карте подготовка снимка занимает около 30 мс из 50. Первый круг сверки хост выполнит в любом случае.
+const SAVE_TICK_SHARE = 0.6
 
 const settings = readSettings(process.env.SETTINGS || 'settings.json')
 await loadCatalog(settings.lang)
@@ -20,7 +24,9 @@ const writeWorld = createWorldWriter(savePath, loaded?.extras)
 
 // Карта и погода у сохранённого мира свои, а правила — из настроек: их можно менять между запусками.
 const { generator, size, fog, weather, rules } = settings
-const sim = saved ? createSim({ ...saved.sim, rules }) : createSim({ generator, size, fog, weather, rules })
+const sim = createSim(saved ? { ...saved.sim, rules } : { generator, size, fog, weather, rules }, {
+  rows: configuredWorkers(),
+})
 const host = createHost(sim, undefined, saved, {
   admin: settings.admin,
   log: (text) => console.log(text),
@@ -38,34 +44,38 @@ const saveRequests: Caller[] = []
 async function saveWorld(): Promise<boolean> {
   const callers = saveRequests.splice(0)
   try {
-    await writeWorld(host.save())
+    await writeWorld(host.saveForFile())
     for (const caller of callers) caller.reply(hostText('worldSaved', { path: savePath }))
     return true
   } catch (error) {
     console.error(`мир не сохранён: ${error instanceof Error ? error.message : error}`)
     return false
   } finally {
-    // Снимок большого мира временно занимает десятки мегабайт.
-    Bun.gc(true)
+    // Во время партии синхронная сборка после автосохранения задерживает следующий тик.
+    // При частых ручных записях и без клиентов ограничиваем память, занятую снимками.
+    if (stopping || callers.length > 0 || host.peers === 0) Bun.gc(true)
   }
 }
 
-let last = performance.now()
 let sinceReport = 0
 let sinceSave = 0
 let ticks = 0
 let busy = 0
-setInterval(() => {
+function startTimer() {
+  const clock = tickSchedule(sim.time)
+  return clock.start(settings.timer, intervalMs => clock.advance(intervalMs / 1000, advance))
+}
+
+function advance(seconds: number) {
+  sinceSave += seconds
+  const autosave = sinceSave >= SAVE_INTERVAL_SECONDS
   const now = performance.now()
-  const seconds = (now - last) / 1000
-  last = now
-  if (stopping) return
-  const advanced = host.advance(seconds)
+  const queueDeadline = autosave ? now + sim.time.step * 1000 * (1 - SAVE_TICK_SHARE) : undefined
+  const advanced = host.advance(seconds, queueDeadline)
   ticks += advanced
   busy += performance.now() - now
 
-  sinceSave += seconds
-  if (advanced && (sinceSave >= SAVE_INTERVAL_SECONDS || saveRequests.length)) {
+  if (advanced && (autosave || saveRequests.length)) {
     sinceSave = 0
     void saveWorld()
   }
@@ -80,18 +90,23 @@ setInterval(() => {
   sinceReport = 0
   ticks = 0
   busy = 0
-}, host.sim.time.step * 1000)
+}
+
+let cancelTimer = startTimer()
 
 async function stop() {
   if (stopping) return
   stopping = true
+  cancelTimer()
   // Последние принятые приказы хранятся до ближайшего тика. Они должны попасть в итоговый снимок.
   host.advance(host.sim.time.step)
   if (!(await saveWorld())) {
     stopping = false
+    cancelTimer = startTimer()
     return
   }
   console.log(`мир сохранён в ${savePath}`)
+  sim.destroy()
   process.exit(0)
 }
 

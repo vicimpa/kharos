@@ -38,6 +38,11 @@ export class World {
     return this.entities.size
   }
 
+  /** Во время обхода удаление компонента встанет в очередь за ранее запрошенными добавлениями. */
+  get defersStructuralChanges() {
+    return this.iterating > 0
+  }
+
   private register(entity: Entity) {
     if (entity >= this.nextEntity) this.nextEntity = entity + 1
     this.entities.add(entity)
@@ -215,7 +220,12 @@ export class World {
 
   /** Сохраняет выбранные компоненты. Хост через keep исключает скрытые сущности. Пустые строки пропускаются. */
   snapshot(components: Component[], keep?: (entity: Entity) => boolean): WorldSnapshot {
-    return capture(this.entities, this.nextEntity, this.stores, components, keep)
+    return capture(this.entities, this.nextEntity, this.stores, components, copyData, keep)
+  }
+
+  /** Кодируем весь снимок сразу. Ссылки на живые компоненты остаются внутри синхронного вызова. */
+  snapshotJson(components: Component[], keep?: (entity: Entity) => boolean): string {
+    return JSON.stringify(capture(this.entities, this.nextEntity, this.stores, components, value => value, keep))
   }
 
   /** Заменяет мир снимком с сохранением номеров и порядка обхода. Наблюдатели остаются активны. */

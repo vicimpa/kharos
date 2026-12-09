@@ -1,7 +1,7 @@
 import { hostText, type Text } from '@kharos/i18n/messages'
 import type { Sim } from '@kharos/sim'
 import { Owner, Silo } from '@kharos/sim/components'
-import { isDefeated, protectedPlayers } from '@kharos/sim/players'
+import { defeatedPlayers, protectedPlayers } from '@kharos/sim/players'
 import type { createPlayerDirectory } from './players'
 
 type Notify = (player: number, text: Text) => void
@@ -11,7 +11,8 @@ export function createWorldNotices(
   sim: Sim, players: ReturnType<typeof createPlayerDirectory>, notice: Notify, tell: Notify,
 ) {
   const { names, nameOf, isHidden } = players
-  const defeated = new Set([...names.keys()].filter(who => isDefeated(sim, who)))
+  const announced = new Set<number>()
+  for (const who of defeatedPlayers(sim)) if (names.has(who)) announced.add(who)
   let launches = new Map<number, number>()
   let sheltered = protectedPlayers(sim)
   return {
@@ -22,7 +23,7 @@ export function createWorldNotices(
       sheltered = current
       return true
     },
-    restarted(player: number) { defeated.delete(player) },
+    restarted(player: number) { announced.delete(player) },
     reportTransfers() {
       for (const event of sim.events) {
         if (event.type === 'gift') {
@@ -47,9 +48,10 @@ export function createWorldNotices(
       launches = current
     },
     reportDefeats() {
+      const defeated = defeatedPlayers(sim)
       for (const who of names.keys()) {
-        if (defeated.has(who) || !isDefeated(sim, who)) continue
-        defeated.add(who)
+        if (announced.has(who) || !defeated.has(who)) continue
+        announced.add(who)
         if (!isHidden(who)) notice(who, hostText('defeated'))
       }
     },

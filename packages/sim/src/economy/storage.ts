@@ -23,12 +23,16 @@ export function roomFor(inventory: Stock, resource: Good, incoming?: Amounts) {
   return Math.max(0, Math.min(left, space))
 }
 
-/** Кладёт на склад до amount груза, сколько поместится. Возвращает, сколько положено. */
-export function put(inventory: Stock, resource: Good, amount: number) {
-  const moved = Math.max(0, Math.min(amount, roomFor(inventory, resource)))
+/** Источник отдаёт не больше свободного места. После списания повторно проверять склад не нужно. */
+export function receive(inventory: Stock, resource: Good, amount: number, withdraw?: (limit: number) => number) {
+  const limit = Math.max(0, Math.min(amount, roomFor(inventory, resource)))
+  const moved = limit && withdraw ? withdraw(limit) : limit
   if (moved) inventory.items[resource] = amountOf(inventory, resource) + moved
   return moved
 }
+
+/** Кладёт на склад до amount груза, сколько поместится. Возвращает, сколько положено. */
+export const put = (inventory: Stock, resource: Good, amount: number) => receive(inventory, resource, amount)
 
 /** Забирает со склада до amount груза, сколько есть. Возвращает, сколько забрано. */
 export function take(inventory: Stock, resource: Good, amount: number) {

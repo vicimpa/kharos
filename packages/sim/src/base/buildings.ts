@@ -184,6 +184,7 @@ export const isWall = (sim: Sim, entity: Entity) => {
 
 /** Площадка, основание которой накрывает тайл (x, y), или undefined. Площадок мало, поэтому простой перебор. */
 export function siteAt(sim: GameView, x: number, y: number): Entity | undefined {
+  if (!sim.world.count(Site)) return undefined
   for (const [entity, position, site] of sim.world.query(Position, Site)) {
     const { width, height } = BUILDINGS[site.type]
     if (x >= position.x && x < position.x + width && y >= position.y && y < position.y + height) return entity

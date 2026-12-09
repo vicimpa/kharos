@@ -175,6 +175,27 @@ export function offersOf(sim: GameView, entity: Entity): readonly Good[] {
   return ore ? [ore] : NOTHING_OFFERED
 }
 
+/** Здания, из которых свободный транспорт развозит готовое и остатки в хранилища. */
+export const isOutlet = (spec: BuildingSpec) => spec.refines || spec.assembles || spec.trades || spec.researches || spec.requester
+
+/** До перестройки сети постоянны только роли зданий. Товары и резервы меняются даже за один тик. */
+const cargoNodes = new WeakMap<Zone, { sources: Entity[]; stores: Entity[]; outlets: Entity[] }>()
+
+export function cargoIn(sim: GameView, zone: Zone) {
+  let nodes = cargoNodes.get(zone)
+  if (nodes) return nodes
+  nodes = { sources: [], stores: [], outlets: [] }
+  for (const entity of zone.buildings) {
+    const spec = buildingSpec(sim.world.get(entity, Building)!.type)
+    const outlet = isOutlet(spec)
+    if (spec.stores) nodes.stores.push(entity)
+    if (outlet) nodes.outlets.push(entity)
+    if (spec.stores || outlet || spec.extract) nodes.sources.push(entity)
+  }
+  cargoNodes.set(zone, nodes)
+  return nodes
+}
+
 /**
  * Кто в сети что отдаёт: возвращённая функция даёт здания сети, отдающие груз, в порядке зданий сети. Трубы, колодцы
  * и электростанции не отдают ничего, а их в сети большой базы тысячи — перебирать их на каждый вопрос дорого. Годится,
@@ -186,7 +207,7 @@ export function offerIndex(sim: GameView) {
     let goods = offering.get(zone)
     if (!goods) {
       offering.set(zone, (goods = new Map()))
-      for (const source of zone.buildings) {
+      for (const source of cargoIn(sim, zone).sources) {
         for (const good of offersOf(sim, source)) {
           const list = goods.get(good)
           if (list) list.push(source)
@@ -198,9 +219,6 @@ export function offerIndex(sim: GameView) {
   }
 }
 const NOTHING_OFFERING: readonly Entity[] = []
-
-/** Здания, из которых свободный транспорт развозит готовое и остатки в хранилища. */
-export const isOutlet = (spec: BuildingSpec) => spec.refines || spec.assembles || spec.trades || spec.researches || spec.requester
 
 /** Лишнее на станции запроса и сырьё прежнего рецепта вывозят до последней доли. */
 export function outletCargo(sim: Sim, flows: Flows, source: Entity, resource: Good, transport: 'truck' | 'pipe') {
@@ -251,23 +269,25 @@ export function indexRequests(sim: GameView, players: Iterable<number>) {
     materials: [], refineries: [], labs: [], workshops: [], feeds: [], suppliers: [], stations: [], sales: [],
   })
   // Каждый обход сохраняет прежний порядок равнозначных заявок внутри одного владельца.
-  for (const [entity, owner] of world.query(Owner, Inventory)) {
+  world.batch([Owner, Inventory], (entity, owner) => {
     const list = byPlayer.get(owner.player)
     if (list && (world.has(entity, Site) || world.has(entity, Producer))) list.materials.push(entity)
-  }
-  for (const [entity, owner, , building] of world.query(Owner, Inventory, Building)) {
+  })
+  world.batch([Owner, Inventory, Building], (entity, owner, _, building) => {
     if (buildingSpec(building.type).refines) byPlayer.get(owner.player)?.refineries.push(entity)
-  }
-  for (const [entity, building, owner] of world.query(Building, Owner)) {
+  })
+  world.batch([Building, Owner], (entity, building, owner) => {
     if (buildingSpec(building.type).researches && world.has(entity, Inventory)) byPlayer.get(owner.player)?.labs.push(entity)
-  }
-  for (const [entity, , , owner] of world.query(Assembly, Inventory, Owner)) byPlayer.get(owner.player)?.workshops.push(entity)
-  for (const [entity, building, , owner] of world.query(Building, Inventory, Owner)) {
+  })
+  world.batch([Assembly, Inventory, Owner], (entity, _, __, owner) => {
+    byPlayer.get(owner.player)?.workshops.push(entity)
+  })
+  world.batch([Building, Inventory, Owner], (entity, building, _, owner) => {
     if (feedOf(buildingSpec(building.type))) byPlayer.get(owner.player)?.feeds.push(entity)
-  }
-  for (const [entity, unit, , owner] of world.query(Unit, Inventory, Owner, Position)) {
+  })
+  world.batch([Unit, Inventory, Owner, Position], (entity, unit, _, owner) => {
     if (unitSpec(unit.type).supplies) byPlayer.get(owner.player)?.suppliers.push(entity)
-  }
+  })
   for (const [entity] of world.query(Wanted, Inventory)) {
     const owner = world.get(entity, Owner)
     if (owner) byPlayer.get(owner.player)?.stations.push(entity)
@@ -319,7 +339,10 @@ function collectRequests(sim: GameView, player: number, flows: Flows, list: Requ
   for (const entity of list.materials) {
     const site = world.has(entity, Site)
     // Выключенному производству материалы не везут, пока не включат.
-    if (!site && (!isReady(sim, player, entity) || world.has(entity, Converting) || world.has(entity, Off))) continue
+    if (!site) {
+      if (!world.get(entity, Producer)?.queue.length) continue
+      if (!isReady(sim, player, entity) || world.has(entity, Converting) || world.has(entity, Off)) continue
+    }
     for (const [resource, amount] of entriesOf(missingFor(sim, entity))) need(entity, resource, amount, site ? PRIORITY.site : PRIORITY.production, { materials: true })
   }
   // Переработка: своя руда из своих шахт, в какой бы зоне они ни стояли.

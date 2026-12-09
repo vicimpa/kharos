@@ -19,15 +19,11 @@ class Heap {
   private readonly items: number[] = []
   private readonly priorities: number[] = []
 
-  get size() {
-    return this.items.length
-  }
+  size = 0
 
   push(item: number, priority: number) {
     const { items, priorities } = this
-    let at = items.length
-    items.push(item)
-    priorities.push(priority)
+    let at = this.size++
     while (at > 0) {
       const parent = (at - 1) >> 1
       if (priorities[parent] <= priority) break
@@ -42,9 +38,9 @@ class Heap {
   pop() {
     const { items, priorities } = this
     const top = items[0]
-    const item = items.pop()!
-    const priority = priorities.pop()!
-    const size = items.length
+    const size = --this.size
+    const item = items[size]
+    const priority = priorities[size]
     if (size) {
       let at = 0
       for (;;) {
@@ -95,24 +91,31 @@ let cut = false
  */
 export const searchCut = () => cut
 
-/** Соседи тайла: смещение и цена шага. */
+/** Сначала четыре стороны, затем диагонали. От порядка зависят проверка углов и выбор из равных путей. */
 const STEPS = [
-  [1, 0, 1],
-  [-1, 0, 1],
-  [0, 1, 1],
-  [0, -1, 1],
-  [1, 1, DIAGONAL],
-  [1, -1, DIAGONAL],
-  [-1, 1, DIAGONAL],
-  [-1, -1, DIAGONAL],
+  { dx: 1, dy: 0, price: 1 },
+  { dx: -1, dy: 0, price: 1 },
+  { dx: 0, dy: 1, price: 1 },
+  { dx: 0, dy: -1, price: 1 },
+  { dx: 1, dy: 1, price: DIAGONAL },
+  { dx: 1, dy: -1, price: DIAGONAL },
+  { dx: -1, dy: 1, price: DIAGONAL },
+  { dx: -1, dy: -1, price: DIAGONAL },
 ] as const
 
 /** Сторона окна вокруг старта, внутри которого поиск хранит тайлы в массивах, а не в словарях: так в разы быстрее. */
 const WINDOW = 512
 const HALF = WINDOW / 2
 
-/** Лежит ли цель за окном поиска: путь к ней findPath ведёт только до края окна, дальше юнит ищет на ходу. */
+/** Цель у края окна или дальше. Поиск к точке может вернуть только часть пути. */
 export const beyondWindow = (fromX: number, fromY: number, toX: number, toY: number) => Math.abs(toX - fromX) >= HALF - 1 || Math.abs(toY - fromY) >= HALF - 1
+
+/** Попадает ли тайл в окно поиска. Начало находится в ячейке (HALF, HALF). */
+export const inPathWindow = (fromX: number, fromY: number, x: number, y: number) =>
+  x >= fromX - HALF && x < fromX + HALF && y >= fromY - HALF && y < fromY + HALF
+
+/** На сколько тайлов достаточно приблизиться за один участок пути к далёкому месту работы. */
+const APPROACH_LEG = 64
 
 /** Память поиска в окне, одна на все поиски. Тайл относится к текущему поиску, если его метка равна generation. */
 let stamps: Uint32Array | undefined
@@ -122,6 +125,7 @@ let parents: Int32Array
 let passable: Uint8Array
 let prices: Float64Array
 let generation = 0
+const windowQueue = new Heap()
 
 /**
  * Кратчайший путь по тайлам от (fromX, fromY) до (toX, toY), алгоритм A*. Ходить можно в восемь сторон,
@@ -156,11 +160,17 @@ export function findPathToArea(walkable: Walkable, fromX: number, fromY: number,
   const x = Math.max(left, Math.min(fromX, right))
   const y = Math.max(top, Math.min(fromY, bottom))
   const distance = (x: number, y: number) => octile(Math.max(0, left - x, x - right), Math.max(0, top - y, y - bottom))
-  const tiles = limitedSearch(walkable, fromX, fromY, { x, y, distance, reached }, SEARCH_LIMIT, slowness, fastest)
+  // Ближайшая точка прямоугольника за окном — в нём нет ни одной конечной точки. Ищем до первого
+  // достаточного сближения. Так дорога может огибать препятствие с любой стороны, а остаток нормы
+  // тика достаётся другим рейсам. При пересечении с окном по-прежнему нужен настоящий подъезд.
+  const far = !inPathWindow(fromX, fromY, x, y)
+  const next = distance(fromX, fromY) - APPROACH_LEG
+  const stop = far ? (tx: number, ty: number) => distance(tx, ty) <= next : reached
+  const tiles = limitedSearch(walkable, fromX, fromY, { x, y, distance, reached: stop }, SEARCH_LIMIT, slowness, fastest)
   const endX = tiles.at(-2) ?? fromX
   const endY = tiles.at(-1) ?? fromY
   if (reached(endX, endY)) return { tiles, x: endX, y: endY }
-  // Дальний маршрут доведёт до края окна. Следующий участок построит рабочее задание.
+  // Цель работы сохраняется. Следующий участок построит рабочее задание.
   if (tiles.length && !searchCut() && beyondWindow(fromX, fromY, x, y)) return { tiles, x, y }
 }
 
@@ -214,19 +224,10 @@ function findNearPath(walkable: Walkable, fromX: number, fromY: number, goal: Go
   const originX = fromX - HALF
   const originY = fromY - HALF
   const distance = (x: number, y: number) => goal.distance(x, y) * fastest
-  /** Можно ли в тайл окна; спрашивает walkable один раз за поиск. */
-  const free = (index: number, x: number, y: number) => {
-    if (stamp[index] !== current) {
-      stamp[index] = current
-      costs[index] = Infinity
-      expanded[index] = -1
-      passable[index] = walkable(x, y) ? 1 : 0
-      prices[index] = passable[index] ? slowness(x, y) : Infinity
-    }
-    return passable[index] === 1
-  }
-
-  const open = new Heap()
+  // После достижения цели или исчерпания нормы в очереди остаются тайлы.
+  // Следующий поиск заново заполняет только рабочую часть обоих массивов.
+  const open = windowQueue
+  open.size = 0
   const start = HALF * WINDOW + HALF
   stamp[start] = current
   costs[start] = 0
@@ -257,18 +258,26 @@ function findNearPath(walkable: Walkable, fromX: number, fromY: number, goal: Go
       found = true
       break
     }
-    for (const [dx, dy, price] of STEPS) {
+    for (const { dx, dy, price } of STEPS) {
       const nextLocalX = localX + dx
       const nextLocalY = localY + dy
       if (nextLocalX < 0 || nextLocalY < 0 || nextLocalX >= WINDOW || nextLocalY >= WINDOW) {
         edge = true
         continue
       }
-      const next = nextLocalY * WINDOW + nextLocalX
-      if (!free(next, x + dx, y + dy)) continue
-      if (dx && dy && (!free(at + dx, x + dx, y) || !free(at + dy * WINDOW, x, y + dy))) continue
+      const next = at + dy * WINDOW + dx
+      if (stamp[next] !== current) {
+        stamp[next] = current
+        costs[next] = Infinity
+        expanded[next] = -1
+        passable[next] = walkable(x + dx, y + dy) ? 1 : 0
+        prices[next] = passable[next] ? slowness(x + dx, y + dy) : Infinity
+      }
+      if (!passable[next]) continue
       const total = reached + price * prices[next]
       if (total >= costs[next]) continue
+      // Если диагональ внутри окна, обе её стороны тоже внутри и уже проверены в этом обходе.
+      if (dx && dy && (!passable[at + dx] || !passable[at + dy * WINDOW])) continue
       costs[next] = total
       parents[next] = at
       const left = distance(x + dx, y + dy)
@@ -320,7 +329,7 @@ function findFarPath(walkable: Walkable, fromX: number, fromY: number, goal: Goa
       break
     }
     const reached = cost.get(current)!
-    for (const [dx, dy, price] of STEPS) {
+    for (const { dx, dy, price } of STEPS) {
       const nextX = x + dx
       const nextY = y + dy
       if (!walkable(nextX, nextY)) continue
