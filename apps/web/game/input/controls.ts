@@ -6,6 +6,7 @@ import type { Point } from '../camera/view'
 import { createMapActions } from './mapActions'
 import { prefs } from '../prefs'
 import { sendCommand, setTargeting, type Scene } from '../scene'
+import { hasFinishButton, pickingGroup } from './freight'
 import { canContinueTargeting, finishTarget, selectedTrucks } from './targeting'
 import { TouchGesture } from './touch'
 import { createSelectionControls } from './selection'
@@ -126,7 +127,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
     const bounds = canvas.getBoundingClientRect()
     const contact = { id: event.pointerId, x: event.clientX - bounds.left, y: event.clientY - bounds.top, time: event.timeStamp }
     const stroke = !!scene.edit || (scene.targeting?.type === 'pave' && !scene.touchPing)
-    const box = !scene.touchPing && (!!scene.edit || !scene.targeting || scene.targeting.type === 'pave')
+    const box = !scene.touchPing && (!!scene.edit || !scene.targeting || scene.targeting.type === 'pave' || pickingGroup(scene.targeting))
     const tile = (point: Point) => camera.screenToTile(point.x, point.y)
     for (const action of touch.update(phase, contact, stroke, box)) {
       switch (action.kind) {
@@ -219,7 +220,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
       if (event.ctrlKey || event.metaKey) selection.assignGroup(digit)
       else selection.selectGroup(digit, event.shiftKey)
     }
-    if ((event.code === 'Enter' || event.code === 'NumpadEnter') && (scene.targeting?.type === 'route' || scene.targeting?.type === 'serve')) finishMode()
+    if ((event.code === 'Enter' || event.code === 'NumpadEnter') && hasFinishButton(scene.targeting)) finishMode()
     if (event.code === 'KeyX' && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.repeat && scene.selection.size) {
       sendCommand(scene, { type: 'stop', units: [...scene.selection] })
     }
@@ -265,7 +266,7 @@ export function createControls(canvas: HTMLCanvasElement, scene: Scene, motion: 
   /** Правая кнопка, Enter и «Готово» завершают один приказ. Для маршрута нужны две остановки. */
   const finishMode = () => {
     const draft = scene.targeting
-    if (draft?.type !== 'route' && draft?.type !== 'serve') {
+    if (!draft || !hasFinishButton(draft)) {
       cancelMode()
       return
     }

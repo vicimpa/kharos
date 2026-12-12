@@ -1,9 +1,9 @@
 import type { Entity } from '@kharos/engine/ecs'
-import { type Sim, TICKS_PER_SECOND } from '@kharos/sim'
+import { type Sim, TICKS_PER_SECOND, createSim } from '@kharos/sim'
 import { BUILDINGS, type BuildingType, canBuild, canPlace, freeCredits } from '@kharos/sim/base'
 import { Building, Builds, Owner, Position, Site, Trade, Unit } from '@kharos/sim/components'
 import {
-  REWARDS, type Topic, canSell, creditsOf, hasResearch, isTrigger, networkOf, rewardsOf, stockOf, topicsBefore,
+  RESOURCE_SPECS, REWARDS, type Topic, canSell, creditsOf, economyOf, exchangeLack, hasResearch, isTrigger, networkOf, rewardsOf, stockOf, topicsBefore,
 } from '@kharos/sim/economy'
 import { TRUCK_CAPACITY, pipeRoute } from '@kharos/sim/logistics'
 import { type DepositSpot, depositIn, tilesAround } from '@kharos/sim/terrain'
@@ -15,7 +15,7 @@ import { TICK, countBuildings, newSim, rectOf, rectsApart, spotNear } from './sc
 interface Opening {
   mcv: Entity
   core?: Entity
-  mine?: Entity
+  plant?: Entity
   port?: Entity
   builders: Entity[]
 }
@@ -39,9 +39,12 @@ interface Step {
 /** Свободный строитель: не занят стройкой. */
 const freeBuilder = (sim: Sim, opening: Opening) => opening.builders.find((builder) => !sim.world.has(builder, Builds))
 
-/** Порядок разгона: типовой старт игрока — от разворота MCV до второго генератора материи. */
-function makeSteps(opening: Opening, core: { x: number; y: number }, deposit: DepositSpot): Step[] {
+/** Порядок разгона: от разворота MCV до биржи на собственных компонентах. */
+function makeSteps(sim: Sim, core: { x: number; y: number }, deposit: DepositSpot): Step[] {
   const mine = rectOf('mine', deposit.x, deposit.y)
+  const silicon = nearestDeposit(sim, core, 'silicon')
+  const kharite = nearestDeposit(sim, core, 'kharite')
+  const extraMetal = nearestDeposit(sim, core, 'metal', deposit)
   /**
    * Шаг стройки: место ищется в момент, когда до шага дошли деньги, — соседние здания уже стоят.
    * Кроме шахты, все здания ставятся в стороне от месторождения: займи они его, шахту будет не поставить.
@@ -121,11 +124,13 @@ function makeSteps(opening: Opening, core: { x: number; y: number }, deposit: De
     },
     done: (sim) => hasResearch(sim, 1, topic),
   })
+  const construct = (name: string, type: BuildingType, x: number, y: number, count = 1) =>
+    [build(`заложено: ${name}`, type, count, x, y), ready(name, type, count)]
   return [
     {
       title: 'разворот MCV',
       cost: 0,
-      run(sim) {
+      run(sim, opening) {
         sim.send(1, { type: 'deploy', unit: opening.mcv })
         return true
       },
@@ -134,33 +139,54 @@ function makeSteps(opening: Opening, core: { x: number; y: number }, deposit: De
     // Строителей в стартовом наборе нет: их заказывают в развёрнутом главном здании.
     produce('строители', 'builder', 2),
     // Электростанция у главного здания: энергия общая на зону, трубы ей не нужны — да их ещё и не исследовали.
-    build('заложено: электростанция', 'generator', 1, core.x + 5, core.y - 4),
-    ready('электростанция', 'generator', 1),
-    build('заложено: генератор материи', 'matter', 1, core.x + 2, core.y - 4),
-    ready('генератор материи', 'matter', 1),
-    build('заложено: шахта', 'mine', 1, deposit.x, deposit.y),
-    ready('шахта', 'mine', 1),
+    ...construct('электростанция', 'generator', core.x + 5, core.y - 4),
+    ...construct('генератор материи', 'matter', core.x + 2, core.y - 4),
+    ...construct('шахта', 'mine', deposit.x, deposit.y),
     // До плавки и исследования труб первый грузовик возит руду в лабораторию и переработку.
     produce('грузовик', 'truck', 1),
-    build('заложено: лаборатория', 'lab', 1, core.x - 4, core.y - 4),
-    ready('лаборатория', 'lab', 1),
+    ...construct('лаборатория', 'lab', core.x - 4, core.y - 4),
     research('metalOre'),
-    build('заложено: переработка', 'smelter', 1, core.x + 5, core.y + 4),
-    ready('переработка', 'smelter', 1),
-    build('заложено: хранилище', 'metalYard', 1, core.x + 4, core.y + 7),
-    ready('хранилище', 'metalYard', 1),
+    ...construct('переработка', 'smelter', core.x + 5, core.y + 4),
+    ...construct('хранилище', 'metalYard', core.x + 4, core.y + 7),
     // Космопорт вывел бы первую электростанцию из строя перегрузкой.
-    build('заложено: вторая электростанция', 'generator', 2, core.x - 5, core.y - 4),
-    ready('вторая электростанция', 'generator', 2),
-    build('заложено: космопорт', 'spaceport', 1, core.x + 8, core.y + 4),
-    ready('космопорт', 'spaceport', 1),
+    ...construct('вторая электростанция', 'generator', core.x - 5, core.y - 4, 2),
+    ...construct('космопорт', 'spaceport', core.x + 8, core.y + 4),
     research('pipes'),
     connect('mine'),
     connect('smelter'),
     connect('metalYard'),
     connect('spaceport'),
-    build('заложено: второй генератор материи', 'matter', 2, core.x - 2, core.y - 4),
-    ready('второй генератор материи', 'matter', 2),
+    ...construct('второй генератор материи', 'matter', core.x - 2, core.y - 4, 2),
+    // Руду с дальних шахт возят грузовики. Переработка и завод компонентов стоят у порта.
+    produce('четыре грузовика', 'truck', 4),
+    ...construct('третья электростанция', 'generator', core.x - 6, core.y + 4, 3),
+    ...construct('четвёртая электростанция', 'generator', core.x - 6, core.y + 7, 4),
+    ...construct('шахта кремния', 'mine', silicon.x, silicon.y, 2),
+    research('siliconOre'),
+    ...construct('переработка кремния', 'siliconWorks', core.x - 5, core.y + 3),
+    ...construct('склад кремния', 'siliconStore', core.x - 3, core.y + 4),
+    ...construct('шахта харита', 'mine', kharite.x, kharite.y, 3),
+    research('khariteOre'),
+    ...construct('обогатитель', 'enricher', core.x - 4, core.y + 6),
+    ...construct('склад харита', 'khariteVault', core.x - 2, core.y + 6),
+    research('blocks'),
+    research('parts'),
+    ...construct('завод компонентов', 'partsPlant', core.x - 1, core.y + 6),
+    ...construct('шкаф компонентов', 'partsLocker', core.x + 1, core.y + 6),
+    {
+      title: 'включён завод компонентов',
+      cost: 0,
+      run(sim, opening) {
+        if (opening.plant === undefined) return false
+        sim.send(1, { type: 'work', building: opening.plant, on: true })
+        return true
+      },
+      done: () => true,
+    },
+    // Первую залежь к открытию биржи вырабатываем почти целиком.
+    ...construct('вторая шахта металла', 'mine', extraMetal.x, extraMetal.y, 4),
+    research('exchange'),
+    ...construct('биржа', 'exchange', core.x + 8, core.y + 8),
   ]
 }
 
@@ -169,7 +195,7 @@ function refresh(sim: Sim, opening: Opening) {
   for (const [entity, building, owner] of sim.world.query(Building, Owner)) {
     if (owner.player !== 1 || sim.world.has(entity, Site)) continue
     if (building.type === 'command') opening.core = entity
-    if (building.type === 'mine') opening.mine = entity
+    if (building.type === 'partsPlant') opening.plant = entity
     if (building.type === 'spaceport') opening.port = entity
   }
   opening.builders = []
@@ -196,10 +222,39 @@ function startSpot(sim: Sim) {
 /** Русские имена наград: в таблице наград они названы по-английски, игроку они знакомы по-русски. */
 const REWARD_NAMES: Record<string, string> = {
   deploy: 'разворот MCV', unit: 'первый юнит', generator: 'электростанция',
-  matter: 'генератор материи', mine: 'шахта', metalYard: 'хранилище',
+  matter: 'генератор материи', mine: 'шахта', metalYard: 'хранилище', sale: 'первая продажа',
 }
 
-/** 4. Разгон настоящими командами: от разворота MCV до второго генератора материи. */
+// Стенд знает расположение залежей. Открытия игрок получает обычным путём при постройке шахт.
+function nearestDeposit(sim: Sim, core: { x: number; y: number }, kind: 'metal' | 'silicon' | 'kharite', skip?: DepositSpot) {
+  let nearest: DepositSpot | undefined
+  let distance = Infinity
+  for (const cell of tilesAround(0, 0, 9)) {
+    const spot = depositIn(sim, cell.x, cell.y)
+    if (spot?.kind !== kind || (spot.x === skip?.x && spot.y === skip.y)) continue
+    const gap = Math.hypot(spot.x - core.x, spot.y - core.y)
+    if (gap < distance) {
+      nearest = spot
+      distance = gap
+    }
+  }
+  if (!nearest) throw new Error(`Не нашлось месторождения ${kind}`)
+  return nearest
+}
+
+/** В тик выплаты порт может принять новый заказ. Проверяем рейс до шага. */
+function payment(sim: Sim, port: Entity) {
+  const order = sim.world.get(port, Trade)
+  return order?.left === 1 ? order.wanted : 0
+}
+
+function manualSale(sim: Sim, port: Entity, keep: number) {
+  if (!canSell(sim, 1, port)) return
+  const amount = Math.floor(stockOf(sim, 1).items.metal ?? 0) - keep
+  if (amount >= TRUCK_CAPACITY) sim.send(1, { type: 'sell', port, resource: 'metal', amount })
+}
+
+/** 4. Разгон настоящими командами. Автоматизацию сравниваем с момента ввода биржи на общей базе. */
 export function printOpening() {
   const sim = newSim()
   const start = startSpot(sim)
@@ -210,47 +265,38 @@ export function printOpening() {
   const position = sim.world.get(mcv, Position)!
   Object.assign(position, { x: center.x, y: center.y })
   const opening: Opening = { mcv, builders: [] }
-  const steps = makeSteps(opening, center, start.spot)
+  const steps = makeSteps(sim, center, start.spot)
 
-  const limit = 600
+  const limit = 1800
   const events: { time: number; text: string }[] = []
   const curve: (string | number)[][] = []
   const known = new Set(rewardsOf(sim, 1))
   let index = 0
   let started = false
-  let sales = 0
-  let minute = creditsOf(sim, 1)
-  let minuteRewards = 0
-  let minuteSpend = 0
+  let sold = 0
+  let minuteIncome = 0
 
   for (let tick = 0; tick < Math.round(limit / TICK); tick++) {
-    const time = tick * TICK
-    // Продажа: игрок держит заявку открытой, как только есть что везти.
+    const time = (tick + 1) * TICK
+    // Первую партию продаём целиком. Затем держим запас металла для исследований и стройки.
     const port = opening.port
-    if (port !== undefined && canSell(sim, 1, port)) {
-      const stock = Math.floor(stockOf(sim, 1).items.metal ?? 0)
-      if (stock >= TRUCK_CAPACITY) sim.send(1, { type: 'sell', port, resource: 'metal', amount: stock })
-    }
+    if (port !== undefined && index < steps.length) manualSale(sim, port, sold ? 150 : 0)
     const step = steps[index]
     // Стройку закладывают на свободные кредиты: за вычетом обещанного начатым, см. freeCredits.
     if (step && !started && freeCredits(sim, 1) >= step.cost && step.run(sim, opening)) {
       started = true
-      minuteSpend += step.cost
     }
-    const ordered = port !== undefined && sim.world.has(port, Trade)
+    const landing = port === undefined ? 0 : payment(sim, port)
     sim.advance(TICK)
     refresh(sim, opening)
-    // Корабль улетел: заявка пропала, кредиты начислены.
-    if (ordered && !sim.world.has(port!, Trade)) {
-      sales++
-      if (sales === 1) events.push({ time, text: 'первая продажа металла' })
-    }
-    // Награды за вехи — это тоже доход, но разовый: в доходе на графике их не считаем.
+    // Учитываем работающую базу и выплаченные продажи без разовых наград и расходов на стройку.
+    minuteIncome += economyOf(sim, 1).income * TICK + landing * RESOURCE_SPECS.metal.price
+    if (landing && !sold) events.push({ time, text: 'первая продажа металла' })
+    sold += landing
     for (const key of rewardsOf(sim, 1)) {
       if (known.has(key)) continue
       known.add(key)
       const amount = REWARDS[key as keyof typeof REWARDS] ?? 0
-      minuteRewards += amount
       events.push({ time, text: `награда: ${REWARD_NAMES[key] ?? key} +${amount}` })
     }
     if (step && started && step.done(sim, opening)) {
@@ -258,26 +304,49 @@ export function printOpening() {
       index++
       started = false
     }
-    if ((tick + 1) % TICKS_PER_SECOND === 0) {
-      const second = (tick + 1) / TICKS_PER_SECOND
-      const credits = creditsOf(sim, 1)
-      if (second % 60 === 0) {
-        // Доход — это всё, что пришло не от разовых наград: продажи и пассивка, за вычетом потраченного.
-        const income = (credits - minute - minuteRewards + minuteSpend) / 60
-        curve.push([clock(second), credits, round(income, 1), Math.floor(stockOf(sim, 1).items.metal ?? 0)])
-        minute = credits
-        minuteRewards = 0
-        minuteSpend = 0
-      }
+    if ((tick + 1) % (60 * TICKS_PER_SECOND) === 0) {
+      curve.push([clock(time), creditsOf(sim, 1), round(minuteIncome / 60, 1), sold, Math.floor(stockOf(sim, 1).items.metal ?? 0)])
+      minuteIncome = 0
     }
+    if (index === steps.length && port !== undefined && canSell(sim, 1, port)) break
   }
 
-  events.sort((a, b) => a.time - b.time)
-  console.log('\nРазгон настоящими командами: от стартового набора до второго генератора материи')
+  const port = opening.port
+  if (!sold || index < steps.length || port === undefined || !canSell(sim, 1, port) || exchangeLack(sim, port)) {
+    sim.destroy()
+    throw new Error(`Старт остановился на шаге «${steps[index]?.title ?? 'продажа через биржу'}»`)
+  }
+  console.log('\nРазгон базы от стартового набора до биржи')
   for (const event of events) console.log(`  ${clock(event.time).padStart(5)}  ${event.text}`)
-  if (index < steps.length) console.log(`  застряли на шаге «${steps[index].title}»: не хватило места, денег или строителя`)
-  printTable(['минута', 'кредиты', 'доход/с', 'металл'], curve)
-  console.log(`  продаж за прогон: ${sales}; доход/с — продажи и пассивка, без разовых наград за вехи`)
+  printTable(['минута', 'кредиты', 'доход/с', 'продано', 'металл'], curve)
+  const snapshot = sim.save()
   sim.destroy()
-  if (index < steps.length || !sales) throw new Error('Экономический сценарий не дошёл до второго генератора и первой продажи')
+  console.log('\nТри минуты с одной базы после постройки биржи. Вручную продаём от одного кузова, оставляя 50.')
+  printTable(['режим', 'выручка¹', 'рейсы', 'продано', 'кредиты', 'металл'],
+    [undefined, 0, 50, 100].map(keep => compareSales(snapshot, port, keep)))
+  console.log('  ¹ Время от начала сравнения до первой выплаты за металл.')
+}
+
+function compareSales(snapshot: ReturnType<Sim['save']>, port: Entity, keep?: number) {
+  const sim = createSim(snapshot)
+  if (keep !== undefined) sim.send(1, { type: 'autoSale', port, resource: 'metal', keep })
+  let first = 0
+  let sales = 0
+  let sold = 0
+  for (let tick = 1; tick <= 180 * TICKS_PER_SECOND; tick++) {
+    if (keep === undefined) manualSale(sim, port, 50)
+    const landing = payment(sim, port)
+    sim.advance(TICK)
+    if (landing) {
+      first ||= tick * TICK
+      sales++
+      sold += landing
+    }
+  }
+  const credits = creditsOf(sim, 1)
+  const metal = Math.floor(stockOf(sim, 1).items.metal ?? 0)
+  sim.destroy()
+  const mode = keep === undefined ? 'вручную' : `оставлять ${keep}`
+  if (!sales) throw new Error(`Нет выплаты за металл в режиме «${mode}»`)
+  return [mode, clock(first), sales, sold, credits, metal]
 }

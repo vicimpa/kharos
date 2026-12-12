@@ -5,18 +5,20 @@ import type { Stack } from './format'
 import type { BuildingHud, GridState } from './buildings'
 import type { TechState } from './research'
 import type { BuildingType } from '@kharos/sim/base'
-import type { Good, Topic } from '@kharos/sim/economy'
+import type { Good } from '@kharos/sim/economy'
 import type { PlayerCommand } from '@kharos/sim/orders'
 import type { DepositKind } from '@kharos/sim/terrain'
 import type { Stance, UnitType } from '@kharos/sim/units'
 import type { StepTarget } from '../firstSteps'
-import type { PaveTool } from '../scene'
+import type { FreightPick, PaveTool } from '../scene'
+import type { freightHud } from './freight'
 
 export type ModeState =
   | { kind: 'placing'; building: BuildingType; allowed: boolean }
   | { kind: 'paving'; tool: PaveTool; cost: number; tiles: number; short: number }
   | { kind: 'routing'; stops: number }
   | { kind: 'serving'; count: number }
+  | { kind: 'freight'; action: FreightPick['kind']; count?: number; cargo?: number }
   | { kind: 'carrySource' }
   | { kind: 'carryTarget'; resource: Good; amount: number }
   | { kind: 'deploying'; allowed: boolean }
@@ -31,6 +33,7 @@ export interface TruckJob {
 }
 
 export interface HudState extends BuildingHud {
+  freight: ReturnType<typeof freightHud>
   credits: number
   /** Уведомления, от старых к новым: at — когда, по нему строка узнаётся между опросами. */
   alerts: ReturnType<Alerts['current']>
@@ -70,7 +73,7 @@ export interface HudState extends BuildingHud {
   truckMenu: {
     building: number
     type: BuildingType | null
-    take: Stack[]
+    take: (Stack & { air?: number })[]
     unload: Stack[]
     mine: boolean
     supply: boolean
@@ -115,6 +118,7 @@ export interface HudState extends BuildingHud {
    * Тактика выбранных бойцов: кому слать стойку и патруль; stance — общая стойка или null, если у них разные;
    * patrolling — сколько из них в патруле; picking — игрок выбирает точку патруля.
    */
+  landing: { flying: number[]; grounded: number[]; approach: number; descending: number; landed: number; rising: number } | null
   tactics: { units: number[]; stance: Stance | null; patrolling: number; picking: boolean } | null
   /** Запас игрока во всех хранилищах; null — хранить негде. */
   stock: { items: Stack[]; capacity: number } | null
@@ -136,7 +140,7 @@ export interface HudState extends BuildingHud {
    */
   carry: { items: Stack[]; capacity: number; going: number; toSite: number; toStore: number } | null
   /** При смешанном выделении показывается фильтр первого грузовика. */
-  haul: { units: number[]; routed: number; served: number; filter: Good[]; carrying: boolean; job: TruckJob } | null
+  haul: { units: number[]; paused: boolean; routed: number; served: number; filter: Good[]; carrying: boolean; job: TruckJob } | null
   tech: TechState
   construction: {
     placing: BuildingType | null
@@ -175,8 +179,8 @@ export interface HudState extends BuildingHud {
     /** Здание, а не MCV: ему можно поставить точку сбора. rally — она, если поставлена. */
     building: boolean
     rally: boolean
-    /** missing — каких зданий не хватает для заказа, research — какого исследования; capped — не влезает в лимит армии. */
-    options: { unit: UnitType; cost: number; affordable: boolean; materials: Stack[]; missing: BuildingType[]; research: Topic | null; capped: boolean }[]
+    /** missing — каких зданий не хватает для заказа; capped — не влезает в лимит армии. */
+    options: { index: number; unit: UnitType; cost: number; affordable: boolean; materials: Stack[]; missing: BuildingType[]; capped: boolean }[]
     /** Лимит армии: сколько занято юнитами и заказами и сколько всего; null — лимита нет. */
     army: { used: number; limit: number } | null
   } | null

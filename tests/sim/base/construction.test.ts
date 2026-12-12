@@ -344,6 +344,66 @@ test('дерево технологий: после главного здани�
   expect(isUnlocked(sim, 1, CORE)).toBe(false)
 })
 
+test('после исследования плавки строитель может поставить склад металла первым', () => {
+  const { sim, builders, site } = start()
+  try {
+    sim.rules.techTree = true
+    placeBuilding(sim.world, 'generator', site.x - 3, site.y + 4, 1)
+    const build = () => {
+      sim.send(1, { type: 'build', building: 'metalYard', ...site, builders })
+      sim.advance(TICK)
+    }
+    build()
+    expect(siteAt(sim, site.x, site.y)).toBeUndefined()
+    grantResearch(sim, 1, ['metalOre'])
+    build()
+    const yard = siteAt(sim, site.x, site.y)!
+    expect(sim.world.get(yard, Site)?.type).toBe('metalYard')
+    seconds(sim, 20)
+    expect(sim.world.get(yard, Building)?.type).toBe('metalYard')
+    expect(sim.world.has(yard, Site)).toBe(false)
+    expect(isUnlocked(sim, 1, 'spaceport')).toBe(false)
+  } finally { sim.destroy() }
+})
+
+test('первая плавильня снабжает строительство станции без завода стройблоков', () => {
+  const { sim, builders, site } = start()
+  try {
+    sim.rules.techTree = true
+    grantResearch(sim, 1, ['metalOre'])
+    expect(isUnlocked(sim, 1, 'requestStation')).toBe(false)
+    const smelter = placeBuilding(sim.world, 'smelter', site.x - 3, site.y + 4, 1)
+    sim.world.get(smelter, Inventory)!.items.metal = 10
+    expect(isUnlocked(sim, 1, 'requestStation')).toBe(true)
+    sim.send(1, { type: 'build', building: 'requestStation', ...site, builders })
+    sim.advance(TICK)
+    const station = siteAt(sim, site.x, site.y)!
+    expect(sim.world.get(station, Inventory)?.limits).toEqual({ metal: 10 })
+    seconds(sim, 45)
+    expect(sim.world.has(station, Site)).toBe(false)
+    expect(sim.world.get(station, Building)?.type).toBe('requestStation')
+  } finally { sim.destroy() }
+})
+
+test('заложенная по прежней смете станция после загрузки достраивается за четыре блока', () => {
+  const { sim, builders, site } = start()
+  try {
+    sim.send(1, { type: 'build', building: 'requestStation', ...site, builders })
+    sim.advance(TICK)
+    const station = siteAt(sim, site.x, site.y)!
+    sim.world.set(station, Inventory, { capacity: 4, accepts: ['blocks'], limits: { blocks: 4 }, items: { blocks: 2 } })
+    const yard = placeBuilding(sim.world, 'blockYard', site.x - 3, site.y + 4, 1)
+    sim.world.get(yard, Inventory)!.items.blocks = 2
+    const copy = createSim(throughJson(sim.save()))
+    try {
+      seconds(copy, 45)
+      expect(copy.world.get(station, Building)?.type).toBe('requestStation')
+      expect(copy.world.has(station, Site)).toBe(false)
+      expect(copy.world.get(yard, Inventory)!.items.blocks).toBeCloseTo(0)
+    } finally { copy.destroy() }
+  } finally { sim.destroy() }
+})
+
 test('стройка, которая ждёт материалов, строителя не держит: он уходит на другую работу рядом', () => {
   const { sim, builders, site } = start()
   // Грузовиков нет — металл космопорту не привезут.

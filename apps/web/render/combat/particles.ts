@@ -3,7 +3,7 @@ import { Biome, Terrain, biomeAt, terrainAt } from '@kharos/engine/terrain'
 import { BUILDINGS } from '@kharos/sim/base'
 import { WEAPONS, type WeaponSpec } from '@kharos/sim/combat'
 import { Blast, Building, Chaser, Missile, Position, Shot, Silo, Unit } from '@kharos/sim/components'
-import { UNITS, flies } from '@kharos/sim/units'
+import { UNITS } from '@kharos/sim/units'
 import { setBlend, type Program, type Quads } from '../../gl'
 import type { UploadedAtlas } from '../art/atlas'
 import { rgb, type Color } from '../art/pixmap'
@@ -12,7 +12,7 @@ import { createSprites } from '../sprites'
 import { BLAST_FRAMES, PUFF_KINDS } from './art'
 import { SILO_STEAM, chaserAt, launchProgress, missileAt, rocketLift } from '../../game/missiles'
 import type { Scene } from '../../game/scene'
-import { drawnPosition } from '../interpolation'
+import { drawnAltitude, drawnPosition } from '../interpolation'
 
 const PUFF_LIMIT = 700
 const ROCKET_SMOKE_STEP = 0.22
@@ -250,13 +250,14 @@ export function createDustPass(gl: WebGL2RenderingContext, scene: Scene, atlas: 
     const { world, time } = scene.sim
     dustFrame++
     for (const [entity, position, unit] of world.query(Position, Unit)) {
-      if (!flies(unit.type)) continue
+      const altitude = drawnAltitude(world, entity, unit.type)
+      if (!altitude) continue
       const { x, y } = drawnPosition(position, unit, time.alpha)
       if (Math.abs(x - camera.x) > halfWidth || Math.abs(y - camera.y) > halfHeight) continue
       const last = flyers.get(entity)
       flyers.set(entity, { x, y, seen: dustFrame })
       const { radius } = UNITS[unit.type]
-      const expected = DUST_RATE * radius * delta
+      const expected = DUST_RATE * radius * delta * altitude
       const count = Math.floor(expected) + (Math.random() < expected % 1 ? 1 : 0)
       for (let i = 0; i < count; i++) {
         // Клуб — в случайной точке пути за кадр, чтобы след быстрого юнита был сплошным.

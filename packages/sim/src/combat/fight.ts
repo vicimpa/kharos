@@ -8,7 +8,7 @@ import { isPaved } from '../terrain/paved'
 import { dropCargo } from '../logistics/drops'
 import { buildingSpec } from '../base/buildings'
 import { NONE, isOwn, onTurn, ownerOf, turnToward, wrap } from '../common'
-import { Armed, Blast, Building, Burst, Converting, Doomed, Health, Inventory, Off, Path, Pave, Position, Site, Tactics, Unit } from '../components'
+import { Landing, Armed, Blast, Building, Burst, Converting, Doomed, Health, Inventory, Off, Path, Pave, Position, Site, Tactics, Unit } from '../components'
 import { releaseHauler } from '../logistics/haulers'
 import { powerSupply } from '../economy/income'
 import { repairStations } from '../base/construction'
@@ -20,7 +20,7 @@ import { meltdown } from '../economy/reactors'
 import { protectionLeft, unprotect } from '../players/shelter'
 import type { GameView, Sim } from '../state'
 import { carrierOf, gunForLayer, turnerOf, turretsOf, weaponOf } from './turrets'
-import { flies, unitSpec } from '../units/unitTypes'
+import { airborne, unitSpec } from '../units/unitTypes'
 import { orderMove } from '../units/destination'
 import { WEAPONS, type WeaponSpec } from './weapons'
 import { LEASH, clearTactics, leaveHome, stanceOf } from '../units/tactics'
@@ -115,7 +115,7 @@ export function orderAttack(sim: Sim, player: number, units: Entity[], target: E
   const { world } = sim
   if (!canAttack(sim, player, target) || (visibleOnly && !sim.vision.seesEntity(player, target))) return false
   const unit = world.get(target, Unit)
-  const air = !!unit && flies(unit.type)
+  const air = !!unit && airborne(sim, target, unit.type)
   const aim = (entity: Entity) => {
     const armed = gunForLayer(sim, entity, air)
     if (!armed) return false
@@ -220,7 +220,7 @@ function fireGunners(sim: Sim, targets: CombatTargets, shots: WeaponFire) {
     const position = world.get(entity, Position)
     const turner = turnerOf(sim, entity)
     const weaponType = weaponOf(sim, entity)
-    if (!body || !position || !turner || !weaponType || world.has(carrier, Converting) || world.has(carrier, Site) || world.has(carrier, Off)) continue
+    if (!body || !position || !turner || !weaponType || world.has(carrier, Landing) || world.has(carrier, Converting) || world.has(carrier, Site) || world.has(carrier, Off)) continue
     const weapon: WeaponSpec = WEAPONS[weaponType]
     const range = weapon.range + (body.armor === 'building' ? TOWER_RANGE : 0)
 

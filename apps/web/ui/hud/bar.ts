@@ -1,6 +1,6 @@
 // Компоновка нижних панелей HUD, мини-карта и сетка приказов.
 
-import type { HudState, Stack } from '../../game/hud/read'
+import type { HudState } from '../../game/hud/read'
 import { goodCanvas } from '../../render/art/icons'
 import { keyLabel, prefs } from '../../game/prefs'
 import type { Game } from '../../game/start'
@@ -79,8 +79,8 @@ function pulse(ui: Ui, rgb: string, period: number, low: number, high: number) {
  * Карточка ячейки: название с клавишей, пояснение, параметры юнита, полная цена и энергия, материалы строками с
  * названием. Чего в хранилищах меньше, чем нужно, — «есть/нужно» и откуда это берётся.
  */
-function slotCard(ui: Ui, slot: Slot, hotkey: string, stock: Stack[], width = 264) {
-  const stored = (good: Good) => Math.floor(stock.find(({ resource }) => resource === good)?.amount ?? 0)
+function slotCard(ui: Ui, slot: Slot, hotkey: string, state: HudState, width = 264) {
+  const stored = (good: Good) => Math.floor(state.stock?.items.find(({ resource }) => resource === good)?.amount ?? 0)
   const WIDTH = width
   ui.box({ direction: 'column', gap: 4, width: WIDTH, align: 'stretch' }, () => {
     ui.box({ direction: 'row', justify: 'between', align: 'end', gap: 12 }, () => {
@@ -117,7 +117,8 @@ function slotCard(ui: Ui, slot: Slot, hotkey: string, stock: Stack[], width = 26
           ui.box({ grow: 1 }, () => ui.text(t(`goods.${resource}`), { ellipsis: true }))
           ui.text(short ? `${stored(resource)}/${amount}` : String(amount), { color: short ? COLORS.warn : COLORS.text })
         })
-        if (short) ui.box({ padding: [0, 0, 0, 22] }, () => ui.text(sourceOf(resource), { color: COLORS.dim, wrap: WIDTH - 22 }))
+        const source = short && sourceOf(resource, state.tech)
+        if (source) ui.box({ padding: [0, 0, 0, 22] }, () => ui.text(source, { color: COLORS.dim, wrap: WIDTH - 22 }))
       })
     }
   })
@@ -127,7 +128,7 @@ function slotCard(ui: Ui, slot: Slot, hotkey: string, stock: Stack[], width = 26
  * Сетка команд 4×3: ячейка — кнопка со своей клавишей, картинкой, названием и ценой в кредитах; полная цена с
  * материалами и энергией — в карточке при наведении, над сеткой у правого края.
  */
-function commandGrid(ui: Ui, slots: (Slot | null)[], stock: Stack[], layout: HudLayout, actions: BarActions, showDetail: (next: number | null) => void, detail: number | null) {
+function commandGrid(ui: Ui, slots: (Slot | null)[], state: HudState, layout: HudLayout, actions: BarActions, showDetail: (next: number | null) => void, detail: number | null) {
   const { cellWidth, cellHeight } = layout
   let zones = false
   ui.box({ direction: 'column', gap: CELL_GAP }, () => {
@@ -172,7 +173,7 @@ function commandGrid(ui: Ui, slots: (Slot | null)[], stock: Stack[], layout: Hud
             if (slot.lamp !== undefined) ui.box({ width: 6, height: 6, background: slot.lamp ? COLORS.good : COLORS.bad })
           })
           // Подсказка — карточкой над сеткой, правым краем у указателя.
-          if (detail === null) ui.tip(id, () => slotCard(ui, slot, hotkey, stock, 316), cellAnchor(ui, i, 336))
+          if (detail === null) ui.tip(id, () => slotCard(ui, slot, hotkey, state, 316), cellAnchor(ui, i, 336))
           if (ui.hovered(id) && slot.zones) zones = true
           // Новое под указателем становится знакомым: подсветка с него уходит, а с раздела — когда знакомо всё в нём.
           if (ui.hovered(id) && slot.fresh && slot.seen) markSeen(slot.seen)
@@ -207,7 +208,6 @@ export function floatingBar(ui: Ui, state: HudState, slots: (Slot | null)[], act
   const selected = !state.editor && !modeHeight && (state.units.length > 0 || state.building !== null)
   const selectionBottom = GUTTER + (beside || !dockHeight ? 0 : dockHeight + GUTTER)
   const infoHeight = Math.min(compact ? 112 : 174, ui.height - top - selectionBottom - GUTTER)
-  const stock = state.stock?.items ?? []
   if (selected && infoHeight >= 48) {
     const anchor = column ? { left: GUTTER, bottom: selectionBottom } : { right: beside && dockHeight ? 2 * GUTTER + dockWidth : GUTTER, bottom: selectionBottom }
     ui.box({ id: 'selection', anchor, skin: 'panel' }, () => {
@@ -216,7 +216,7 @@ export function floatingBar(ui: Ui, state: HudState, slots: (Slot | null)[], act
   }
   if (dockHeight) {
     ui.box({ id: 'commands', anchor: { right: GUTTER, bottom: GUTTER }, width: dockWidth, height: dockHeight, direction: 'column', gap: CELL_GAP, padding: DOCK_PADDING, skin: 'panel', scroll: dockHeight < wanted }, () => {
-      if (!squeeze) return commandGrid(ui, slots, stock, layout, actions, showDetail, detail)
+      if (!squeeze) return commandGrid(ui, slots, state, layout, actions, showDetail, detail)
       for (let row = 0; row < rows; row++) {
         ui.box({ direction: 'row', gap: 4 }, () => {
           for (const { slot, index } of entries.slice(row * columns, (row + 1) * columns)) {
@@ -258,13 +258,13 @@ export function floatingBar(ui: Ui, state: HudState, slots: (Slot | null)[], act
   return { bottom, right, dockHeight }
 }
 
-export function commandDetails(ui: Ui, slot: Slot, index: number, stock: Stack[], touch: boolean, close: () => void) {
+export function commandDetails(ui: Ui, slot: Slot, index: number, state: HudState, touch: boolean, close: () => void) {
   const width = Math.min(340, ui.width - 2 * GUTTER)
   const anchor = cellAnchor(ui, index, width)
   const bottom = Math.max(GUTTER, Math.min(anchor.bottom, ui.height - 180))
   const hotkey = touch ? '' : keyLabel(prefs().gridKeys[index])
   ui.box({ id: 'slot:sheet', anchor: { ...anchor, bottom }, width, direction: 'column', skin: 'panel', padding: 12, gap: 8 }, () => {
-    ui.box({ id: 'slot:card', scroll: true, maxHeight: Math.max(44, ui.height - bottom - 84), direction: 'column' }, () => slotCard(ui, slot, hotkey, stock, width - 24))
+    ui.box({ id: 'slot:card', scroll: true, maxHeight: Math.max(44, ui.height - bottom - 84), direction: 'column' }, () => slotCard(ui, slot, hotkey, state, width - 24))
     ui.box({ direction: 'row', justify: 'between', gap: 4 }, () => {
       if (ui.button('slot:run', { grow: 1, height: 44, disabled: slot.disabled, skin: 'button-primary' }, () => ui.text(slot.label, { ...SHADOW, ellipsis: true }))) {
         close()

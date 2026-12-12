@@ -2,7 +2,7 @@ import type { ServerMessage, ViewBox } from '../protocol'
 import { POSITION, encodeDelta, type Motion, type ShotRecord } from '../codec'
 import { rememberedWire } from '../wire'
 import type { Sim } from '@kharos/sim'
-import { Burst, Doomed, Gate, Glare, Interceptor, Mark, Scan, Shield, Shot, Silo } from '@kharos/sim/components'
+import { Burst, Doomed, Gate, Glare, Interceptor, Mark, Position, Scan, Shield, Shot, Silo } from '@kharos/sim/components'
 import { alliesOf } from '@kharos/sim/players'
 import type { Trace } from '@kharos/sim/terrain'
 import { type Remembered, observeBuildings } from '@kharos/sim/vision'
@@ -242,6 +242,8 @@ export function createWorldReplication(
     }
     let dropped: string[] | undefined
     if (!sameParts) for (const key of old.parts.keys()) if (!parts.has(key)) (dropped ??= []).push(key)
+    // Позиция передаётся отдельно от parts. При посадке в транспорт она исчезает с карты.
+    if (old.motion && !motion) (dropped ??= []).push(Position.key)
     if (dropped) frame.unset.push([id, dropped])
     // Учитываем только очередь после обязательных изменений. Притихшая ждёт сверки нарочно.
     if (frame.pending && old.quiet < QUIET_CHECKS) {
@@ -355,8 +357,10 @@ export function createWorldReplication(
         else if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) weight = ON_SCREEN
         else if (near(x, y)) weight = NEAR_SCREEN
       }
-      // Едет — место не то, что подключение знает; поворот на месте не в счёт.
-      const moving = !!old.motion && (Math.round(brief.x * POSITION) !== old.motion[0] || Math.round(brief.y * POSITION) !== old.motion[1])
+      // Посадка и высадка меняют само наличие позиции. Поворот на месте движением не считается.
+      const moving = brief.vertical || (old.motion
+        ? !brief.placed || Math.round(brief.x * POSITION) !== old.motion[0] || Math.round(brief.y * POSITION) !== old.motion[1]
+        : brief.placed)
       if (moving) weight *= MOVING
       else old.still = tick
       if (brief.hot) weight *= FIGHTING

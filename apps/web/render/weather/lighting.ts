@@ -1,7 +1,7 @@
-import { bindScreen, createProgram, createQuads, createTarget, setBlend } from '../../gl'
+import { bindScreen, createProgram, createQuads, createTarget, type Quads, setBlend } from '../../gl'
 import type { Scene } from '../../game/scene'
 import { graphics } from '../graphics'
-import type { Pass } from '../renderer'
+import type { Frame, Pass } from '../renderer'
 import { TEXELS_PER_TILE, blitTexelGrid, createBlitProgram, createTexelGrid, fitTexelGrid } from '../texelGrid'
 
 /** Цвет, которым огни освещают землю, и цвет их ореола. */
@@ -76,21 +76,25 @@ void main() {
 
 // Луч: квадрат вокруг источника, в котором светится только конус по направлению луча. Тень считается
 // на каждый пиксель местности: от него к источнику идём по карте силуэтов и смотрим, нет ли преграды.
+const BEAM_LAYOUT = { aBeam: 4, aCone: 4, aAltitude: 1 }
 const BEAM_VERTEX = `#version 300 es
 in vec2 aCorner;
 in vec4 aBeam; // x, y источника в тайлах от камеры; длина в пикселях местности; яркость
 in vec4 aCone; // направление (cos, sin); полуширина у источника; расширение на пиксель длины
+in float aAltitude;
 uniform vec2 uScale;
 uniform vec2 uOffset;
 out vec2 vTexel;
 flat out vec4 vBeam;
 flat out vec4 vCone;
+flat out float vAltitude;
 
 const float TEXELS_PER_TILE = float(${TEXELS_PER_TILE});
 
 void main() {
   vBeam = aBeam;
   vCone = aCone;
+  vAltitude = aAltitude;
   vTexel = (aCorner * 2.0 - 1.0) * aBeam.z;
   vec2 tile = aBeam.xy + vTexel / TEXELS_PER_TILE + uOffset;
   gl_Position = vec4(tile.x * uScale.x, -tile.y * uScale.y, 0.0, 1.0);
@@ -108,6 +112,7 @@ precision highp float;
 in vec2 vTexel;
 flat in vec4 vBeam;
 flat in vec4 vCone;
+flat in float vAltitude;
 uniform vec2 uScale;
 uniform vec2 uOffset;
 uniform vec3 uColor;
@@ -122,6 +127,23 @@ const float BAYER[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0
 const int STEPS = ${steps};
 const float SKIP = 1.5;
 
+float visibility(vec2 texel, vec2 direction) {
+  // В полёте не читаем силуэты земли. При снижении тень за препятствием постепенно темнеет.
+  if (vAltitude >= 1.0) return 1.0;
+  // От пикселя к источнику. Преграда, внутри которой лежит сам пиксель, не в счёт: луч освещает то, во что упёрся.
+  vec2 from = vBeam.xy + uOffset + texel / TEXELS_PER_TILE;
+  vec2 to = vBeam.xy + uOffset + direction * SKIP / TEXELS_PER_TILE;
+  bool outside = false;
+  for (int i = 0; i < STEPS; i++) {
+    vec2 tile = mix(from, to, (float(i) + 0.5) / float(STEPS));
+    vec2 uv = vec2(tile.x * uScale.x, -tile.y * uScale.y) * 0.5 + 0.5;
+    bool solid = textureLod(uOccluders, uv, 0.0).a > 0.5;
+    if (!solid) outside = true;
+    else if (outside) return vAltitude;
+  }
+  return 1.0;
+}
+
 void main() {
   ivec2 cell = ivec2(floor(vTexel));
   vec2 texel = vec2(cell) + 0.5;
@@ -132,28 +154,26 @@ void main() {
   float value = pow(max(0.0, 1.0 - length(texel) / vBeam.z), 1.5) * max(0.0, 1.0 - side * side);
   if (along <= 0.0 || value <= 0.0) discard;
 
-  // От пикселя к источнику. Преграда, внутри которой лежит сам пиксель, не в счёт: луч освещает то, во что упёрся.
-  vec2 from = vBeam.xy + uOffset + texel / TEXELS_PER_TILE;
-  vec2 to = vBeam.xy + uOffset + direction * SKIP / TEXELS_PER_TILE;
-  bool outside = false;
-  bool shaded = false;
-  for (int i = 0; i < STEPS; i++) {
-    vec2 tile = mix(from, to, (float(i) + 0.5) / float(STEPS));
-    vec2 uv = vec2(tile.x * uScale.x, -tile.y * uScale.y) * 0.5 + 0.5;
-    bool solid = textureLod(uOccluders, uv, 0.0).a > 0.5;
-    if (!solid) outside = true;
-    else if (outside) shaded = true;
-  }
-  if (shaded) discard;
-
   float dither = (BAYER[(cell.y & 3) * 4 + (cell.x & 3)] + 0.5) / 16.0;
   float stepped = min(1.0, floor(value * LEVELS + dither) / LEVELS);
   float texelPixels = 1.0 / max(fwidth(vTexel.x), 0.0001);
   float detail = clamp(texelPixels * 2.0 - 1.0, 0.0, 1.0);
-  float alpha = mix(value, stepped, detail) * vBeam.w;
+  float alpha = mix(value, stepped, detail) * vBeam.w * visibility(texel, direction);
   finalColor = vec4(uColor * alpha, alpha);
 }
 `
+
+/** Переносит лучи в координаты камеры. Карта силуэтов нужна, только если есть луч ниже высоты полёта. */
+export function projectBeams({ camera, lights }: Frame, beams: Pick<Quads, 'push'>) {
+  const rays = lights.beams
+  let needsOccluders = false
+  for (let i = 0; i < rays.length; i += 9) {
+    const altitude = rays[i + 8]
+    if (altitude < 1) needsOccluders = true
+    beams.push(rays[i] - camera.x, rays[i + 1] - camera.y, rays[i + 2], rays[i + 3], rays[i + 4], rays[i + 5], rays[i + 6], rays[i + 7], altitude)
+  }
+  return needsOccluders
+}
 
 /**
  * Проход освещения. Затемнение — умножение картинки на карту освещённости: цвет времени суток плюс пятна
@@ -170,7 +190,7 @@ export function createLightingPass(gl: WebGL2RenderingContext, scene: Scene, cas
   const cut = createQuads(gl, spotProgram, { aSpot: 4 })
   const bloom = createQuads(gl, spotProgram, { aSpot: 4 })
   const lightmap = createTarget(gl)
-  let beams = createQuads(gl, beamProgram, { aBeam: 4, aCone: 4 })
+  let beams = createQuads(gl, beamProgram, BEAM_LAYOUT)
   const occluders = createTarget(gl)
   /** Карты освещённости и силуэтов: у них свой размер и свой сдвиг. */
   const grid = createTexelGrid()
@@ -197,19 +217,16 @@ export function createLightingPass(gl: WebGL2RenderingContext, scene: Scene, cas
         beams.destroy()
         steps = SHADOW_STEPS[graphics().shadows]
         beamProgram = createProgram(gl, BEAM_VERTEX, beamFragment(steps))
-        beams = createQuads(gl, beamProgram, { aBeam: 4, aCone: 4 })
+        beams = createQuads(gl, beamProgram, BEAM_LAYOUT)
       }
       beams.clear()
-      const rays = lights.beams
-      for (let i = 0; i < rays.length; i += 8) {
-        beams.push(rays[i] - camera.x, rays[i + 1] - camera.y, rays[i + 2], rays[i + 3], rays[i + 4], rays[i + 5], rays[i + 6], rays[i + 7])
-      }
+      const needsOccluders = projectBeams(frame, beams)
 
       // Свет одинаков в пределах пикселя местности, поэтому карты освещённости и силуэтов рисуются в сетке местности.
       fitTexelGrid(grid, frame)
       const { view: mapView, width: mapWidth, height: mapHeight } = grid
 
-      if (light < 1 && beams.count) {
+      if (light < 1 && needsOccluders) {
         // Карта силуэтов: по ней лучи узнают, что им загораживает землю.
         occluders.bind(mapWidth, mapHeight)
         gl.clearColor(0, 0, 0, 0)

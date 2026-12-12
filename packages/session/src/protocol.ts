@@ -13,7 +13,7 @@ export { PLAYER_ARG, parseCommand, type CommandInfo } from './commands/syntax'
  * из тех же компонентов и правил, что у сервера. Поднимай её при каждом изменении протокола, компонентов из SAVED
  * или симуляции, которое меняет то, что видит клиент.
  */
-export const PROTOCOL_VERSION = 55
+export const PROTOCOL_VERSION = 60
 
 /** Порт сервера по умолчанию. */
 export const DEFAULT_PORT = 8787

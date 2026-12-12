@@ -1,9 +1,11 @@
+import { orderLanding, takeOff } from '../units/landing'
 import type { Entity } from '@kharos/engine/ecs'
 import { setWorking } from '../economy/assembly'
+import { embark, startAirlift, stopAirlift } from '../logistics/airlift'
 import { setCarry } from '../logistics/carrying'
 import { orderAttack } from '../combat/fight'
 import { isOwn, ownUnits } from '../common'
-import { Building, Converting, Deploys, Orders, Producer } from '../components'
+import { Building, Converting, Deploys, Landing, Orders, Producer } from '../components'
 import { cancelBuild, demolish } from '../base/construction'
 import { cancelDeploy, orderDeploy, orderPack } from '../base/conversion'
 import { scuttle, surrender } from '../players/defeat'
@@ -11,6 +13,7 @@ import { sendFerry } from '../economy/ferry'
 import { handOver } from '../players/gift'
 import { assignHaulers, assignPickup, assignSupply } from '../logistics/hauling'
 import { setReserve } from '../logistics/flows'
+import { collectAt, linkSupply } from '../logistics/distribution'
 import { setWanted } from '../logistics/requests'
 import { clearOrders, queueOrder, unitsOf } from './queue'
 import { ping } from '../players/pings'
@@ -22,7 +25,7 @@ import { abortLaunch, cancelWarhead, orderLaunch, startWarhead } from '../combat
 import type { Sim } from '../state'
 import { orderPatrol, setStance, startMarch } from '../units/tactics'
 import { resolveOrder } from './target'
-import { buy, closeSale, sell } from '../economy/trade'
+import { buy, closeSale, sell, setAutoSale } from '../economy/trade'
 import { leaveAssignment, stopUnit } from './assignments'
 import { inBounds } from '../units/passability'
 import { orderGroupMove } from '../units/destination'
@@ -60,6 +63,20 @@ function issuePointOrder(sim: Sim, player: number, order: Extract<Command, { typ
 }
 
 function dispatch(sim: Sim, player: number, order: Command, source: OrderSource): boolean {
+  if (order.type === 'land') {
+    if (order.queue) return false
+    const accepted = orderLanding(sim, player, order.units, order.landed)
+    clearOrders(sim, accepted, player)
+    return accepted.length > 0
+  }
+  // При перевозке сохраняем очередь пассажиров, даже если нужны несколько рейсов.
+  if (order.type === 'airlift') {
+    if (!isMapTile(sim, order.x, order.y) || !startAirlift(sim, player, order)) return false
+    takeOff(sim, order.plane as Entity)
+    return true
+  }
+  if (order.type === 'embark') return embark(sim, player, order.plane as Entity, order.units)
+  if (order.type === 'stopAirlift') return stopAirlift(sim, player, order.plane as Entity)
   if (order.type === 'order') return issuePointOrder(sim, player, order, source)
   if (order.type === 'move' && !isMapTile(sim, order.x, order.y)) return false
   const command = filterRecipients(sim, order)
@@ -74,6 +91,18 @@ function dispatch(sim: Sim, player: number, order: Command, source: OrderSource)
   // Настройки и стройка из меню сохраняют текущую работу и очередь.
   if (command.type === 'stance' || command.type === 'filter' || command.type === 'build') return true
   const { world } = sim
+  if (world.count(Landing)) {
+    switch (command.type) {
+      case 'move': case 'attack': case 'patrol': case 'haul': case 'supply': case 'pickup': case 'route': case 'serve': case 'carry':
+        for (const id of unitsOf(command)) if (isOwn(sim, player, id)) takeOff(sim, id)
+        break
+      case 'stop':
+        for (const id of unitsOf(command)) {
+          const state = world.get(id, Landing)
+          if (state && state.height > 0 && isOwn(sim, player, id)) takeOff(sim, id)
+        }
+    }
+  }
   const clearQueue = source === 'player' && world.count(Orders) > 0
   // При обходе мира добавление Deploys может ещё ждать в очереди.
   const cancelPending = world.defersStructuralChanges || world.count(Deploys) > 0
@@ -95,7 +124,7 @@ function executeCommand(sim: Sim, player: number, command: Command): boolean {
     case 'stop': {
       if (!Array.isArray(command.units)) return false
       const units = ownUnits(sim, player, command.units)
-      for (const entity of units) stopUnit(sim, player, entity)
+      for (const entity of units) if (!stopAirlift(sim, player, entity)) stopUnit(sim, player, entity)
       return units.length > 0
     }
     case 'move': {
@@ -125,6 +154,10 @@ function executeCommand(sim: Sim, player: number, command: Command): boolean {
       if (!Array.isArray(command.units)) return false
       return orderAttack(sim, player, command.units as Entity[], command.target as Entity, command.visibleOnly)
     }
+    case 'autoSale':
+      return setAutoSale(sim, player, command.port as Entity, { resource: command.resource, keep: command.keep })
+    case 'stopAutoSale':
+      return setAutoSale(sim, player, command.port as Entity, null)
     case 'sell':
       return sell(sim, player, command.port as Entity, command.resource, command.amount)
     case 'buy':
@@ -166,6 +199,10 @@ function executeCommand(sim: Sim, player: number, command: Command): boolean {
       return Array.isArray(command.units) && Array.isArray(command.goods) && setFilter(sim, player, command.units as Entity[], command.goods)
     case 'reserve':
       return Array.isArray(command.buildings) && setReserve(sim, player, command.buildings as Entity[], command.amount)
+    case 'collect':
+      return collectAt(sim, player, command.mines as Entity[], command.station as Entity)
+    case 'linkSupply':
+      return linkSupply(sim, player, command)
     case 'want':
       return Array.isArray(command.buildings) && setWanted(sim, player, command.buildings as Entity[], command.resource, Number(command.amount))
     case 'demolish': {

@@ -1,10 +1,11 @@
 import type { Entity } from '@kharos/engine/ecs'
 import { isReady } from '../base/buildings'
 import { NONE, isOwn, onTurn } from '../common'
-import { Converting, Hauler, Inventory, Owner, Path } from '../components'
-import { beamFor, reachesStop, transfer } from '../economy/inventory'
+import { Landing, Converting, Hauler, Inventory, Owner, Path } from '../components'
+import { amountOf, beamFor, reachesStop, transfer } from '../economy/inventory'
 import { carriedBy, dropJob, HAUL_RETRY_TICKS, ownTrucks, releaseHauler, seekBeam, seekDue, type HaulPhase } from './haulers'
-import { acceptsDelivery, offersOf } from './requests'
+import { lineBetween, permitsRoute } from './distribution'
+import { acceptsDelivery, offersOf, pickupReserve } from './requests'
 import { givenBy } from './flows'
 import { GOODS, type Good } from '../economy/resources'
 import type { GameView, Sim } from '../state'
@@ -26,8 +27,11 @@ const carries = (filter: readonly Good[], resource: Good) => !filter.length || f
 function pickFor(sim: Sim, player: number, filter: readonly Good[], from: Entity, to: Entity, except?: Good, carried?: Good): Good | undefined {
   for (const resource of offersOf(sim, from)) {
     if (carried && resource !== carried) continue
-    if (resource === except || !carries(filter, resource) || givenBy(sim, from, resource) <= EPSILON) continue
-    if (acceptsDelivery(sim, player, to, resource)) return resource
+    if (!permitsRoute(sim, from, to, resource)) continue
+    if (givenBy(sim, from, resource) <= pickupReserve(sim, from, to, resource) + EPSILON) continue
+    if (resource === except || !carries(filter, resource)) continue
+    const line = lineBetween(sim, from, to, resource)
+    if (line ? amountOf(sim.world.get(to, Inventory)!, resource) < line.target : acceptsDelivery(sim, player, to, resource)) return resource
   }
   return undefined
 }
@@ -120,6 +124,7 @@ export function runRoutes(sim: Sim, measured?: (phase: HaulPhase) => void) {
   const ended: Entity[] = []
 
   world.batch([Hauler, Owner, Inventory], (truck, hauler, owner) => {
+    if (world.has(truck, Landing)) return
     if (!hauler.route.length) return
     if (world.has(truck, Path) || world.has(truck, Converting)) return
     const player = owner.player
@@ -146,7 +151,9 @@ export function runRoutes(sim: Sim, measured?: (phase: HaulPhase) => void) {
     // и принимает, и отдаёт, он перекладывал бы один и тот же груз туда и обратно.
     if (!hauler.full) {
       const carried = carriedBy(sim, truck)
-      const moved = carried && acceptsDelivery(sim, player, here, carried) ? transfer(sim, truck, here, carried) : 0
+      const previous = route[(hauler.stop + route.length - 1) % route.length]
+      const line = carried && lineBetween(sim, previous, here, carried)
+      const moved = carried && (line || acceptsDelivery(sim, player, here, carried)) ? transfer(sim, truck, here, carried) : 0
       hauler.loading = moved > 0
       if (moved > 0) {
         // Привезённое сюда отсюда же и не забирают.
@@ -160,7 +167,13 @@ export function runRoutes(sim: Sim, measured?: (phase: HaulPhase) => void) {
     const carried = carriedBy(sim, truck)
     const unloaded = hauler.amount > 0 ? hauler.resource : undefined
     const wanted = pickFor(sim, player, hauler.filter, here, next, unloaded, carried)
-    hauler.loading = !!wanted && transfer(sim, here, truck, wanted, givenBy(sim, here, wanted)) > 0
+    hauler.loading = false
+    if (wanted) {
+      const line = lineBetween(sim, here, next, wanted)
+      const available = givenBy(sim, here, wanted) - pickupReserve(sim, here, next, wanted)
+      const limit = line ? line.target - amountOf(world.get(next, Inventory)!, wanted) - amountOf(world.get(truck, Inventory)!, wanted) : Infinity
+      hauler.loading = transfer(sim, here, truck, wanted, Math.min(limit, available)) > 0
+    }
     if (hauler.loading) return
     if (carried) {
       leave(hauler, (hauler.stop + 1) % route.length)

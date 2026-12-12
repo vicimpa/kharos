@@ -27,7 +27,7 @@ export {
   hasResearch, isTrigger, playerEntity, priceOf, researchOf, tierOf, topicPrice, topicSpec, topicsBefore,
 } from './topics'
 export {
-  BUY_MARKUP, BUY_SECONDS, SELL_SECONDS, buy, buyPrice, buyResearch, canSell, deliveredTo, flightTicks,
+  BUY_MARKUP, BUY_SECONDS, SELL_SECONDS, type ExchangeLack, buy, buyPrice, buyResearch, canSell, deliveredTo, exchangeLack, flightTicks,
   isOrbital, saleLimit, saleStockOf, sell, stockOf, stockOfZone, trade,
 } from './trade'
 export { CONTROL_RADIUS, EXPAND_RADIUS, type Zone, allZones, gridOf, gridsOf, networkOf, zoneOf, zonesOf } from './zones'

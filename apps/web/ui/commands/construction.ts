@@ -1,5 +1,5 @@
 import { t } from '@kharos/i18n'
-import { BUILDINGS, BUILDING_TYPES, type BuildingType, UNDERGROUND_REACH, buildingSpec } from '@kharos/sim/base'
+import { BUILDINGS, type BuildingType, UNDERGROUND_REACH } from '@kharos/sim/base'
 import { BRIDGE_COST, CLIFF_COST, FOUNDATION_COST, PEAK_COST, ROAD_COST } from '@kharos/sim/terrain'
 import type { HudState } from '../../game/hud/read'
 import { BACK, DEMOLISH, type Actions, type Page, type Slot, type Slots } from './grid'
@@ -21,49 +21,52 @@ const sectionByBuilding = new Map<BuildingType, Section>()
 for (const section of sections) for (const building of section.buildings) sectionByBuilding.set(building, section.page)
 const sectionOf = (building: BuildingType) => sectionByBuilding.get(building) ?? 'economy'
 
-/** Описание здания для карточки: что делает и какие здания открывает. */
-function aboutOf(building: BuildingType) {
-  const opens = BUILDING_TYPES.filter((type) => buildingSpec(type).requires?.includes(building))
-  const info = t(`buildingInfo.${building}`)
-  return opens.length ? t('grid.unlocks', { info, list: opens.map((type) => t(`buildings.${type}`)).join(', ') }) : info
-}
-
-type GridTool = 'foundation' | 'road' | 'peak' | 'cliff' | 'pipe' | 'well'
 /** Инструменты раздела «Покрытие» — с землеройными работами — и цена тайла; подпись и подсказка — в словаре. */
-const PAVE_TOOLS: { tool: GridTool; cost: number }[] = [
+const PAVE_TOOLS = [
   { tool: 'foundation', cost: FOUNDATION_COST },
   { tool: 'road', cost: ROAD_COST },
   { tool: 'peak', cost: PEAK_COST },
   { tool: 'cliff', cost: CLIFF_COST },
-]
+] as const
 
 /** Инструменты раздела «Логистика»: трубы и колодцы. */
-const PIPE_TOOLS: { tool: GridTool; cost: number }[] = [
+const PIPE_TOOLS = [
   { tool: 'pipe', cost: BUILDINGS.pipe.cost },
   { tool: 'well', cost: BUILDINGS.well.cost },
-]
+] as const
 
 function constructionRoot(slots: Slots, construction: Construction, hint: BuildingType | undefined, { open, pave }: Actions) {
-  const groups = new Map<Section, { count: number; fresh: boolean; hint: boolean }>()
+  const groups = new Map<Section, BuildingType[]>()
   for (const { building } of construction.options) {
     const page = sectionOf(building)
-    let group = groups.get(page)
-    if (!group) groups.set(page, (group = { count: 0, fresh: false, hint: false }))
-    group.count++
-    if (building === hint) group.hint = true
-    if (!group.fresh && !isSeen(building)) group.fresh = true
+    const group = groups.get(page)
+    if (group) group.push(building)
+    else groups.set(page, [building])
   }
-  const sectionSlot = (page: Section | 'paving' | 'logistics', fresh: boolean, hint: boolean) => ({
-    page, label: t(`grid.sections.${page}`), title: t(`grid.sectionTips.${page}`), fresh, hint, run: () => open(page),
+  // Значок и подсказка раздела берутся только из уже открытых кнопок.
+  const sectionSlot = (page: Section | 'paving' | 'logistics', items: readonly string[], title: string) => ({
+    page, label: t(`grid.sections.${page}`), title, group: items.length,
+    fresh: items.some(item => !isSeen(item)), run: () => open(page),
   })
   sections.forEach(({ page, icon }, index) => {
     const group = groups.get(page)
-    slots[index] = group ? { ...sectionSlot(page, group.fresh, group.hint), building: icon, group: group.count } : null
+    if (!group) return
+    slots[index] = {
+      ...sectionSlot(page, group, group.map(type => t(`buildings.${type}`)).join(', ')),
+      building: group.includes(icon) ? icon : group[0],
+      hint: !!hint && group.includes(hint),
+    }
   })
-  const paving = PAVE_TOOLS.filter(({ tool }) => construction.tools.includes(tool))
-  const pipes = PIPE_TOOLS.filter(({ tool }) => construction.tools.includes(tool))
-  slots[sections.length] = paving.length ? { ...sectionSlot('paving', paving.some(({ tool }) => !isSeen(tool)), false), pave: 'road', group: paving.length } : null
-  slots[sections.length + 1] = pipes.length ? { ...sectionSlot('logistics', pipes.some(({ tool }) => !isSeen(tool)), false), building: 'pipe', group: pipes.length } : null
+  const paving = PAVE_TOOLS.map(({ tool }) => tool).filter(tool => construction.tools.includes(tool))
+  const pipes = PIPE_TOOLS.map(({ tool }) => tool).filter(tool => construction.tools.includes(tool))
+  if (paving.length) slots[sections.length] = {
+    ...sectionSlot('paving', paving, paving.map(tool => t(`grid.tools.${tool}`)).join(', ')),
+    pave: paving.includes('road') ? 'road' : paving[0],
+  }
+  if (pipes.length) slots[sections.length + 1] = {
+    ...sectionSlot('logistics', pipes, pipes.map(tool => t(`grid.tools.${tool}`)).join(', ')),
+    building: pipes[0],
+  }
   const active = construction.paving?.tool === 'remove'
   slots[DEMOLISH] = { label: t('grid.remove'), pave: 'remove', active, title: t('grid.removeTip'), run: () => pave(active ? null : 'remove') }
 }
@@ -81,7 +84,7 @@ export function constructionCommands(slots: Slots, construction: Construction, p
     materials,
     active: construction.placing === building,
     zones: true,
-    about: aboutOf(building),
+    about: t(`buildingInfo.${building}`),
     short: !affordable,
     fresh: !isSeen(building),
     seen: building,
@@ -125,7 +128,9 @@ export function constructionCommands(slots: Slots, construction: Construction, p
         ...(tool === 'pipe' || tool === 'well' ? { short: credits < cost } : { disabled: credits < cost }),
         fresh: !isSeen(tool),
         seen: tool,
-        title: t(`grid.toolTips.${tool}`, { bridge: BRIDGE_COST, reach: UNDERGROUND_REACH, cost }),
+        title: tool === 'road' && construction.tools.includes('bridge')
+          ? `${t('grid.toolTips.road')}. ${t('grid.toolTips.bridge', { bridge: BRIDGE_COST })}`
+          : t(`grid.toolTips.${tool}`, { reach: UNDERGROUND_REACH, cost }),
         run: () => {
           markSeen(tool)
           place(null)

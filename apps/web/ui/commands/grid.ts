@@ -14,7 +14,7 @@ export const BACK = 11
 export const LIST = 8
 
 /** Страница сетки строителя: корень с разделами или сами здания раздела. */
-export type Page = 'root' | 'economy' | 'storage' | 'industry' | 'production' | 'military' | 'defense' | 'paving' | 'logistics' | 'filter' | 'reserve' | 'request' | 'sell' | 'buy' | 'ally' | 'ferryGoods' | 'ferryMore' | 'gift' | 'scuttle'
+export type Page = 'root' | 'factoryHaul' | 'economy' | 'storage' | 'industry' | 'production' | 'military' | 'defense' | 'paving' | 'logistics' | 'filter' | 'reserve' | 'request' | 'supplyLine' | 'lineOre' | 'lineGoods' | 'flight' | 'sell' | 'buy' | 'autoSale' | 'ally' | 'ferryGoods' | 'ferryMore' | 'gift' | 'scuttle'
 
 /** Ячейка сетки команд. */
 export interface Slot {
@@ -55,7 +55,7 @@ export interface Slot {
   run(): void
 }
 
-export interface Actions extends Pick<Game, 'send' | 'place' | 'pave' | 'route' | 'serve' | 'patrol' | 'aim' | 'deploy'> {
+export interface Actions extends Pick<Game, 'send' | 'place' | 'pave' | 'route' | 'serve' | 'freight' | 'patrol' | 'aim' | 'deploy'> {
   /** Ручной приказ грузовикам: начать выбор, откуда взять ('source'), или бросить его (null). */
   carry: (pick: 'source' | null) => void
   open: (page: Page) => void

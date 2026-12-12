@@ -221,6 +221,9 @@ export const Assembly = component('Assembly', { recipe: 'blocks' as Product, on:
  */
 export const Trade = component('Trade', { resource: 'metal' as Resource, wanted: 0, left: 0, total: 0, buy: false })
 
+/** Правило космопорта. Перед каждой новой заявкой оставляем keep единиц свободными для базы. */
+export const AutoSale = component('AutoSale', { resource: 'metal' as Resource, keep: 0 })
+
 /**
  * Корабль космопорта с подарком союзнику: деньги и груз летят к его главному зданию. Всё отдано порту при
  * отправке — деньги списаны, груз забран из хранилищ, — и всё это выгрузится в точке (x, y), где стояло его
@@ -354,9 +357,17 @@ export const Shield = component('Shield', { charge: 0, hit: -1, down: 0 })
  */
 export const Accumulator = component('Accumulator', { charge: 0, flow: 0 })
 
+/** Постоянный адрес шахты. Потеря станции не разрешает обход назначения. */
+export const Collection = component('Collection', { station: -1, lastTrip: -1 })
+
+/** Исходящая поставка станции. Пустой фильтр охватывает все виды руды. */
+export const SupplyLine = component('SupplyLine', () => ({
+  to: -1, resource: null as Good | null, keep: 0, target: 100, trucks: [] as number[], waiting: {} as Amounts, lastTrip: {} as Amounts,
+}))
+
 /**
  * Заказ станции запроса: сколько какого готового груза она держит у себя. Грузовики и трубы довозят недостающее,
- * лишнее увозят в хранилища. См. BuildingSpec.requester и setWanted в logistics/requests.ts.
+ * лишнее передают другим станциям и складам. См. BuildingSpec.requester и setWanted в logistics/requests.ts.
  */
 export const Wanted = component('Wanted', () => ({ items: {} as Amounts }))
 
@@ -472,5 +483,31 @@ export const Dig = component('Dig', { kind: 'peak' as 'peak' | 'cliff', cost: 0,
  */
 export const Ghost = component('Ghost', { blocked: false })
 
+// Только на заходе, стоянке и взлёте. Высота 0 соответствует земле, 1 — свободному полёту.
+export const Landing = component('Landing', { height: 1, rising: false, x: 0, y: 0 })
+
+/** Маршрут борта. Списки ожидания и пассажиров сохраняют порядок выбора. */
+export const Airlift = component('Airlift', () => ({
+  waiting: [] as number[], aboard: [] as number[], repeat: false,
+  phase: 'collect' as 'collect' | 'load' | 'fly' | 'blocked' | 'return',
+  homeX: 0, homeY: 0, x: 0, y: 0,
+  from: -1, resource: 'metal' as Good, amount: 0,
+}))
+
+/** Место в очереди закрепляет юнита за одним бортом до посадки или отмены. */
+export const Boarding = component('Boarding', { plane: -1, best: -1, progress: -1 })
+
+/** На время полёта пассажир сохраняет номер, владельца и очередь. Компоненты наземных систем приостановлены. */
+export const Passenger = component('Passenger', () => ({
+  plane: -1, unit: Unit.create(), health: Health.create(),
+  repair: undefined as ReturnType<typeof Repair.create> | undefined,
+  armed: undefined as ReturnType<typeof Armed.create> | undefined,
+  magazine: undefined as ReturnType<typeof Magazine.create> | undefined,
+  hauler: undefined as ReturnType<typeof Hauler.create> | undefined,
+  inventory: undefined as ReturnType<typeof Inventory.create> | undefined,
+  beam: undefined as ReturnType<typeof Beam.create> | undefined,
+  tactics: undefined as ReturnType<typeof Tactics.create> | undefined,
+}))
+
 /** Реестр сохранения. Публичные проекции его компонентов проверяются в tests/session/wire.test.ts. */
-export const SAVED = [Position, Building, Health, Repair, Turret, Attached, Carrier, Owner, Unit, Path, Player, Producer, Converting, Deploys, Site, Builds, Fetch, Deposit, Hauler, Inventory, Beam, Assembly, Trade, Transfer, Armed, Shot, Blast, Pave, Drop, Tactics, Doomed, Orders, Off, Busy, Batch, Upgrade, Research, Scan, Gate, Shield, Accumulator, Reactor, Burst, Silo, Missile, Interceptor, Chaser, Mark, Glare, Dig, Unreachable, Magazine, Wanted]
+export const SAVED = [Position, Building, Health, Repair, Turret, Attached, Carrier, Owner, Unit, Path, Player, Producer, Converting, Deploys, Site, Builds, Fetch, Deposit, Hauler, Inventory, Beam, Assembly, Trade, AutoSale, Transfer, Armed, Shot, Blast, Pave, Drop, Tactics, Doomed, Orders, Off, Busy, Batch, Upgrade, Research, Scan, Gate, Shield, Accumulator, Reactor, Burst, Silo, Missile, Interceptor, Chaser, Mark, Glare, Dig, Unreachable, Magazine, Wanted, Collection, SupplyLine, Airlift, Boarding, Passenger, Landing]

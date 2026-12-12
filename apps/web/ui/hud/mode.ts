@@ -15,6 +15,10 @@ function toolName(tool: PaveTool) {
 
 function modeTip(mode: NonNullable<ModeState>) {
   switch (mode.kind) {
+    case 'freight': {
+      const extra = mode.count !== undefined ? ' ×' + mode.count : mode.cargo ? ' ×' + mode.cargo : ''
+      return t(`freight.tips.${mode.action}`) + extra
+    }
     case 'carryTarget': return t('mode.tips.carryTarget', { amount: mode.amount, name: t(`goods.${mode.resource}`) })
     case 'placing': return t('mode.tips.placing')
     case 'paving':
@@ -30,8 +34,9 @@ function modeTip(mode: NonNullable<ModeState>) {
 /** Режим занимает место сетки команд. Касание подтверждает стройку из центра поля. */
 export const modeBar = (ui: Ui, mode: NonNullable<ModeState>, width: number, game: HudActions, touch: boolean) => {
   const placement = touch && (mode.kind === 'placing' || mode.kind === 'deploying')
-  const done = mode.kind === 'routing' || mode.kind === 'serving'
+  const done = mode.kind === 'routing' || mode.kind === 'serving' || (mode.kind === 'freight' && mode.count !== undefined)
   const name = mode.kind === 'placing' ? t('mode.placing', { name: t(('buildings.' + mode.building) as Key) })
+    : mode.kind === 'freight' ? t(`freight.${mode.action}`)
     : mode.kind === 'paving' ? toolName(mode.tool) : t(('mode.' + mode.kind) as Key)
   const tip = placement ? t(mode.kind === 'placing' ? 'mode.tips.placingTouch' : 'mode.tips.deployingTouch') : modeTip(mode)
   ui.box({ id: 'mode', anchor: { right: GUTTER, bottom: GUTTER }, width, skin: 'panel', padding: 10, direction: 'column', align: 'stretch', gap: 6 }, () => {

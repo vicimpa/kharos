@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kharos · Какая машина успеет?</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101b22;color:#eef3ed;font:16px/1.5 system-ui,sans-serif}
+main{width:min(980px,94%);margin:38px auto 60px}
+h1{font-size:clamp(29px,5vw,47px);letter-spacing:-.04em;margin:8px 0}
+p{margin:8px 0 18px;color:#bccdd2;max-width:76ch}
+header,small,output{font:600 13px/1.45 ui-monospace,monospace;letter-spacing:.02em;color:#eabe79}
+section{background:#192a34;border:1px solid #334956;border-radius:12px;padding:20px;margin:18px 0}
+.controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 36px}
+label{display:block;font-weight:600;cursor:pointer}
+output{float:right;font-size:15px}
+input{accent-color:#eabe79}input[type=range]{width:100%;margin:12px 0 0}
+select{font:inherit;color:inherit;background:#101b22;padding:7px;border-radius:6px;border:1px solid #58737f;width:100%;margin-top:5px}
+input[type=checkbox]{width:18px;height:18px;vertical-align:middle}
+.check{align-self:center}
+.row{display:grid;align-items:center;gap:12px;grid-template-columns:2fr 1fr 1fr 1fr 2fr;padding:16px 0;border-bottom:1px solid #364a54;font-variant-numeric:tabular-nums}
+.head{color:#bed1d7;font-size:14px;padding-top:0}
+.row:last-child{border:0;padding-bottom:0}
+small{display:block}
+meter{width:100%;height:13px;display:block;appearance:none;background:#0e1a20;border:none;border-radius:5px;overflow:hidden}
+meter::-webkit-meter-bar{background:transparent;border:0}
+meter::-webkit-meter-optimum-value{background:#74d4c6}
+meter::-moz-meter-bar{background:#74d4c6}
+#verdict{color:#91ded0;font-weight:600;font-size:18px}
+details{margin-top:24px;color:#bbcdd2}
+summary{cursor:pointer;color:#eef3ed}
+@media(max-width:680px){
+main{margin-top:18px}.controls{grid-template-columns:1fr}section{padding:14px}.head{display:none}
+.row:not(.head){grid-template-columns:1fr 1fr 1fr;gap:12px 5px}
+.row b,.rate{grid-column:1/-1}.row small{display:inline;margin-left:6px}
+.row span:before{display:block;content:attr(data-title);font-size:13px;color:#bed1d7}
+}
+</style>
+<main>
+<header>KHAROS &nbsp; / &nbsp; БАЛАНС ПЕРЕВОЗОК &nbsp; · &nbsp; 14.12.2026</header>
+<h1>Какая машина успеет?</h1>
+<p>Выберите участок пути. Сравните, когда получатель заберёт первую партию и сколько груза за минуту сможет привозить одна машина.</p>
+<section class="controls">
+<label>Участок
+<select id="leg">
+<option value="100">Станция → станция</option>
+<option value="30">Шахта → переработка</option>
+<option value="60">Шахта → станция</option>
+<option value="10">Срочный заказ на 10 единиц</option>
+</select></label>
+<label class="check"><input type="checkbox" id="road" checked> Дорога на всём наземном пути</label>
+<label>По прямой <output for="distance"></output>
+<input id="distance" type="range" min="10" max="200" value="60" step="5"></label>
+<label>Объезд по земле <output for="detour"></output>
+<input id="detour" type="range" min="0" max="200" value="0" step="10"></label>
+<label>Мест под юнитов в трюме <output for="seats"></output>
+<input id="seats" type="range" min="0" max="6" value="0"></label>
+<label>Нужный поток <output for="demand"></output>
+<input id="demand" type="range" min="6" max="180" value="60" step="6"></label>
+</section>
+<p>60 ед./мин даёт базовая шахта металла. Плавильня при полном питании может принять до 90 ед./мин.</p>
+<section>
+<div class="row head"><div>Перевозчик</div><div>Партия</div><div>Выгрузка</div><div>Машин</div><div>Ед./мин на машину</div></div>
+<div id="rows"></div>
+</section>
+<p id="verdict" aria-live="polite"></p>
+<details open><summary>Как читать оценку</summary>
+<p>Это верхняя граница перевозки. Для каждого рейса груз уже есть на старте и разгрузка свободна. Партия ограничена вместимостью машины, отправителя и получателя. Время первой выгрузки включает погрузку, путь и полную разгрузку. Для потока добавляем пустой обратный путь. Столбец «Машин» показывает минимум для выбранного потока.</p>
+<p>Нет ожидания добычи, очередей, разгона, манёвров и посадки. Для трюма каждый занятый слот отнимает 10 единиц груза в каждом рейсе. Дорога ускоряет колёсную технику в 1,5 раза. Все полосы построены в одном масштабе для текущего набора условий.</p>
+<p>Параметры четырёх перевозчиков из игры. Расчёт показывает поток при полной загрузке. Очереди, добыча, выпуск транспорта и стоимость дороги в него не входят.</p>
+</details>
+</main>
+<script>
+const byId = id => document.getElementById(id)
+const number = value => value.toLocaleString('ru-RU', { maximumFractionDigits: 2 })
+const fleet = [
+  {name:'Грузовик', capacity:25, speed:3.5, rate:10},
+  {name:'Большой грузовик', capacity:75, speed:2.5, rate:15},
+  {name:'Летающий грузовик', capacity:10, speed:7, rate:10, air:true},
+  {name:'Транспортный самолёт', capacity:60, speed:4.5, rate:15, air:true, mixed:true},
+]
+function read(id, unit) {
+  const value = Number(byId(id).value)
+  document.querySelector('output[for="'+id+'"]').textContent = value + unit
+  return value
+}
+function update() {
+  const distance = read('distance',' тайл.')
+  const ground = distance * (1 + read('detour','%') / 100)
+  const seats = read('seats',' из 6')
+  const demand = read('demand',' ед./мин')
+  const results = fleet.map(vehicle => {
+    const {capacity,speed,rate,air,mixed} = vehicle
+    const load = Math.min(Number(byId('leg').value),capacity - (mixed ? seats * 10 : 0))
+    const travel = air ? distance / speed : ground / (speed * (byId('road').checked ? 1.5 : 1))
+    const first = travel + 2 * load / rate
+    const flow = 60 * load / (first + travel)
+    return {...vehicle,load,first,flow}
+  })
+  const best = Math.max(...results.map(v => v.flow))
+  const row = (title, value) => '<span data-title="'+title+'">'+value+'</span>'
+  byId('rows').innerHTML = results.map(v =>
+    '<div class="row"><b>'+v.name+'</b>'+
+    row('Партия',v.load)+row('Выгрузка',v.load ? number(v.first)+' с' : '—')+
+    row('Машин',v.load ? Math.ceil(demand / v.flow) : '—')+
+    '<span data-title="Ед./мин на машину" class="rate">'+number(v.flow)+
+    '<meter aria-label="Поток за минуту" max="'+best+'" value="'+v.flow+'"></meter></span></div>'
+  ).join('')
+  const fit = results.filter(v => v.flow >= demand).map(v => v.name.toLowerCase())
+  byId('verdict').textContent = fit.length ? 'Поток в одиночку обеспечат ' + fit.join(', ') + '.' :
+    'Для такого потока на этом участке понадобится несколько машин.'
+}
+document.querySelector('.controls').addEventListener('input',update)
+update()
+</script>
+</html>

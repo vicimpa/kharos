@@ -2,11 +2,12 @@ import type { Entity } from '@kharos/engine/ecs'
 import { isOwn } from '@kharos/sim'
 import { canSendDeploy, siteAt } from '@kharos/sim/base'
 import { canFight } from '@kharos/sim/combat'
-import { Hauler, Inventory, Silo, Unit } from '@kharos/sim/components'
+import { Airlift, Hauler, Inventory, Silo, Unit } from '@kharos/sim/components'
 import { creditsOf } from '@kharos/sim/economy'
 import { ROUTE_LIMIT, SERVE_LIMIT, isCarrySource, isCarryTarget, isStop } from '@kharos/sim/logistics'
 import { BRIDGE_COST, CLIFF_COST, FOUNDATION_COST, PEAK_COST, ROAD_COST } from '@kharos/sim/terrain'
 import type { Point } from '../camera/view'
+import { canPickFreight, finishFreight, pickFreight } from './freight'
 import { unitUnder } from './orders'
 import { paveStrokeOf, pavingCommand, placementOf } from './placing'
 import { sendCommand, type PaveTool, type Scene, type Targeting } from '../scene'
@@ -26,6 +27,7 @@ export function canContinueTargeting({ sim, player, selection }: Scene, target: 
       for (const entity of selection) if (sim.world.get(entity, Unit)?.type === 'builder') return true
       return false
     }
+    case 'freight': return canPickFreight({ sim, player, selection }, target.pick)
     case 'deploy': return selection.has(target.unit) && canSendDeploy(sim, player, target.unit)
     case 'aim': return selection.has(target.silo) && !!sim.world.get(target.silo, Silo)?.ready
     case 'patrol':
@@ -43,7 +45,7 @@ export function canContinueTargeting({ sim, player, selection }: Scene, target: 
 }
 
 export function selectedTrucks({ sim, player, selection }: Scene) {
-  return [...selection].filter(entity => sim.world.has(entity, Hauler) && isOwn(sim, player, entity))
+  return [...selection].filter(entity => sim.world.has(entity, Hauler) && !sim.world.has(entity, Airlift) && isOwn(sim, player, entity))
 }
 
 /** Для ручной перевозки под указателем сначала проверяется свой юнит со складом, затем здание или стройка. */
@@ -57,6 +59,7 @@ export function storeAt(scene: Scene, { x, y }: Point): Entity | undefined {
 /** Правая кнопка и «Готово» завершают маршрут или список обслуживания. Остальные режимы просто закрываются. */
 export function finishTarget(scene: Scene, target: Targeting) {
   scene.targeting = null
+  if (target.type === 'freight') return finishFreight(scene, target.pick)
   if (target.type === 'route' && target.buildings.length > 1) {
     sendCommand(scene, { type: 'route', units: [...scene.selection], stops: target.buildings })
   } else if (target.type === 'serve' && target.buildings.length) {
@@ -71,6 +74,7 @@ export function chooseTarget(scene: Scene, target: Targeting, point: Point, queu
   const x = Math.floor(point.x)
   const y = Math.floor(point.y)
   switch (target.type) {
+    case 'freight': return pickFreight(scene, target.pick, point)
     case 'aim':
       sendCommand(scene, { type: 'launch', silo: target.silo, x, y })
       scene.targeting = null

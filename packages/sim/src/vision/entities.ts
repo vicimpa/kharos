@@ -1,7 +1,7 @@
 import type { Entity, World } from '@kharos/engine/ecs'
 import { alliesIn } from '../players/allies'
 import { BUILDINGS } from '../base/buildingTypes'
-import { Attached, Batch, Building, Chaser, Deposit, Glare, Mark, Missile, Owner, Player, Position, Shot, Site } from '../components'
+import { Attached, Batch, Passenger, Building, Chaser, Deposit, Glare, Mark, Missile, Owner, Player, Position, Shot, Site } from '../components'
 import { DEPOSIT_SIZE } from '../terrain/deposits'
 import type { Sim } from '../state'
 
@@ -54,7 +54,7 @@ export function sightingOf(world: World, entity: Entity): Sighting {
   const account = world.get(entity, Player)
   if (account) return { rule: 'allies', owner: account.id, x: 0, y: 0, width: 0, height: 0 }
   // Что течёт по трубам, видит хозяин и его союзники: видно, куда и что он возит.
-  if (world.has(entity, Batch)) return { rule: 'allies', owner: world.get(entity, Owner)?.player ?? NOBODY, x: 0, y: 0, width: 0, height: 0 }
+  if (world.has(entity, Batch) || world.has(entity, Passenger)) return { rule: 'allies', owner: world.get(entity, Owner)?.player ?? NOBODY, x: 0, y: 0, width: 0, height: 0 }
   const shot = world.get(entity, Shot)
   if (shot) {
     const at = world.get(entity, Position)

@@ -46,6 +46,7 @@ export function createSelectionControls(scene: Scene, motion: CameraMotion) {
     const top = Math.min(fromY, toY)
     const right = Math.max(fromX, toX)
     const bottom = Math.max(fromY, toY)
+    if (scene.targeting?.type === 'freight' && scene.targeting.pick.kind === 'gather') return buildingsInBox(left, top, right, bottom, 'mine')
     const units = unitsInBox(left, top, right, bottom)
     return units.length ? units : buildingsInBox(left, top, right, bottom)
   }

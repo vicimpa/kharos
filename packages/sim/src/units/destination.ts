@@ -1,5 +1,5 @@
 import type { Entity } from '@kharos/engine/ecs'
-import { UNITS, flies, onFoot } from './unitTypes'
+import { airborne, UNITS, flies, onFoot } from './unitTypes'
 import { tileKey } from '@kharos/engine/terrain'
 import { isOwn } from '../common'
 import { Converting, Path, Position, Unit } from '../components'
@@ -212,7 +212,7 @@ function sendToTiles(sim: Sim, units: Entity[], tiles: number[], group: Readonly
 export function unitsIn(sim: GameView, x: number, y: number, width: number, height: number) {
   const inside: Entity[] = []
   for (const [entity, position, unit] of sim.world.query(Position, Unit)) {
-    if (flies(unit.type)) continue
+    if (airborne(sim, entity, unit.type)) continue
     if (position.x >= x && position.x < x + width && position.y >= y && position.y < y + height) inside.push(entity)
   }
   return inside

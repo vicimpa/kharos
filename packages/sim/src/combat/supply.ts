@@ -1,7 +1,7 @@
 import type { Entity } from '@kharos/engine/ecs'
 import { tileKey } from '@kharos/engine/terrain'
 import { buildingSpec, isReady } from '../base/buildings'
-import { Building, Inventory, Magazine, Owner, Path, Position, Tactics, Unit } from '../components'
+import { Landing, Building, Inventory, Magazine, Owner, Path, Position, Tactics, Unit } from '../components'
 import { amountOf, put, roomFor, take, transfer } from '../economy/inventory'
 import { availableIn, flowsOf, type Flows } from '../logistics/flows'
 import { offerIndex } from '../logistics/requests'
@@ -306,6 +306,7 @@ function refillMagazines(sim: Sim, sources: AmmoSources, seconds: number) {
   const onPass = (entity: Entity, interval: number) => (pass + entity) % interval === 0
   const seekers: Entity[] = []
   for (const [entity, unit, position, owner] of world.query(Unit, Position, Owner)) {
+    if (world.has(entity, Landing)) continue
     const capacity = magazineOf(unit.type)
     if (!capacity) continue
     const magazine = world.get(entity, Magazine)

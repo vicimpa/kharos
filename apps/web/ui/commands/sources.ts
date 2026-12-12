@@ -1,9 +1,10 @@
 import { t } from '@kharos/i18n'
 import { BUILDING_TYPES, type BuildingType, buildingSpec } from '@kharos/sim/base'
 import {
-  type Good, ORE_OF, type Ore, PRODUCT_SPECS, type Product, RESOURCE_SPECS, type Resource, type ResourceSpec,
-  entriesOf, isOre, isProduct,
+  type Good, ORE_OF, type Ore, PRODUCT_SPECS, type Product, RESOURCE_SPECS, type Resource, type Topic,
+  entriesOf, isOrbital, isOre, isProduct,
 } from '@kharos/sim/economy'
+import type { TechState } from '../../game/hud/read'
 
 /** Какое здание перерабатывает руду и какое собирает изделие: первое такое по порядку видов. */
 const REFINERIES = new Map<Ore, BuildingType>()
@@ -14,12 +15,18 @@ for (const type of BUILDING_TYPES) {
   if (assembles && !PLANTS.has(assembles)) PLANTS.set(assembles, type)
 }
 
-const named = (type: BuildingType | undefined) => (type ? t(`buildings.${type}`) : '?')
+const known = (tech: TechState, topic: Topic | undefined) =>
+  !topic || tech.topics.some(view => view.topic === topic && view.status === 'done')
+
+function named(tech: TechState, type: BuildingType | undefined) {
+  return type && known(tech, buildingSpec(type).research) ? t(`buildings.${type}`) : ''
+}
 
 /** Что выйдет из месторождения и через что: «Металлическая руда → Плавильня → Металл». */
-export function chainOf(resource: Resource) {
+export function chainOf(resource: Resource, tech: TechState) {
   const ore = ORE_OF[resource]
-  return `${t(`goods.${ore}`)} → ${named(REFINERIES.get(ore))} → ${t(`goods.${resource}`)}`
+  const refinery = named(tech, REFINERIES.get(ore))
+  return refinery && `${t(`goods.${ore}`)} → ${refinery} → ${t(`goods.${resource}`)}`
 }
 
 /**
@@ -27,15 +34,18 @@ export function chainOf(resource: Resource) {
  * с орбиты, «или купить: Космопорт»; изделие — «Металл ×2, Кремний ×1 → Завод стройблоков». Руду даёт шахта: о ней
  * подсказки нет. Выводится из описаний зданий и рецептов, а не пишется текстом.
  */
-export function sourceOf(good: Good) {
+export function sourceOf(good: Good, tech: TechState) {
   if (isOre(good)) return ''
   if (isProduct(good)) {
+    const plant = named(tech, PLANTS.get(good))
+    if (!plant) return ''
     const recipe = entriesOf(PRODUCT_SPECS[good].recipe).map(([resource, amount]) => `${t(`goods.${resource}`)} ×${amount}`)
-    return `${recipe.join(', ')} → ${named(PLANTS.get(good))}`
+    return `${recipe.join(', ')} → ${plant}`
   }
   const ore = ORE_OF[good]
-  const made = `${t(`goods.${ore}`)} → ${named(REFINERIES.get(ore))}`
-  // Только своя добыча или закупка после исследования: покупку не обещаем.
-  const spec: ResourceSpec = RESOURCE_SPECS[good]
-  return spec.mined || spec.research ? made : `${made} ${t('hud.orBuy', { building: t('buildings.spaceport') })}`
+  const refinery = named(tech, REFINERIES.get(ore))
+  const port = isOrbital(good) && known(tech, RESOURCE_SPECS[good].research) ? named(tech, 'spaceport') : ''
+  if (!refinery) return port
+  const made = `${t(`goods.${ore}`)} → ${refinery}`
+  return port ? `${made} ${t('hud.orBuy', { building: port })}` : made
 }

@@ -45,8 +45,8 @@ const IDLE_SHARE = 1 / 3
  */
 export const idlePower = (power: number) => -Math.ceil(-power * IDLE_SHARE)
 
-/** Потребитель, у которого простоя нет: пока включён, он работает — генератор материи, радар. */
-export const alwaysBusy = (spec: BuildingSpec) => !!(spec.income || spec.scan)
+/** Пока включены, генератор материи, радар и биржа работают без простоя. */
+export const alwaysBusy = (spec: BuildingSpec) => !!(spec.income || spec.scan || spec.exchange)
 
 /** Есть ли в зоне главное здание: без него доход приносит только оно само, генераторы материи стоят. */
 const hasCore = (sim: GameView, zone: Zone) => zone.buildings.some((entity) => sim.world.get(entity, Building)!.type === 'command')

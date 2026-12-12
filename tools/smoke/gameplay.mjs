@@ -26,6 +26,10 @@ try {
   else if (process.argv.includes('--memory')) await memoryProfile()
   else {
     const runs = [
+      ['landing', { width: 1280, height: 800 }, false, landing, 'ru-RU'],
+      ['freight', { width: 1280, height: 800 }, false, freight, 'ru-RU'],
+      ['delivery', { width: 1280, height: 800 }, false, delivery, 'ru-RU'],
+      ['auto-sale', { width: 1280, height: 800 }, false, autoSale, 'ru-RU'],
       ['production', { width: 1280, height: 800 }, false, production],
       ['desktop', { width: 1280, height: 800 }, false, desktop],
       ['mobile', { width: 390, height: 844 }, true, mobile],
@@ -104,6 +108,144 @@ async function loadSave(page, fixture, name) {
   const id = await page.evaluate(() => JSON.parse(localStorage.getItem('kharos.saves'))[0].id)
   await ui(page, `save:${id}:play`).click()
   await ui(page, 'menu').waitFor()
+}
+
+async function landing(page) {
+  await loadSave(page, 'tools/smoke/landingSave.ts', 'Ночная посадка')
+  await page.mouse.move(420, 270)
+  await page.mouse.down()
+  await page.mouse.move(490, 530, { steps: 6 })
+  await page.mouse.up()
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('Приземлиться').waitFor({ timeout: 5000 })
+  const flying = await page.screenshot({ path: `${output}/flying.png` })
+  await button('Приземлиться').click()
+  await page.mouse.move(750, 375)
+  await ui(page, 'selection').getByText(/На земле/).first().waitFor({ timeout: 8000 })
+  const landed = await page.screenshot({ path: `${output}/landed.png` })
+  // Сравниваем один и тот же песок за машиной и стеной. Ночной фон и камера неподвижны.
+  const behind = image => page.evaluate(async data => {
+    const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob())
+    const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')
+    ctx.drawImage(bitmap, 0, 0)
+    return [347, 507].map(y => {
+      const strip = ctx.getImageData(543, y - 4, 10, 8).data
+      let light = 0
+      for (let i = 0; i < strip.length; i += 4) light += strip[i] + strip[i + 1]
+      return light / 80
+    })
+  }, image.toString('base64'))
+  const high = await behind(flying)
+  const low = await behind(landed)
+  for (const i of [0, 1]) assert.ok(high[i] > low[i] + 8, `Свет за преградой ${i} в полёте ${high[i]}, на земле ${low[i]}`)
+  await button('Взлететь').click()
+  await button('Приземлиться').waitFor({ timeout: 6000 })
+}
+
+async function freight(page) {
+  await loadSave(page, 'tools/smoke/freightSave.ts', 'Сбор руды')
+  const press = name => page.getByRole('button', { name, exact: true }).click({ timeout: 5000 })
+  const check = text => ui(page, 'selection').getByText(text).waitFor({ timeout: 5000 })
+  await page.mouse.click(608, 361)
+  await press('Сбор')
+  await page.mouse.click(352, 361)
+  await ui(page, 'mode:done').click({ timeout: 3000 })
+  await check(/Шахта ×1/)
+  await press('Поставка')
+  await page.mouse.click(960, 361)
+  await check(/Вся руда →/)
+  await press('Поставка')
+  await press('Оставить +10')
+  await check(/Оставлять 10/)
+  await page.screenshot({ path: `${output}/freight.png` })
+  await page.mouse.move(660, 480)
+  await page.mouse.down()
+  await page.mouse.move(858, 575, { steps: 8 })
+  await page.mouse.up()
+  await check(/Юнитов 2 .*40/)
+  await press('Перевозка')
+  await press('Перевезти')
+  await page.mouse.click(330, 470)
+  await check(/На борту 2/)
+  await page.screenshot({ path: `${output}/airlift.png` })
+  await check(/Юнитов 2 .*40/)
+}
+
+async function delivery(page) {
+  await loadSave(page, 'tools/smoke/deliverySave.ts', 'Подвоз')
+  await page.mouse.click(640, 425)
+  for (const name of ['Заказ', 'Металл', 'Всё']) {
+    await page.getByRole('button', { name, exact: true }).click({ timeout: 5000 })
+  }
+  await ui(page, 'selection').getByText(/К доставке.*30/).waitFor({ timeout: 5000 })
+  await page.screenshot({ path: `${output}/delivery.png` })
+}
+
+async function autoSale(page) {
+  await loadSave(page, 'tools/smoke/autoSaleSave.ts', 'Космопорт')
+  const selectPort = () => page.mouse.click(640, 425)
+  const press = name => page.getByRole('button', { name, exact: true }).click({ timeout: 5000 })
+  await selectPort()
+  await page.getByRole('button', { name: 'Продажа', exact: true }).waitFor({ timeout: 5000 })
+  assert.equal(await ui(page, 'cell:1').count(), 0)
+  assert.equal(await ui(page, 'cell:7').count(), 0)
+  assert.doesNotMatch(await page.locator('body').innerText(), /бирж|автопродаж|избыток|уровень/iu)
+  await page.screenshot({ path: `${output}/auto-sale-before-research.png` })
+  await ui(page, 'tech').click()
+  const topic = ui(page, 'tech:exchange')
+  await topic.getByText('Автопродажа', { exact: true }).waitFor()
+  await topic.hover()
+  await page.waitForFunction(() => document.body.innerText.replace(/\s+/g, ' ').includes('Компоненты нужны и лаборатории, и строителю.'))
+  await page.screenshot({ path: `${output}/auto-sale-research.png` })
+  await topic.click()
+  await ui(page, 'tech:queued:exchange').waitFor({ timeout: 5000 })
+  await ui(page, 'tech:close').click()
+  await ui(page, 'tech:exchange').waitFor({ state: 'hidden' })
+  assert.equal(await ui(page, 'cell:1').count(), 0)
+  const locked = page.getByRole('button', { name: 'Нужна биржа', exact: true })
+  await locked.waitFor({ timeout: 15000 })
+  assert.equal(await locked.getAttribute('aria-disabled'), 'true')
+  await page.screenshot({ path: `${output}/auto-sale-locked.png` })
+  // В этой партии изучена переработка металла, кремния и харита, но заводов ещё нет.
+  await page.mouse.click(672, 235)
+  await press('Склады')
+  await page.getByRole('button', { name: 'Склад металла', exact: true }).waitFor({ timeout: 5000 })
+  assert.deepEqual(await ui(page, 'commands').getByRole('button').evaluateAll(buttons =>
+    buttons.map(button => button.getAttribute('aria-label'))), ['Склад металла', 'Склад кремния', 'Сейф харита', 'Назад'])
+  await page.screenshot({ path: `${output}/stores-before-plants.png` })
+  await press('Назад')
+  // Строитель над портом ставит биржу на свободном участке у трубы.
+  await press('Хозяйство')
+  await press('Биржа')
+  await page.mouse.click(734, 330)
+  await page.keyboard.press('Escape')
+  await selectPort()
+  await page.getByRole('button', { name: 'Избыток', exact: true }).waitFor({ timeout: 25000 })
+  await press('Избыток')
+  await press('Металл')
+  await page.getByRole('button', { name: 'Оставлять 50', exact: true }).waitFor()
+  await page.mouse.move(600, 400)
+  await page.screenshot({ path: `${output}/auto-sale-input.png` })
+  await press('Оставлять 50')
+  const rule = ui(page, 'selection').getByText('Автопродажа · Металл · оставлять 50')
+  await rule.waitFor({ timeout: 5000 })
+  const flight = ui(page, 'selection').getByText(/Корабль в пути.*×25/)
+  await flight.waitFor({ timeout: 10000 })
+  await page.mouse.move(600, 400)
+  await page.screenshot({ path: `${output}/auto-sale.png` })
+  await page.mouse.click(720, 315)
+  await ui(page, 'selection').getByText('Космопорты в сети · настроено 1 из 1').waitFor({ timeout: 5000 })
+  await page.screenshot({ path: `${output}/auto-sale-exchange.png` })
+  await press('Выключить')
+  await selectPort()
+  const paused = ui(page, 'selection').getByText('Пауза · Металл · оставлять 50')
+  await paused.waitFor({ timeout: 5000 })
+  assert.ok(await flight.isVisible())
+  await page.screenshot({ path: `${output}/auto-sale-paused.png` })
+  await press('Избыток')
+  await ui(page, 'cell:9').getByText('Выключить', { exact: true }).click({ timeout: 5000 })
+  await paused.waitFor({ state: 'hidden', timeout: 5000 })
+  assert.ok(await flight.isVisible())
 }
 
 async function researchHud(page) {

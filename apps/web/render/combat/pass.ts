@@ -9,12 +9,12 @@ import { WEAPONS, type WeaponSpec } from '@kharos/sim/combat'
 import {
   Blast, Building, Chaser, Dig, Ghost, Health, Mark, Missile, Position, Shield, Shot, Unit,
 } from '@kharos/sim/components'
-import { UNITS, flies } from '@kharos/sim/units'
+import { UNITS } from '@kharos/sim/units'
 import { chaserAt, missileAt, rocketLift } from '../../game/missiles'
 import { GOOD_COLORS } from '../art/colors'
 import type { Scene } from '../../game/scene'
 import { BLAST_FRAMES, combatNoise } from './art'
-import { drawnPosition } from '../interpolation'
+import { drawnAltitude, drawnPosition } from '../interpolation'
 import { rgb, type Color } from '../art/pixmap'
 import { createDustPass, createSmokeUpdater } from './particles'
 import { repairBeam, transportBeams, type TransportBeam } from './beam'
@@ -418,13 +418,13 @@ export function createCombatPasses(gl: WebGL2RenderingContext, scene: Scene, art
         }
 
         // Полоски прочности над повреждёнными юнитами — своими и чужими.
-        for (const [, { value: health }, unit, position] of world.query(Health, Unit, Position)) {
+        for (const [entity, { value: health }, unit, position] of world.query(Health, Unit, Position)) {
           if (health >= 1 || !visible(position.x, position.y)) continue
           const { x, y } = drawnPosition(position, unit, alpha)
           const { radius } = UNITS[unit.type]
           const half = radius + 0.1
           // Летающий нарисован над землёй там же, где стоит, поэтому полоска на том же месте.
-          const top = y - radius - BAR_GAP - (flies(unit.type) ? 0.1 : 0)
+          const top = y - radius - BAR_GAP - drawnAltitude(world, entity, unit.type) * 0.1
           strip(solid, x - half - pixel, top, x + half + pixel, top, (BAR_HEIGHT + 2) * pixel, BAR_BACK)
           strip(solid, x - half, top, x - half + half * 2 * Math.max(0, health), top, BAR_HEIGHT * pixel, health > 0.5 ? BAR_GOOD : BAR_BAD)
         }

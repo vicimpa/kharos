@@ -25,7 +25,7 @@ import { createSoundscape } from './sound/soundscape'
 import { startFrames } from './frames'
 import { readHud, type HudState } from './hud/read'
 import { createMinimap, type Minimap } from './minimap'
-import { createScene, sendCommand, setTargeting, type CarryPick, type PaveTool, type Scene } from './scene'
+import { createScene, sendCommand, setTargeting, type CarryPick, type FreightPick, type PaveTool, type Scene } from './scene'
 import { loadCamera, storeCamera } from './storage'
 import { loadedArt } from '../render/art/load'
 import { stagePasses } from '../render/passes'
@@ -80,6 +80,7 @@ export interface Game {
    * отвезти; null — отменить.
    */
   carry(pick: CarryPick): void
+  freight(pick: FreightPick): void
   /** Открывает окно приказа выбранным грузовикам по зданию; null — закрывает. */
   truckMenu(building: number | null): void
   /** Проигравший начинает заново: на сервере — новый стартовый набор в новом месте, в локальной игре — новый мир. */
@@ -399,6 +400,7 @@ export function createGame(
     },
     route: (start) => chooseHaulStops('route', start),
     serve: (start) => chooseHaulStops('serve', start),
+    freight: (pick) => setTargeting(scene, { type: 'freight', pick }),
     carry(pick) {
       if (pick) setTargeting(scene, { type: 'carry', pick })
       else if (scene.targeting?.type === 'carry') scene.targeting = null

@@ -5,8 +5,8 @@ import { decodeServer } from '@kharos/session/protocol'
 import { createSim } from '@kharos/sim'
 import { placeBuilding } from '@kharos/sim/base'
 import { WEAPONS, type WeaponType } from '@kharos/sim/combat'
-import { Blast, Health, Owner, Position, Shot, Unit } from '@kharos/sim/components'
-import { addCredits, creditsOf } from '@kharos/sim/economy'
+import { AutoSale, Blast, Health, Owner, Position, Shot, Unit } from '@kharos/sim/components'
+import { addCredits, creditsOf, exchangeLack, grantResearch } from '@kharos/sim/economy'
 import { exitAlliance, offerAlliance } from '@kharos/sim/players'
 import { spawnUnit } from '@kharos/sim/units'
 import { createReplica, type Replica } from '@kharos/session/replica'
@@ -72,6 +72,62 @@ test('при длинной очереди счета игрока и союзн
     host.advance(TICK)
     client.advance(TICK)
     expect(creditsOf(client, 2)).toBe(0)
+  } finally { sim.destroy() }
+})
+
+test('порог продажи виден своей стороне, переживает повторный вход и скрывается при выходе из союза', () => {
+  const sim = createSim({ generator: { ...DEFAULT_CONFIG, blank: true }, size: 128 })
+  try {
+    const port = placeBuilding(sim.world, 'spaceport', 0, 0, 1)
+    placeBuilding(sim.world, 'generator', -3, 0, 1)
+    const exchange = placeBuilding(sim.world, 'exchange', 0, 4, 1)
+    for (const player of [1, 2, 3]) addCredits(sim, player, 1000)
+    offerAlliance(sim, 1, 2)
+    offerAlliance(sim, 2, 1)
+    const host = testHost(sim, undefined, { players: { a: 1, b: 2, c: 3 }, names: {} })
+    const owner = join(host, 'a')
+    const ally = join(host, 'b')
+    const stranger = join(host, 'c')
+    const step = () => {
+      host.advance(TICK)
+      for (const client of [owner, ally, stranger]) client.sim.advance(TICK)
+    }
+    const rule = { type: 'autoSale', port, resource: 'metal', keep: 50 } as const
+    owner.sim.send(rule)
+    step()
+    expect(sim.world.has(port, AutoSale)).toBe(false)
+    expect(exchangeLack(owner.sim, port)).toBe('exchangeResearch')
+    grantResearch(sim, 1, ['exchange'])
+    for (const keep of [-1, 1.2, '0', null]) {
+      owner.peer.receive(JSON.stringify({ type: 'command', command: { ...rule, keep } }))
+    }
+    ally.sim.send(rule)
+    step()
+    expect(sim.world.has(port, AutoSale)).toBe(false)
+    owner.sim.send(rule)
+    step()
+    expect(owner.sim.world.get(port, AutoSale)?.keep).toBe(50)
+    expect(ally.sim.world.get(port, AutoSale)?.keep).toBe(50)
+    expect(stranger.sim.world.has(port, AutoSale)).toBe(false)
+    expect(exchangeLack(owner.sim, port)).toBeNull()
+    owner.sim.send({ type: 'work', building: exchange, on: false })
+    step()
+    expect(exchangeLack(owner.sim, port)).toBe('exchangeOff')
+    owner.sim.send({ ...rule, keep: 0 })
+    step()
+    expect(sim.world.get(port, AutoSale)?.keep).toBe(50)
+    exitAlliance(sim, 2)
+    step()
+    expect(ally.sim.world.has(port, AutoSale)).toBe(false)
+    owner.peer.leave()
+    const again = join(host, owner.id)
+    again.sim.advance(0)
+    expect(again.sim.world.get(port, AutoSale)?.keep).toBe(50)
+    expect(exchangeLack(again.sim, port)).toBe('exchangeOff')
+    again.sim.send({ type: 'stopAutoSale', port })
+    host.advance(TICK)
+    again.sim.advance(TICK)
+    expect(again.sim.world.has(port, AutoSale)).toBe(false)
   } finally { sim.destroy() }
 })
 

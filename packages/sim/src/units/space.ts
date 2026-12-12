@@ -1,7 +1,7 @@
 import type { Entity } from '@kharos/engine/ecs'
 import { keyTile, tileKey } from '@kharos/engine/terrain'
 import { UnitGrid } from './grid'
-import { Path, Position, Unit } from '../components'
+import { Landing, Path, Position, Unit } from '../components'
 import type { Sim } from '../state'
 import { MAX_UNIT_RADIUS, UNITS } from './unitTypes'
 
@@ -20,7 +20,7 @@ function indexUnits(sim: Sim) {
   const air = new UnitGrid<Body>(CELL)
   world.batch([Position, Unit], (entity, position, unit) => {
     const { kind, radius } = UNITS[unit.type]
-    const grid = kind === 'air' ? air : ground
+    const grid = kind === 'air' && world.get(entity, Landing)?.height !== 0 ? air : ground
     const { x, y } = position
     grid.add(x, y, { entity, x, y, radius })
   })

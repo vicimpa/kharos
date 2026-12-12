@@ -5,7 +5,7 @@ import { createSpriteProgram, createSprites, createWhiteTexture } from '../sprit
 import type { Entity } from '@kharos/engine/ecs'
 import { tileKey } from '@kharos/engine/terrain'
 import { BUILDINGS, type BuildingSpec, type BuildingType, buildingSpec } from '@kharos/sim/base'
-import { Building, Hauler, Owner, Position, Silo, Tactics } from '@kharos/sim/components'
+import { Airlift, Building, Collection, Hauler, Owner, Position, Silo, SupplyLine, Tactics, Wanted } from '@kharos/sim/components'
 import { CONTROL_RADIUS, EXPAND_RADIUS, type Zone, allZones, gridOf } from '@kharos/sim/economy'
 import { wellPartners } from '@kharos/sim/logistics'
 import { paveStrokeOf, placementOf } from '../../game/input/placing'
@@ -53,6 +53,7 @@ interface DrawnRoute {
   closed: boolean
   /** Только рамки зданий, без пунктира между ними: назначение грузовиков, а не маршрут. */
   marks?: boolean
+  directed?: boolean
 }
 
 /** Маршруты для показа: набираемый игроком и маршруты выбранных грузовиков, каждый по разу. */
@@ -65,11 +66,12 @@ function routesOf(scene: Scene): DrawnRoute[] {
   }
   const routes: DrawnRoute[] = []
   const seen = new Set<string>()
-  const add = (entities: readonly number[], closed: boolean) => {
-    const key = `${closed}:${entities.join()}`
+  const add = (entities: readonly number[], closed: boolean, directed = false) => {
+    const key = `${directed}:${closed}:${entities.join()}`
     if (!entities.length || seen.has(key)) return
     seen.add(key)
-    routes.push({ stops: entities.map(stopOf).filter((stop) => stop !== null), closed })
+    const stops = entities.map(stopOf).filter((stop) => stop !== null)
+    if (!directed || stops.length === entities.length) routes.push({ stops, closed, directed })
   }
   if (scene.targeting?.type === 'route') add(scene.targeting.buildings, false)
   // Назначение: отмечаемые сейчас здания и назначенные выбранным грузовикам.
@@ -80,6 +82,34 @@ function routesOf(scene: Scene): DrawnRoute[] {
     routes.push({ stops: entities.map(stopOf).filter((stop) => stop !== null), closed: false, marks: true })
   }
   if (scene.targeting?.type === 'serve') marks(scene.targeting.buildings)
+  const picking = scene.targeting?.type === 'freight' ? scene.targeting.pick : null
+  if (picking?.kind === 'gather') marks(picking.picked)
+  if (picking?.kind === 'assignLine') {
+    for (const id of picking.picked) {
+      const p = world.get(id as Entity, Position)
+      if (p) routes.push({ stops: [{ x: p.x - 0.6, y: p.y - 0.6, width: 1.2, height: 1.2 }], closed: false, marks: true })
+    }
+  }
+  let stationSelected = false
+  let truckSelected = false
+  for (const entity of scene.selection) {
+    stationSelected ||= world.has(entity, Wanted)
+    truckSelected ||= world.has(entity, Hauler)
+    const collection = world.get(entity, Collection)
+    const line = world.get(entity, SupplyLine)
+    if (collection) add([entity, collection.station], false, true)
+    if (line) add([entity, line.to], false, true)
+  }
+  if (stationSelected) {
+    for (const [mine, collection] of world.query(Collection)) {
+      if (scene.selection.has(collection.station as Entity)) add([mine, collection.station], false, true)
+    }
+  }
+  if (truckSelected || stationSelected) {
+    for (const [from, line] of world.query(SupplyLine)) {
+      if (scene.selection.has(line.to as Entity) || line.trucks.some(id => scene.selection.has(id as Entity))) add([from, line.to], false, true)
+    }
+  }
   for (const entity of scene.selection) {
     const serve = world.get(entity, Hauler)?.serve
     if (serve?.length) marks(serve)
@@ -98,6 +128,8 @@ function routesOf(scene: Scene): DrawnRoute[] {
     routes.push({ stops, closed })
   }
   for (const entity of scene.selection) {
+    const flight = world.get(entity, Airlift)
+    if (flight) tiles([flight.homeX, flight.homeY, flight.x, flight.y], false)
     const patrol = world.get(entity, Tactics)?.patrol
     if (patrol?.length) tiles(patrol, true)
   }
@@ -267,7 +299,7 @@ export function createCursorPass(gl: WebGL2RenderingContext, scene: Scene): Pass
       rects.clear()
       const gap = ROUTE_GAP / camera.zoom
       // Маршруты грузовиков: остановки в рамке, между ними — пунктир по кругу.
-      for (const { stops, closed, marks } of routes) {
+      for (const { stops, closed, marks, directed } of routes) {
         const size = ROUTE_DOT / camera.zoom
         const centers = stops.map(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))
         for (const { x, y, width, height } of stops) area(x, y, width, height, marks ? SERVE : ROUTE)
@@ -276,6 +308,16 @@ export function createCursorPass(gl: WebGL2RenderingContext, scene: Scene): Pass
           const from = centers[i]
           const to = centers[(i + 1) % centers.length]
           const length = Math.hypot(to.x - from.x, to.y - from.y)
+          if (directed && length > gap * 2) {
+            // Два плеча стрелки на середине отрезка видны и при большом основании станции.
+            const dx = (to.x - from.x) / length
+            const dy = (to.y - from.y) / length
+            for (const side of [-1, 1]) for (let j = 0; j < 5; j++) {
+              const along = length * 0.55 - j * size
+              const offset = side * j * size * 0.65
+              rect(from.x + dx * along - dy * offset - camera.x, from.y + dy * along + dx * offset - camera.y, size, size, SERVE, BORDER_ALPHA)
+            }
+          }
           for (let along = 0; along < length; along += gap) {
             const t = along / length
             rect(from.x + (to.x - from.x) * t - camera.x - size / 2, from.y + (to.y - from.y) * t - camera.y - size / 2, size, size, ROUTE, ROUTE_ALPHA)

@@ -4,8 +4,8 @@ import { NONE } from '../common'
 import { Batch, Inventory, Owner } from '../components'
 import { dropItems } from './drops'
 import { amountOf, centerOf, put, roomFor, take } from '../economy/inventory'
-import { addCargo, availableIn, flowsOf, type Flows } from './flows'
-import { barred, cargoIn, minimumLoad, indexRequests, offerIndex, offersOf, outletCargo, type RequestIndex } from './requests'
+import { addCargo, flowsOf, type Flows } from './flows'
+import { availableFor, cargoIn, minimumLoad, indexRequests, offerIndex, offersOf, outletCargo, type RequestIndex } from './requests'
 import type { Good } from '../economy/resources'
 import type { Sim } from '../state'
 import { allZones, networkOf, type Zone } from '../economy/zones'
@@ -223,8 +223,8 @@ export function pipeFlow(sim: Sim, requests?: () => RequestIndex, measured?: (ph
       let bestAmount = 0
       const minimum = minimumLoad(request, Math.min(request.amount, MIN_BATCH))
       for (const source of offeringIn(zone, request.resource)) {
-        if (source === request.to || barred(sim, request.to, source)) continue
-        const available = availableIn(sim, flows, source, request.resource, request.sale)
+        if (source === request.to) continue
+        const available = availableFor(sim, flows, source, request)
         if (available <= EPSILON || available < minimum - EPSILON) continue
         // Пустая заявка ждёт товар, граф понадобится только с первым подходящим складом.
         routes ??= routesFrom(zone, request.to)

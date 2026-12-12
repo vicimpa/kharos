@@ -1,3 +1,4 @@
+import { updateLandings } from './units/landing'
 import type { RowExecution, RowPlan, System } from '@kharos/engine/ecs'
 import { updateLandMemory } from './vision/landMemory'
 import { fight, recover, type CombatPhase } from './combat/fight'
@@ -10,6 +11,7 @@ import type { TracePhase } from './terrain/traces'
 import { construct } from './base/construction'
 import { chargeShields } from './combat/shields'
 import { convert, deployOrders } from './base/conversion'
+import { airlifts } from './logistics/airlift'
 import { haul } from './logistics/hauling'
 import type { HaulPhase } from './logistics/haulers'
 import { fetchMaterials } from './logistics/fetching'
@@ -95,6 +97,7 @@ export function tickSystems(sim: Sim, commands: System, hooks: SimHooks, plan?: 
     // До движения: едущие к цели напрямую получают пути, сколько успеет поиск за тик.
     ['planPaths', () => withUnitSpace(sim, () => planPaths(sim))],
     ['moveUnits', (_, time) => moveUnits(sim, time, hooks.movementPhase)],
+    ['landings', () => updateLandings(sim)],
     // Турели встают на носители, уже сдвинувшиеся за этот тик.
     ['followCarriers', () => followCarriers(sim, plan)],
     // После движения: работающий строитель поворачивается к стройке, и поворот сглаживается, как у идущих.
@@ -103,6 +106,7 @@ export function tickSystems(sim: Sim, commands: System, hooks: SimHooks, plan?: 
     ['pipeFlow', () => pipeFlow(sim, freightRequests, hooks.pipePhase)],
     ['haul', () => withUnitSpace(sim, () => haul(sim, freightRequests, hooks.haulPhase))],
     // После грузовиков: лучи уже забыли прошлый тик, и что везут грузовики, строители не повезут.
+    ['airlifts', () => airlifts(sim)],
     ['fetchMaterials', () => fetchMaterials(sim)],
     ['trade', () => trade(sim)],
     // Тут же: корабли с подарками союзникам летят по тем же правилам, что рейсы космопорта.

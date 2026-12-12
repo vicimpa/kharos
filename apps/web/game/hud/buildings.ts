@@ -7,15 +7,16 @@ import {
 } from '@kharos/sim/base'
 import { type InterceptorLack, type WarheadLack, interceptorLack, launchLeft, warheadLack } from '@kharos/sim/combat'
 import {
-  Accumulator, Assembly, Building, Health, Interceptor, Inventory, Off, Position, Research, Shield, Silo, Site,
+  Accumulator, Assembly, AutoSale, Building, Health, Interceptor, Inventory, Off, Position, Research, Shield, Silo, Site,
   Trade, Transfer, Upgrade, Wanted,
 } from '@kharos/sim/components'
 import {
-  type Amounts, type Economy, type Good, type LabLack, type Ore, PRODUCT_SPECS, type Product, REFINE_RATE,
+  type Amounts, type Economy, type ExchangeLack, type Good, type LabLack, type Ore, PRODUCT_SPECS, type Product, REFINE_RATE,
   RESOURCES, RESOURCE_SPECS, type Resource, type Topic, amountOf, buyPrice, buyResearch, coreless, currentTopic,
-  cycleSeconds, deliveredTo, entriesOf, gridOf, gridsOf, hasRoom, isBurning, isOrbital, loadOf, networkOf,
+  cycleSeconds, deliveredTo, entriesOf, exchangeLack, gridOf, gridsOf, hasResearch, hasRoom, isBurning, isOrbital, loadOf, networkOf,
   overloadOf, powerStates, productStock, progressOf, roomFor, saleLimit, saleStockOf, stockOfZone,
 } from '@kharos/sim/economy'
+import { flowsOf, stationGoods } from '@kharos/sim/logistics'
 import { type DepositKind, depositAt, reserveLeft } from '@kharos/sim/terrain'
 import { clockOf, exactOf, resourceStacksOf, round, stacksOf, type Stack } from './format'
 
@@ -47,6 +48,8 @@ export interface BuildingHud {
    * просят потребители. У каждой зоны она своя, поэтому общего счётчика нет.
    */
   power: GridState | null
+  /** Сколько космопортов в энергосети выделенной биржи и на скольких задано правило. */
+  exchange: { ports: number; configured: number } | null
   /**
    * Энергия на верхней полосе: энергосеть первого выбранного своего здания, а без такого — сеть главного здания.
    * null — сетей у игрока нет: ни одного готового здания.
@@ -105,11 +108,15 @@ export interface BuildingHud {
    */
   trade: {
     port: number
+    /** До открытия биржи в меню космопорта есть только ручные сделки. */
+    autoSale: {
+      lack: Exclude<ExchangeLack, 'exchangeResearch'> | null
+      rule: { resource: Resource; keep: number } | null
+    } | null
     off?: boolean
     offers: { resource: Resource; available: number; here: number; price: number }[]
     /** Закупка с орбиты: почём каждый ресурс и сколько единиц влезет в склад космопорта. */
-    /** research — тема, без которой ресурс не купить; null — купить можно. */
-    purchases: { resource: Resource; price: number; room: number; research: Topic | null }[]
+    purchases: { resource: Resource; price: number; room: number }[]
     /** buy — это закупка: деньги уже отданы, корабль летит с грузом. */
     order: { resource: Resource; wanted: number; delivered: number; price: number; flight: number | null; buy: boolean } | null
     /**
@@ -127,7 +134,7 @@ export interface BuildingHud {
    * Заказ выбранных своих станций запроса: кому слать, заказ первой из них и сколько заказанного у неё есть, сколько
    * они вмещают (наименьшее из всех).
    */
-  request: { buildings: number[]; wanted: Amounts; have: Amounts; capacity: number } | null
+  request: { buildings: number[]; wanted: Amounts; have: Amounts; incoming: Stack[]; goods: Good[]; capacity: number } | null
   /** Стройка, если выбранное здание ещё не достроено. */
   site: {
     entity: number
@@ -156,8 +163,7 @@ export interface BuildingHud {
     max: number
     gain: LevelGain
     factor: number
-    /** topic — исследование, которое открывает этот уровень: его называет подсказка, когда lack — research. */
-    next: { buildings: Entity[]; level: number; factor: number; cost: number; materials: Stack[]; lack: UpgradeLack | null; topic: Topic } | null
+    next: { buildings: Entity[]; level: number; factor: number; cost: number; materials: Stack[]; lack: UpgradeLack | null } | null
     raising: { buildings: number[]; progress: number } | null
   } | null
   /**
@@ -214,7 +220,7 @@ export function buildingsHud({ sim, player, selection, zones, stock, aimedSilo }
   const panels: BuildingHud = {
     building: null, buildings: 0, mixed: false, grid: null, power: null, battery: null, health: null, repair: 0,
     shield: null, starved: false, coreless: false, deposit: null, stored: null, reserve: null, request: null,
-    refinery: null, assembly: null, switchable: null, ammo: null, rods: null, trade: null, site: null,
+    refinery: null, assembly: null, switchable: null, ammo: null, rods: null, trade: null, exchange: null, site: null,
     demolish: null, level: null, research: null, silo: null, interceptor: null,
   }
   let gridIndex = -1
@@ -235,13 +241,17 @@ export function buildingsHud({ sim, player, selection, zones, stock, aimedSilo }
     panels.mixed ||= panels.building !== null && panels.building !== kind
     panels.building = kind
     panels.buildings++
-    const showsPower = (spec.power ?? 0) > 0 || !!spec.battery
+    const showsPower = (spec.power ?? 0) > 0 || !!spec.battery || !!spec.exchange
     if (own && (gridIndex < 0 || showsPower)) {
       const network = gridOf(sim, entity)
       if (network) {
         const index = grids.indexOf(network)
         if (gridIndex < 0) gridIndex = index
         if (showsPower && index >= 0) panels.power = gridState(zones[index])
+        if (spec.exchange && selection.size === 1 && !work && hasResearch(sim, player, spec.research)) {
+          const ports = network.buildings.filter(id => buildingSpec(world.get(id, Building)!.type).trades)
+          panels.exchange = { ports: ports.length, configured: ports.filter(id => world.has(id, AutoSale)).length }
+        }
       }
     }
     if (spec.extract) {
@@ -294,7 +304,8 @@ export function buildingsHud({ sim, player, selection, zones, stock, aimedSilo }
       if (!panels.request) {
         const have: Amounts = {}
         for (const [good] of entriesOf(order.items)) have[good] = Math.floor(amountOf(inventory, good))
-        panels.request = { buildings: [], wanted: { ...order.items }, have, capacity: inventory.capacity }
+        const incoming = stacksOf(flowsOf(sim).incoming.get(entity) ?? {})
+        panels.request = { buildings: [], wanted: { ...order.items }, have, incoming, goods: stationGoods(sim, player, entity), capacity: inventory.capacity }
       }
       panels.request.buildings.push(entity)
       panels.request.capacity = Math.min(panels.request.capacity, inventory.capacity)
@@ -346,13 +357,19 @@ export function buildingsHud({ sim, player, selection, zones, stock, aimedSilo }
 function addUpgrade(sim: GameView, player: number, entity: Entity, built: ReturnType<typeof Building.create>, panels: BuildingHud) {
   const gain = levelGain(built.type)
   if (!gain) return
-  const level: NonNullable<BuildingHud['level']> = panels.level ??= { level: built.level, max: MAX_LEVEL, gain, factor: levelFactor(built.level), next: null, raising: null }
+  if (!panels.level) {
+    let max = 1
+    while (max < MAX_LEVEL && hasResearch(sim, player, levelTopic(max))) max++
+    if (max === 1) return
+    panels.level = { level: built.level, max, gain, factor: levelFactor(built.level), next: null, raising: null }
+  }
+  const { level } = panels
   const upgrade = sim.world.get(entity, Upgrade)
   if (upgrade) {
     level.raising ??= { buildings: [], progress: round(Math.min(1, upgrade.progress / upgradeTicks(built.type, built.level, sim.time.step, upgrade.scale))) }
     level.raising.buildings.push(entity)
-  } else if (isUpgradable(sim, player, entity)) {
-    level.next ??= { buildings: [], level: built.level + 1, factor: levelFactor(built.level + 1), cost: 0, materials: [], lack: null, topic: levelTopic(built.level) }
+  } else if (built.level < level.max && isUpgradable(sim, player, entity)) {
+    level.next ??= { buildings: [], level: built.level + 1, factor: levelFactor(built.level + 1), cost: 0, materials: [], lack: null }
     level.next.buildings.push(entity)
   }
 }
@@ -423,18 +440,19 @@ function tradeAt(sim: GameView, player: number, entity: Entity, items: Amounts):
   for (const resource of RESOURCES) available[resource] = saleLimit(sim, entity, resource, available)
   const near = zone ? stockOfZone(sim, zone).items : {}
   const ferry = world.get(entity, Transfer)
+  const lack = exchangeLack(sim, entity)
   const inventory = world.get(entity, Inventory)!
   return {
     port: entity,
+    autoSale: lack === 'exchangeResearch' ? null : { lack, rule: world.get(entity, AutoSale) ?? null },
     off: world.has(entity, Off),
     offers: resourceStacksOf(available).map(({ resource, amount }) => ({
       resource, available: amount, here: Math.min(amount, Math.floor(near[resource] ?? 0)), price: RESOURCE_SPECS[resource].price,
     })),
-    purchases: RESOURCES.filter(isOrbital).map((resource) => ({
+    purchases: RESOURCES.filter(resource => isOrbital(resource) && !buyResearch(sim, player, resource)).map((resource) => ({
       resource,
       price: buyPrice(resource),
       room: Math.floor(roomFor(inventory, resource)),
-      research: buyResearch(sim, player, resource) ?? null,
     })),
     order: order
       ? {

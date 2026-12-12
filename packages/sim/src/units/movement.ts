@@ -1,7 +1,7 @@
 import type { DataOf, Entity, Time } from '@kharos/engine/ecs'
 import { allied } from '../players/allies'
 import { onTurn, ownerOf, turnToward, wrap } from '../common'
-import { Converting, Path, Position, Unit } from '../components'
+import { Landing, Converting, Path, Position, Unit } from '../components'
 import { SEARCH_LIMIT, isClear, searchCut, searchedTiles, withSearchQuota } from './path'
 import type { Sim } from '../state'
 import { UnitGrid } from './grid'
@@ -115,7 +115,7 @@ interface Body {
   path?: UnitPath
   /** Пришлось остановиться или скользить вдоль препятствия. */
   blocked: boolean
-  /** Разворачивается в здание: с места его не сдвинуть. */
+  /** Разворачивается в здание или меняет высоту. Соседи не могут его сдвинуть. */
   rooted: boolean
   /** Уже в очереди расталкивания. */
   queued: boolean
@@ -175,9 +175,10 @@ export function moveUnits(sim: Sim, time: Time, measured?: MeasureMovement) {
     unit.prevX = position.x
     unit.prevY = position.y
     unit.prevFacing = unit.facing
+    const landing = kind === 'air' ? world.get(entity, Landing) : undefined
     const body: Body = {
-      entity, position, unit, radius, mass: radius * radius, vx, vy, air: kind === 'air', foot: kind === 'infantry',
-      path: world.get(entity, Path), blocked: false, rooted: world.has(entity, Converting), owner: ownerOf(sim, entity),
+      entity, position, unit, radius, mass: radius * radius, vx, vy, air: kind === 'air' && landing?.height !== 0, foot: kind === 'infantry',
+      path: world.get(entity, Path), blocked: false, rooted: world.has(entity, Converting) || !!landing && (landing.rising || landing.height < 1), owner: ownerOf(sim, entity),
       queued: false, openX: NaN, openY: NaN,
     }
     if (body.path) {
@@ -295,6 +296,7 @@ export function moveUnits(sim: Sim, time: Time, measured?: MeasureMovement) {
   const pushed: Body[] = []
   world.batch([Position, Unit, Path], (entity, position, unit, path) => {
     const body = movingBody(entity)
+    if (body.rooted && world.has(entity, Landing)) return
     const { points } = path
     const { speed, turn, radius } = UNITS[unit.type]
     // Рабочее задание заново выбирает место, если прежнюю точку перекрыло здание или изменился рельеф.

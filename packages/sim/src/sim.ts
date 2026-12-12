@@ -1,6 +1,7 @@
 import { Loop, RowPlan, World, type System } from '@kharos/engine/ecs'
 import { areaOf, createLand, loadLand } from '@kharos/engine/terrain'
 import { createOccupancy } from './base/buildings'
+import { watchFlights } from './logistics/passengers'
 import { createInbox } from './orders/inbox'
 import { DEFAULT_RULES, type Rules } from './rules'
 import { restoreWorld, snapshotter, type SimSave } from './snapshot'
@@ -21,6 +22,7 @@ export function createSim(source: SimOptions | SimSave, hooks: SimHooks = {}): S
   const bounds = boundsOf(options.size, options.height)
 
   const world = new World()
+  watchFlights(world)
   const inbox = createInbox()
   const plan = hooks.rows && new RowPlan(hooks.rows)
   const snapshots = snapshotter()

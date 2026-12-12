@@ -2,7 +2,7 @@ import type { Entity } from '@kharos/engine/ecs'
 import { tileKey } from '@kharos/engine/terrain'
 import { createWireFrame } from '../wire'
 import type { Sim } from '@kharos/sim'
-import { Armed, Blast, Health, Owner, Player, Shot } from '@kharos/sim/components'
+import { Armed, Blast, Health, Landing, Owner, Player, Shot } from '@kharos/sim/components'
 import { type Sighting, shownBy, sightingOf } from '@kharos/sim/vision'
 
 /** Сколько тиков после попадания сущность считается «в бою». */
@@ -51,6 +51,8 @@ interface Brief {
   placed: boolean
   x: number
   y: number
+  /** Борт снижается или набирает высоту на месте. */
+  vertical?: boolean
   /** В бою: целится, недавно получила попадание или сама выстрел. */
   hot: boolean
   /** Чей это счёт игрока; 0 — это не счёт. */
@@ -71,6 +73,7 @@ export function scanWorld(sim: Sim, viewers = 1) {
     sightings.push(sightingOf(world, entity))
   }
   const briefs: (Brief | undefined)[] = new Array(ids.length)
+  const landings = world.count(Landing)
   const visibleByPlayer = new Map<number, number[]>()
 
   /** Что о сущности нужно очереди. Берётся из её Sighting, где можно: он уже собран, а сущностей тысячи. */
@@ -94,6 +97,10 @@ export function scanWorld(sim: Sim, viewers = 1) {
       const hit = world.get(entity, Health)?.hit ?? -1
       const fleeting = world.has(entity, Blast)
       brief = { placed: true, x: sighting.x, y: sighting.y, hot: fleeting || (armed !== undefined && armed.target >= 0) || (hit >= 0 && tick - hit < HOT_TICKS), account: 0, fleeting, aim: 0 }
+      if (landings) {
+        const landing = world.get(entity, Landing)
+        if (landing && (landing.rising || landing.height > 0)) brief.vertical = true
+      }
     }
     briefs[at] = brief
     return brief

@@ -1,3 +1,4 @@
+export { landingMode } from './landing'
 export { orderGroupMove, orderMove } from './destination'
 export type { ContactPass, MovementWork } from './movement'
 export { freeTilesNear, isWalkable, terrainSpeed } from './passability'

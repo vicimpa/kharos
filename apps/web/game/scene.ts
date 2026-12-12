@@ -25,12 +25,23 @@ interface SelectionBox extends Box {
 /** Ручной приказ грузовикам, который игрок набирает: 'source' — откуда взять; иначе — что и откуда везти; null — ничего. */
 export type CarryPick = 'source' | { from: number; resource: Good; amount: number } | null
 
+/** У линии и сбора можно отметить группу рамкой. Остальным приказам нужна одна точка. */
+export type FreightPick =
+  | { kind: 'deliverOre'; mines: number[] }
+  | { kind: 'gather'; station: number; picked: number[] }
+  | { kind: 'assignLine'; from: number; picked: number[] }
+  | { kind: 'supplyTo'; from: number; resource?: Good }
+  | { kind: 'airSource'; plane: number }
+  | { kind: 'flyTo' | 'shuttle'; plane: number; units: number[]; cargo?: { from: number; resource: Good; amount: number } }
+  | { kind: 'embark'; units: number[] }
+
 /** Приказ, для которого ещё нужна точка на карте. У маршрута важен порядок остановок. */
 export type Targeting =
   | { type: 'place'; building: BuildingType }
   | { type: 'pave'; tool: PaveTool; from: Point | null }
   | { type: 'route' | 'serve'; buildings: Entity[] }
   | { type: 'carry'; pick: NonNullable<CarryPick> }
+  | { type: 'freight'; pick: FreightPick }
   | { type: 'patrol' }
   | { type: 'aim'; silo: Entity }
   | { type: 'deploy'; unit: Entity }

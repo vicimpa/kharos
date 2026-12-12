@@ -5,8 +5,8 @@ import { type BuildingType, awaitsMaterials } from '@kharos/sim/base'
 import { ammoOf, canFight, isEmpty, magazineOf } from '@kharos/sim/combat'
 import { Building, Fetch, Hauler, Health, Inventory, Repair, Site, Tactics, Unit } from '@kharos/sim/components'
 import { type Amounts, GOODS, type Good, amountOf, entriesOf, isPacked, loadOf, producibleBy } from '@kharos/sim/economy'
-import { canHaul, canSupply, isCarryTarget, materialsFor, spareOf, unreachable } from '@kharos/sim/logistics'
-import { UNIT_TYPES, type UnitType, stanceOf, unitSpec } from '@kharos/sim/units'
+import { airCargoAt, flowsOf, canHaul, canSupply, isCarryTarget, materialsFor, spareOf, unreachable } from '@kharos/sim/logistics'
+import { UNIT_TYPES, type UnitType, landingMode, stanceOf, unitSpec } from '@kharos/sim/units'
 import type { Scene } from '../scene'
 import type { HudState, TruckJob } from './state'
 
@@ -21,6 +21,7 @@ export function selectionHud(scene: Scene) {
   const truckGoods: Amounts = {}
   const builderGoods: Amounts = {}
   let haul: HudState['haul'] = null
+  let landing: HudState['landing'] = null
   let tactics: HudState['tactics'] = null
   let blocked = false
   let walled = 0
@@ -47,6 +48,14 @@ export function selectionHud(scene: Scene) {
     counts.set(unit.type, (counts.get(unit.type) ?? 0) + 1)
     unitHealth += world.get(entity, Health)?.value ?? 1
     unitCount++
+    const mode = landingMode(sim, player, entity)
+    const parking = mode === 'approach' || mode === 'descending' || mode === 'landed'
+    if (mode) {
+      landing ??= { flying: [], grounded: [], approach: 0, descending: 0, landed: 0, rising: 0 }
+      if (parking) landing.grounded.push(entity)
+      else if (mode === 'air') landing.flying.push(entity)
+      if (mode !== 'air') landing[mode]++
+    }
     const capacity = magazineOf(unit.type)
     if (capacity && sim.rules.unitAmmo && own) {
       magazines++
@@ -78,10 +87,11 @@ export function selectionHud(scene: Scene) {
       if (hauler.mine >= 0) cargo.bound++
       else if (hauler.from >= 0 || hauler.to >= 0 || hauler.route.length || hauler.serve.length) cargo.busy++
       const job = jobOf(sim, hauler)
-      haul ??= { units: [], routed: 0, served: 0, filter: [...hauler.filter], carrying: scene.targeting?.type === 'carry', job }
+      haul ??= { units: [], paused: false, routed: 0, served: 0, filter: [...hauler.filter], carrying: scene.targeting?.type === 'carry', job }
       if (haul.job.kind !== job.kind) haul.job = { kind: 'mixed', buildings: [], resource: null, left: 0 }
       else if (job.kind === 'carry' && haul.units.length) haul.job.left += job.left
       haul.units.push(entity)
+      haul.paused ||= parking
       if (hauler.route.length) haul.routed++
       if (hauler.trapped && own) walled++
       if (hauler.serve.length) haul.served++
@@ -111,7 +121,7 @@ export function selectionHud(scene: Scene) {
       units: UNIT_TYPES.filter(type => counts.has(type)).map(type => ({ type, count: counts.get(type)! })),
       groupable,
       army: unitCount ? { armed, health: round(unitHealth / unitCount), ammo: magazines ? round(filled / magazines) : null, empty } : null,
-      supplies, cargo, carry, haul, tactics,
+      supplies, cargo, carry, haul, tactics, landing,
       materials: lastOrder ? orderMaterials(sim, lastOrder.entity, lastOrder.wanted) : null,
     },
   }
@@ -145,7 +155,7 @@ function jobOf(sim: GameView, hauler: ReturnType<typeof Hauler.create>): TruckJo
   return job('auto')
 }
 
-export function truckMenuOf(scene: Scene): HudState['truckMenu'] {
+export function truckMenuOf(scene: Scene, plane: HudState['freight']['plane'] = null): HudState['truckMenu'] {
   const { sim, player } = scene
   const building = scene.truckMenu
   if (building === null || !sim.world.alive(building)) return null
@@ -158,6 +168,8 @@ export function truckMenuOf(scene: Scene): HudState['truckMenu'] {
     const amount = Math.floor(spareOf(sim, building, good) + 1e-9)
     if (amount >= 1) take[good] = amount
   }
+  const loads = stacksOf(take)
+  const flows = plane && !plane.flight ? flowsOf(sim, plane.plane) : null
   const unload: Amounts = {}
   let capacity = 0
   for (const truck of trucks) {
@@ -172,7 +184,9 @@ export function truckMenuOf(scene: Scene): HudState['truckMenu'] {
   return {
     building,
     type: world.get(building, Building)?.type ?? world.get(building, Site)?.type ?? null,
-    take: stacksOf(take),
+    take: plane && flows ? loads.map(item => ({
+      ...item, air: Math.min(plane.cargo, airCargoAt(sim, plane.plane, building, item.resource, flows)),
+    })) : loads,
     unload: stacksOf(unload),
     mine: canHaul(sim, player, building),
     supply: canSupply(sim, player, building),

@@ -40,7 +40,7 @@ export type View = {
   uTime: number
 }
 
-/** Источники света, собранные за кадр: по пять чисел на огонь и по восемь на луч. */
+/** Источники света, собранные за кадр: по пять чисел на огонь и по девять на луч. */
 interface Lights {
   readonly data: number[]
   readonly beams: number[]
@@ -52,10 +52,10 @@ interface Lights {
   /**
    * Луч из точки (x, y) в тайлах под углом angle (радианы, 0 — вправо, растёт по часовой стрелке): фара, фонарь.
    * length — длина в пикселях местности; near — полуширина у источника, тоже в пикселях; spread — на сколько
-   * пикселей луч расширяется в каждую сторону за пиксель длины. В отличие от огней, луч не проходит сквозь
-   * то, что проходы нарисовали в drawOccluders: за зданием и юнитом остаётся тень.
+   * пикселей луч расширяется в каждую сторону за пиксель длины. У земли (altitude = 0) за силуэтами
+   * drawOccluders остаётся тень. На высоте полёта (1) луч проходит над ними.
    */
-  beam(x: number, y: number, angle: number, length: number, near: number, spread: number, level: number): void
+  beam(x: number, y: number, angle: number, length: number, near: number, spread: number, level: number, altitude: number): void
 }
 
 /**
@@ -111,8 +111,8 @@ export function createFrameDrawer(canvas: HTMLCanvasElement, gl: WebGL2Rendering
       add(x, y, cutRadius, bloomRadius, level) {
         lightData.push(x, y, cutRadius, bloomRadius, level)
       },
-      beam(x, y, angle, length, near, spread, level) {
-        beamData.push(x, y, length, level, Math.cos(angle), Math.sin(angle), near, spread)
+      beam(x, y, angle, length, near, spread, level, altitude) {
+        beamData.push(x, y, length, level, Math.cos(angle), Math.sin(angle), near, spread, altitude)
       },
     },
   }

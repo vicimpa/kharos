@@ -15,16 +15,17 @@ import { commandsOf, dealOf, type Deal, type Page } from '@kharos/web/ui/command
 test('сделка космопорта: ресурс, потом количество шагами в пределах запаса, кредитов и трюма', () => {
   const trade: HudState['trade'] = {
     port: 7,
+    autoSale: { lack: 'missingExchange', rule: null },
     order: null,
     transfer: null,
     offers: [{ resource: 'metal', available: 130, here: 130, price: 10 }],
-    purchases: [{ resource: 'metal', price: 30, room: 200, research: null }, { resource: 'fuel', price: 36, room: 0, research: null }],
+    purchases: [{ resource: 'metal', price: 30, room: 200 }, { resource: 'fuel', price: 36, room: 0 }],
   }
   const state = { trade, credits: 1000, units: [], building: 'spaceport' } as unknown as HudState
   let deal = null as Deal | null
   const sent: Command[] = []
   const nothing = () => {}
-  const actions = { send: (command: Command) => void sent.push(command), place: nothing, pave: nothing, route: nothing, serve: nothing, patrol: nothing, aim: nothing, carry: nothing, deploy: nothing, draft: nothing, tech: nothing, open: nothing, pick: (next: Deal | null) => void (deal = next) }
+  const actions = { send: (command: Command) => void sent.push(command), place: nothing, pave: nothing, route: nothing, serve: nothing, freight: nothing, patrol: nothing, aim: nothing, carry: nothing, deploy: nothing, draft: nothing, tech: nothing, open: nothing, pick: (next: Deal | null) => void (deal = next) }
   const grid = (page: 'sell' | 'buy') => commandsOf(state, page, actions, deal)
   const press = (page: 'sell' | 'buy', label: string) => grid(page).find((slot) => slot?.label === label)!.run()
 
@@ -63,12 +64,66 @@ function portControls(scene: Scene) {
   const sent: Command[] = []
   const nothing = () => {}
   const actions = {
-    send: (command: Command) => void sent.push(command), open: (next: Page) => { page = next }, pick: (next: Deal | null) => { deal = next },
-    place: nothing, pave: nothing, route: nothing, serve: nothing, patrol: nothing, aim: nothing, carry: nothing, deploy: nothing, draft: nothing, tech: nothing,
+    send: (command: Command) => void sent.push(command), open: (next: Page) => { page = next; deal = null }, pick: (next: Deal | null) => { deal = next },
+    place: nothing, pave: nothing, route: nothing, serve: nothing, freight: nothing, patrol: nothing, aim: nothing, carry: nothing, deploy: nothing, draft: nothing, tech: nothing,
   }
   const grid = () => commandsOf(readHud(scene), page, actions, deal)
   return { grid, sent, actions }
 }
+
+test('порог автопродажи задаётся заранее, ноль и отключение — разные приказы', () => {
+  const { sim, scene, port, grid, sent } = portScene()
+  try {
+    expect(grid()[1]).toMatchObject({ label: 'Нужна биржа', disabled: true })
+    expect(grid()[8]?.disabled).toBeFalsy()
+    const exchange = placeBuilding(sim.world, 'exchange', 0, 4, 1)
+    expect(grid()[1]).toMatchObject({ label: 'Биржа без энергии', disabled: true })
+    placeBuilding(sim.world, 'generator', -3, 0, 1)
+    expect(grid()[1]?.disabled).toBe(false)
+    grid()[1]!.run()
+    grid().find(slot => slot?.good === 'metal')!.run()
+    grid()[1]!.run()
+    grid()[8]!.run()
+    const rule = { type: 'autoSale', port, resource: 'metal', keep: 100 } as const
+    expect(sent.pop()).toEqual(rule)
+    sim.send(1, rule)
+    sim.advance(sim.time.step)
+    expect(readHud(scene).trade?.autoSale?.rule).toMatchObject({ resource: 'metal', keep: 100 })
+    expect(grid()[1]?.active).toBe(true)
+    grid()[1]!.run()
+    grid().find(slot => slot?.good === 'metal')!.run()
+    expect(grid()[8]?.label).toBe('Оставлять 100')
+    grid()[3]!.run()
+    grid()[8]!.run()
+    expect(sent.pop()).toEqual({ ...rule, keep: 0 })
+    grid()[1]!.run()
+    grid().find(slot => slot?.good === 'metal')!.run()
+    sim.send(1, { type: 'work', building: exchange, on: false })
+    sim.advance(sim.time.step)
+    expect(grid()[8]).toBeNull()
+    expect(grid().find(slot => slot?.good === 'metal')?.disabled).toBe(true)
+    grid()[9]!.run()
+    expect(sent.pop()).toEqual({ type: 'stopAutoSale', port })
+  } finally { sim.destroy() }
+})
+
+test('карточка биржи считает только свои порты в общей энергосети', () => {
+  const { sim, scene, port } = portScene()
+  try {
+    placeBuilding(sim.world, 'generator', -3, 0, 1)
+    placeBuilding(sim.world, 'generator', -3, 4, 1)
+    const exchange = placeBuilding(sim.world, 'exchange', 0, 4, 1)
+    placeBuilding(sim.world, 'spaceport', 4, 4, 1)
+    placeBuilding(sim.world, 'spaceport', 32, 0, 1)
+    placeBuilding(sim.world, 'spaceport', 0, -4, 2)
+    scene.selection.clear()
+    scene.selection.add(exchange)
+    expect(readHud(scene).exchange).toEqual({ ports: 2, configured: 0 })
+    sim.send(1, { type: 'autoSale', port, resource: 'metal', keep: 50 })
+    sim.advance(sim.time.step)
+    expect(readHud(scene).exchange).toEqual({ ports: 2, configured: 1 })
+  } finally { sim.destroy() }
+})
 
 test('отправленный подарок закрывает покупку и продажу, в том числе ранее набранное количество', () => {
   const { sim, scene, port, grid, actions, sent } = portScene()
@@ -83,7 +138,7 @@ test('отправленный подарок закрывает покупку 
   expect(sendFerry(sim, 1, port, 2, 10, {})).toBe(true)
   expect(canSell(sim, 1, port)).toBe(false)
   const hud = readHud(scene)
-  expect(dealOf(hud.trade!, hud.credits, true, { resource: 'metal', amount: 3 })).toBeNull()
+  expect(dealOf(hud.trade!, hud.credits, 'buy', { resource: 'metal', amount: 3 })).toBeNull()
   expect(grid()[8]).toBeNull()
   grid()[11]!.run()
   expect(grid()[8]?.disabled).toBe(true)

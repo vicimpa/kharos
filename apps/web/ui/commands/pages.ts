@@ -6,10 +6,11 @@ import { currentStep, type StepSpec } from '../../game/firstSteps'
 import { BACK, CANCEL, DEMOLISH, GRID_SIZE, putList, type Actions, type Deal, type FerryDraft, type Page, type Slot, type Slots } from './grid'
 import { constructionCommands } from './construction'
 import { haulerCommands, reserveCommands, requestCommands } from './freight'
+import { distributionCommands } from './distribution'
 import { portCommands } from './port'
 
 export { GRID_SIZE, type Deal, type FerryDraft, type Page, type Slot } from './grid'
-export { dealOf, marketAvailable } from './port'
+export { dealOf, marketAvailable, TRADE } from './port'
 
 /** Постоянные места: превращение, отмена заказа, разбор, назад. Так рука привыкает к ним. */
 const CONVERT = 8
@@ -27,28 +28,42 @@ const STANCES: Stance[] = ['aggressive', 'defensive', 'hold', 'passive']
 /** Кнопки стоек: подпись и подсказка на текущем языке. */
 export const stanceSlots = () => STANCES.map((stance) => ({ stance, label: t(`grid.stances.${stance}`), title: t(`grid.stanceTips.${stance}`, { leash: LEASH }) }))
 
-function productionCommands(slots: Slots, state: HudState, step: StepSpec | undefined, { send, deploy }: Actions) {
+function productionCommands(slots: Slots, state: HudState, step: StepSpec | undefined, { send, deploy, open }: Actions, page: Page) {
   const { production, conversion, trade } = state
   // Страницы торговли закрывают собой заказ техники и разбор.
   if (production) {
-    putList(
-      slots,
-      production.options.map(({ unit, cost, affordable, materials, missing, research, capped }) => ({
+    // На заводе девять ячеек под заказы. Транспорт занимает одну, отмена очереди остаётся доступной.
+    const fleet = production.options.filter(({ unit }) => unit === 'supplier' || unit === 'heavyTruck')
+    const grouped = fleet.length > 1
+    if (page === 'factoryHaul') {
+      slots[BACK] = { label: t('common.back'), run: () => open('root') }
+    } else if (grouped) {
+      slots[fleet[0].index] = {
+        label: t('grid.sections.logistics'),
+        title: fleet.map(({ unit }) => t(`units.${unit}`)).join(', '),
+        group: fleet.length,
+        run: () => open('factoryHaul'),
+      }
+    }
+    for (const option of production.options) {
+      const inFleet = fleet.indexOf(option)
+      if (page === 'factoryHaul' ? inFleet < 0 : grouped && inFleet >= 0) continue
+      const { index, unit, cost, affordable, materials, missing, capped } = option
+      slots[page === 'factoryHaul' ? inFleet : index] = {
         label: t(`units.${unit}`),
         unit,
         cost,
         materials,
-        disabled: !affordable || production.full || missing.length > 0 || !!research || capped,
+        disabled: !affordable || production.full || missing.length > 0 || capped,
         hint: step?.unit === unit,
         title: missing.length
           ? t('grid.needs', { list: missing.map((type) => t(`buildings.${type}`)).join(', ') })
-          : research ? t('grid.needsResearch', { name: t(`research.${research}`) })
           : production.full ? t('grid.queueFull')
           : capped && production.army ? t('grid.armyLimit', { used: production.army.used, limit: production.army.limit, supply: UNITS[unit].supply })
           : affordable ? undefined : t('grid.noCredits'),
         run: () => send({ type: 'produce', producer: production.producer, unit }),
-      })),
-    )
+      }
+    }
     if (production.queue.length) {
       slots[trade ? BACK : CANCEL] = {
         label: t('grid.cancelOrder'),
@@ -142,8 +157,7 @@ function buildingCommands(slots: Slots, state: HudState, { send, tech, aim }: Ac
         cost: next.cost,
         materials: next.materials,
         disabled: !!next.lack,
-        title: next.lack === 'research' ? t('grid.needsResearch', { name: t(`research.${next.topic}`) })
-          : next.lack ? t(next.lack === 'credits' ? 'grid.noCredits' : 'grid.upgradeNoMaterials')
+        title: next.lack ? t(next.lack === 'credits' ? 'grid.noCredits' : 'grid.upgradeNoMaterials')
           : t('grid.upgradeTip', { gain: t(`levelGains.${level.gain}`), factor: next.factor }),
         run: () => next.buildings.forEach((building) => send({ type: 'upgrade', building, builders: [] })),
       }
@@ -212,12 +226,16 @@ function buildingCommands(slots: Slots, state: HudState, { send, tech, aim }: Ac
  */
 export function commandsOf(state: HudState, page: Page, actions: Actions, deal: Deal | null = null, ferry: FerryDraft | null = null): Slots {
   const slots: Slots = Array(GRID_SIZE).fill(null)
+  if (state.freight?.plane?.flight) {
+    distributionCommands(slots, state, 'root', actions)
+    return slots
+  }
   const step = state.steps ? currentStep(state.steps) : undefined
   const { construction, haul, reserve, request, assembly, switchable, tactics } = state
   const { send, patrol } = actions
   // Поздние команды перекрывают ранние в тех же ячейках, в том числе при смешанном выделении.
   if (construction) constructionCommands(slots, construction, page, state.credits, step?.building, actions)
-  if (page === 'root') productionCommands(slots, state, step, actions)
+  if (page === 'root' || page === 'factoryHaul') productionCommands(slots, state, step, actions, page)
   if (tactics && !construction && page === 'root') {
     const { units } = tactics
     stanceSlots().forEach(({ stance, label, title }, i) => {
@@ -260,5 +278,6 @@ export function commandsOf(state: HudState, page: Page, actions: Actions, deal: 
   }
   portCommands(slots, state, page, deal, ferry, !!step?.sell, actions)
   if (page === 'root') buildingCommands(slots, state, actions)
+  distributionCommands(slots, state, page, actions)
   return slots
 }

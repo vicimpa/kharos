@@ -3,7 +3,7 @@ import { apply } from './apply'
 import { recipientFilter } from './recipients'
 import type { QueuedOrder } from './command'
 import { NONE } from '../common'
-import { Armed, Builds, Converting, Hauler, Orders, Owner, Path, Tactics } from '../components'
+import { Airlift, Boarding, Passenger, Armed, Builds, Converting, Hauler, Orders, Owner, Path, Tactics } from '../components'
 import type { Sim } from '../state'
 import { turretsOf } from '../combat/turrets'
 
@@ -21,6 +21,7 @@ function endless(sim: Sim, entity: Entity) {
 /** Нечем занят: не едет, не строит, не гонится за целью по приказу и не работает по приказу игрока. Дело без конца — не в счёт. */
 function idle(sim: Sim, entity: Entity) {
   const { world } = sim
+  if (world.has(entity, Airlift) || world.has(entity, Boarding) || world.has(entity, Passenger)) return false
   if (endless(sim, entity)) return true
   if (world.has(entity, Path) || world.has(entity, Builds) || world.has(entity, Converting)) return false
   for (const gunner of [entity, ...turretsOf(sim, entity)]) {
@@ -61,7 +62,7 @@ export function followOrders(sim: Sim) {
     }
     group.units.push(entity)
     // Старые сохранения включали в группу сопровождение, которое не может выполнить приказ.
-    if (group.ready && !idle(sim, entity) && (!group.accepts || group.accepts(entity))) group.ready = false
+    if (group.ready && (world.has(entity, Passenger) || (!idle(sim, entity) && (!group.accepts || group.accepts(entity))))) group.ready = false
   }
   for (const { player, command, units, ready } of groups.values()) {
     if (!ready) continue

@@ -8,7 +8,7 @@ import { Building, Health, Owner, Position, Unit } from '../components'
 import { protectedPlayers } from '../players/shelter'
 import type { Sim } from '../state'
 import { canHitLayer } from './turrets'
-import { MAX_UNIT_RADIUS, unitSpec } from '../units/unitTypes'
+import { airborne, MAX_UNIT_RADIUS, unitSpec } from '../units/unitTypes'
 import { hitsLayer, type Armor, type WeaponSpec } from './weapons'
 
 /** Враги ли игроки. Игрок 0 — ничей: он ни с кем не воюет. */
@@ -114,7 +114,7 @@ function collectMarks(sim: Sim) {
     const spec = unitSpec(unit.type)
     marks.set(entity, {
       entity, player: owner.player, x: position.x, y: position.y, left: position.x, top: position.y, width: 0, height: 0,
-      radius: spec.radius, air: spec.kind === 'air', armor: spec.kind, wall: false, hp: spec.hp, health, seen: 0,
+      radius: spec.radius, air: airborne(sim, entity, unit.type), armor: spec.kind, wall: false, hp: spec.hp, health, seen: 0,
     })
   })
   sim.world.batch([Position, Building, Owner, Health], (entity, position, building, owner, health) => {

@@ -1,3 +1,6 @@
+import type { Entity } from '@kharos/engine/ecs'
+import { Landing } from '../components'
+import type { GameView } from '../state'
 import { TURRETS } from '../data/turrets'
 import { UNITS, type UnitSpec, type UnitType } from '../data/units'
 
@@ -12,6 +15,10 @@ export const unitSpec = (type: UnitType): UnitSpec => UNITS[type]
 
 /** Летает ли юнит этого вида. */
 export const flies = (type: UnitType) => unitSpec(type).kind === 'air'
+
+/** Текущий слой борта. Способность летать сохраняется и на стоянке. */
+export const airborne = (sim: GameView, entity: Entity, type: UnitType) =>
+  flies(type) && sim.world.get(entity, Landing)?.height !== 0
 
 /** Ходит ли юнит этого типа пешком: пехоте можно к подножию обрыва. */
 export const onFoot = (type: UnitType) => UNITS[type].kind === 'infantry'

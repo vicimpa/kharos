@@ -1,9 +1,9 @@
 import type { Component, Entity, WorldView } from '@kharos/engine/ecs'
 import {
-  Accumulator, Armed, Assembly, Attached, Batch, Beam, Blast, Building, Builds, Busy, Carrier, Chaser,
-  Converting, Deploys, Deposit, Dig, Doomed, Drop, Fetch, Gate, Glare, Hauler, Health, Interceptor, Inventory,
+  Accumulator, Airlift, Boarding, Passenger, Armed, Assembly, Attached, AutoSale, Batch, Beam, Blast, Building, Builds, Busy, Carrier, Chaser,
+  Converting, Deploys, Deposit, Dig, Doomed, Drop, Fetch, Gate, Glare, Hauler, Health, Interceptor, Inventory, Landing,
   Magazine, Mark, Missile, Off, Orders, Owner, Path, Pave, Player, Position, Producer, Reactor, Repair, Research,
-  Scan, Shield, Shot, Silo, Site, Tactics, Trade, Transfer, Turret, Unit, Unreachable, Upgrade, Wanted,
+  Collection, SupplyLine, Scan, Shield, Shot, Silo, Site, Tactics, Trade, Transfer, Turret, Unit, Unreachable, Upgrade, Wanted,
 } from '@kharos/sim/components'
 import type { Remembered, Sighting } from '@kharos/sim/vision'
 import { POSITION, quantize, WIRE_PRECISION, type Motion } from './codec'
@@ -156,6 +156,7 @@ const transmitted: WirePart[] = [
   }), true),
   side(Assembly),
   side(Trade),
+  side(AutoSale),
   side(Transfer),
   // Тики конца перезарядки и рождения эффекта постоянны при меняющемся таймере.
   {
@@ -194,6 +195,16 @@ const transmitted: WirePart[] = [
   side(Unreachable),
   { ...fields(Magazine, 'ammo'), foreign: undefined },
   side(Wanted),
+  side(Airlift),
+  project(Boarding, ({ plane }) => ({ plane }), undefined),
+  project(Passenger, ({ plane, unit }) => ({ plane, unit: { type: unit.type } }), undefined),
+  side(Collection),
+  side(SupplyLine),
+  { ...fields(Landing, 'height', 'rising', 'x', 'y'), foreign: json => {
+    // Пока борт держит обычную высоту, сам факт захода на посадку виден только своей стороне.
+    const { height } = JSON.parse(json)
+    return height === 1 ? undefined : JSON.stringify({ height })
+  } },
 ]
 
 const foreignParts = new Map(transmitted.map(({ component, foreign }) => [component.key, foreign]))

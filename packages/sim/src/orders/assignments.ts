@@ -1,5 +1,5 @@
 import type { Entity } from '@kharos/engine/ecs'
-import { Builds, Converting, Deploys, Fetch, Path } from '../components'
+import { Boarding, Builds, Converting, Deploys, Fetch, Path } from '../components'
 import { cancelDeploy } from '../base/conversion'
 import { releaseHauler } from '../logistics/haulers'
 import type { Sim } from '../state'
@@ -18,6 +18,7 @@ export function leaveAssignment(sim: Sim, entity: Entity) {
 /** Останавливает текущее задание. Последующие приказы принадлежат очереди и снимаются отдельно. */
 export function stopUnit(sim: Sim, player: number, entity: Entity) {
   const { world } = sim
+  if (world.has(entity, Boarding)) world.remove(entity, Boarding)
   world.remove(entity, Path)
   leaveAssignment(sim, entity)
   if (world.has(entity, Deploys) || world.has(entity, Converting)) cancelDeploy(sim, player, entity)

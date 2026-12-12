@@ -3,7 +3,7 @@ import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
 import { createSim } from '@kharos/sim'
 import { placeBuilding } from '@kharos/sim/base'
 import {
-  Armed, Beam, Building, Burst, Carrier, Converting, Deploys, Drop, Health, Inventory, Magazine, Owner, Path, Player, Position, Producer,
+  Armed, Beam, Building, Burst, Carrier, Converting, Deploys, Drop, Health, Inventory, Landing, Magazine, Owner, Path, Player, Position, Producer,
   SAVED, Unit,
 } from '@kharos/sim/components'
 import { createBuildMemory } from '@kharos/sim/vision'
@@ -229,6 +229,7 @@ test('набор компонентов видимой чужой сущност
   const missingForOwner = []
   for (const component of SAVED) {
     const entity = world.spawn(component)
+    if (component === Landing) world.set(entity, Landing, { height: 0.5 })
     if (component === Owner) world.set(entity, Owner, { player: 1 })
     else world.add(entity, Owner({ player: 1 }))
     if (!wireOf(world, entity, 1, 0).parts.has(component.key)) missingForOwner.push(component.key)
@@ -239,7 +240,7 @@ test('набор компонентов видимой чужой сущност
   // Движение и путь проверяются отдельно. Новую публичную проекцию нужно оценить с точки зрения тумана войны.
   expect(exposed.sort()).toEqual([
     'Armed', 'Attached', 'Batch', 'Beam', 'Blast', 'Building', 'Busy', 'Carrier', 'Chaser', 'Converting',
-    'Deposit', 'Dig', 'Doomed', 'Drop', 'Gate', 'Glare', 'Health', 'Mark', 'Missile', 'Off', 'Owner',
+    'Deposit', 'Dig', 'Doomed', 'Drop', 'Gate', 'Glare', 'Health', 'Landing', 'Mark', 'Missile', 'Off', 'Owner',
     'Pave', 'Player', 'Research', 'Shield', 'Shot', 'Silo', 'Site', 'Turret', 'Unit', 'Upgrade',
   ])
 })

@@ -56,15 +56,16 @@ export function productionOf({ sim, player, targeting }: Scene, producers: Entit
     full: shortest.queue.length >= QUEUE_LIMIT,
     building: !isUnit,
     rally: longest.rally.length > 0,
-    options: producibleBy(sim, entity).map((unit) => ({
+    // После исследования новый заказ занимает свою ячейку, клавиши прежних заказов остаются на месте.
+    options: producibleBy(sim, entity).flatMap((unit, index) => missingResearch(sim, player, unit) ? [] : [{
+      index,
       unit,
       cost: UNITS[unit].cost,
       affordable: credits >= UNITS[unit].cost,
       materials: exactOf(unitSpec(unit).materials ?? {}),
       missing: missingRequirements(sim, player, unit),
-      research: missingResearch(sim, player, unit) ?? null,
       capped: overLimit(sim, player, unit, army?.used),
-    })),
+    }]),
     army,
   }
   return { conversion, production }

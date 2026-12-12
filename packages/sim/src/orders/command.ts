@@ -14,6 +14,12 @@ import type { UnitType } from '../units/unitTypes'
  * Команды — простые данные, пригодные для JSON. Чтобы добавить команду, добавь её поля в session/src/host/command.ts и обработчик в orders/apply.ts.
  */
 export type PlayerCommand = (
+  /** Посадка на ближайшем свободном месте или взлёт. */
+  | { type: 'land'; units: number[]; landed: boolean }
+  /** Разовый рейс или переправа. Груз со склада берётся только в первый рейс. */
+  | { type: 'airlift'; plane: number; units: number[]; x: number; y: number; repeat?: boolean; from?: number; resource?: Good; amount?: number }
+  | { type: 'embark'; plane: number; units: number[] }
+  | { type: 'stopAirlift'; plane: number }
   /**
    * Приказ точкой (x, y) в тайлах, можно дробной: что своим юнитам с ней делать — атаковать, копать, возить, строить,
    * чинить или просто идти, — решает симуляция, см. resolveOrder. Точка в тумане — всегда движение.
@@ -45,6 +51,9 @@ export type PlayerCommand = (
   | { type: 'supply'; units: number[]; target: number }
   /** Заявка на продажу до amount единиц ресурса: грузовики свезут его в космопорт из хранилищ его зоны, потом придут кредиты. */
   | { type: 'sell'; port: number; resource: Resource; amount: number }
+  /** Автопродажа избытка по всем хранилищам. Отключение не отменяет текущий рейс. */
+  | { type: 'autoSale'; port: number; resource: Resource; keep: number }
+  | { type: 'stopAutoSale'; port: number }
   /** Закупить amount единиц ресурса с орбиты через свой космопорт: кредиты сразу, груз — через полёт корабля. */
   | { type: 'buy'; port: number; resource: Resource; amount: number }
   /** Закрыть заявку раньше срока: корабль улетает с тем, что привезли; если ничего — заявка снимается. */
@@ -103,6 +112,10 @@ export type PlayerCommand = (
   | { type: 'carry'; units: number[]; from: number; to: number; resource: Good; amount: number }
   /** Резерв своих хранилищ: столько груза они не выдают никому, кроме продажи; ноль — снять. */
   | { type: 'reserve'; buildings: number[]; amount: number }
+  /** Адрес сбора группы шахт. Значение NONE снимает назначение. */
+  | { type: 'collect'; mines: number[]; station: number }
+  /** Поставка между станциями. Без фильтра отправляется вся руда. */
+  | { type: 'linkSupply'; from: number; to: number; resource?: Good; keep?: number; target?: number; trucks?: number[] }
   /** Заказ своих станций запроса: сколько груза resource держать; ноль — не заказывать. */
   | { type: 'want'; buildings: number[]; resource: Good; amount: number }
   /** Сдаться: проиграть сразу — все свои юниты и здания исчезают. */

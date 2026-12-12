@@ -1,11 +1,11 @@
 import type { Entity } from '@kharos/engine/ecs'
 import { Terrain, terrainAt } from '@kharos/engine/terrain'
-import { BUILDINGS, BUILD_RATE, buildingSpec, upgradeCost, type BuildingType } from './buildings'
+import { BUILDINGS, BUILD_RATE, upgradeCost, type BuildingType } from './buildings'
 import { isOwn, rectDistance } from '../common'
 import { Building, Builds, Converting, Dig, Fetch, Health, Inventory, Path, Pave, Position, Repair, Site, Unit, Upgrade } from '../components'
 import { digArea } from '../terrain/earthworks'
 import { amountOf } from '../economy/inventory'
-import { MATERIAL_EPSILON } from '../logistics/requests'
+import { MATERIAL_EPSILON, materialsFor } from '../logistics/requests'
 import { isPaved, type PaveKind } from '../terrain/paved'
 import { entriesOf } from '../economy/resources'
 import type { GameView, Sim } from '../state'
@@ -64,8 +64,7 @@ export function buildSpeed(sim: Sim, type: BuildingType, x: number, y: number) {
  */
 export function materialShare(sim: GameView, site: Entity) {
   const { world } = sim
-  const type = world.get(site, Site)?.type
-  const materials = type === undefined ? undefined : buildingSpec(type).materials
+  const materials = materialsFor(sim, site)
   const inventory = world.get(site, Inventory)
   if (!materials || !inventory) return 1
   // Луч переносит груз долями. Нехватку в пределах погрешности стройка и заявки считают нулевой.

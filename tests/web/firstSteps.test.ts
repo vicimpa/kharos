@@ -30,6 +30,14 @@ test('первые шаги: отмечаются по миру, пройден�
   sim.world.spawn(Position({ x: 20, y: 20 }), Building({ type: 'matter' }), Owner({ player: 1 }))
   expect(currentStep(stepsDone(sim, 1))?.key).toBe('smelter')
 
+  // Склад можно построить первым. Плавильня всё ещё нужна, а второй склад после неё не потребуется.
+  sim.world.spawn(Position({ x: 25, y: 20 }), Building({ type: 'metalYard' }), Owner({ player: 1 }))
+  const storedFirst = stepsDone(sim, 1)
+  expect(currentStep(storedFirst)?.key).toBe('smelter')
+  expect(storedFirst[STEPS.findIndex(step => step.key === 'metalYard')]).toBe(true)
+  sim.world.spawn(Position({ x: 30, y: 20 }), Building({ type: 'smelter' }), Owner({ player: 1 }))
+  expect(currentStep(stepsDone(sim, 1))?.key).toBe('spaceport')
+
   // Первая продажа — пройдено всё.
   for (const [entity, player] of sim.world.query(Player)) if (player.id === 1) sim.world.set(entity, Player, { rewards: ['generator', 'sale'] })
   expect(stepsDone(sim, 1)).toEqual(STEPS.map(() => true))

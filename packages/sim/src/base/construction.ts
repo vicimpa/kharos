@@ -3,7 +3,7 @@ import { tileKey } from '@kharos/engine/terrain'
 import { BUILDINGS, CORE, applyLevel, buildingSpec, durabilityOf, equip, newBuilding, siteAt, upgradeSpent, type BuildingType } from './buildings'
 import { isOwn, onTurn, ownerOf } from '../common'
 import {
-  Building, Builds, Converting, Dig, Fetch, Health, Inventory, Owner, Path, Pave, Position, Producer,
+  Boarding, Building, Builds, Converting, Dig, Fetch, Health, Inventory, Owner, Path, Pave, Position, Producer,
   Repair, Site, Trade, Unit, Upgrade,
 } from '../components'
 import { willFetch } from '../logistics/fetching'
@@ -229,7 +229,7 @@ function volunteer(sim: Sim) {
   const { world, time } = sim
   const idle: Entity[] = []
   for (const [entity] of world.query(Repair, Unit, Owner)) {
-    if (!onTurn(time, entity, RETRY_TICKS) || world.has(entity, Converting)) continue
+    if (!onTurn(time, entity, RETRY_TICKS) || world.has(entity, Converting) || world.has(entity, Boarding)) continue
     if (world.has(entity, Fetch)) continue
     const builds = world.get(entity, Builds)
     if (builds) {

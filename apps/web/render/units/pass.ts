@@ -8,8 +8,8 @@ import { TURN, wrap } from '@kharos/sim'
 import { type ShotKind, WEAPONS, weaponOf } from '@kharos/sim/combat'
 import { Armed, Attached, Building, Converting, Ghost, Owner, Position, Turret, Unit } from '@kharos/sim/components'
 import { alliesOf } from '@kharos/sim/players'
-import { type UnitType, flies } from '@kharos/sim/units'
-import { drawnAngle, drawnPosition } from '../interpolation'
+import type { UnitType } from '@kharos/sim/units'
+import { drawnAltitude, drawnAngle, drawnPosition } from '../interpolation'
 import type { Scene } from '../../game/scene'
 import type { UnitsArt } from './atlas'
 import { GAIT_PHASES, GAIT_STEP, TEAM_NAMES, TEAM_PALETTE, TURRET_FRAME, UNIT_DIRECTIONS, UNIT_FRAME, UNIT_GAITS, UNIT_LIGHTS } from './art'
@@ -25,6 +25,8 @@ const SHADOW_SHIFT = 2 / TEXELS_PER_TILE
 /** Летающий высоко: его тень бледнее и лежит дальше. */
 const AIR_SHADOW_ALPHA = 0.25
 const AIR_SHADOW_SHIFT = 10 / TEXELS_PER_TILE
+const shadowShift = (altitude: number) => SHADOW_SHIFT + (AIR_SHADOW_SHIFT - SHADOW_SHIFT) * altitude
+const shadowAlpha = (altitude: number) => SHADOW_ALPHA + (AIR_SHADOW_ALPHA - SHADOW_ALPHA) * altitude
 /** На сколько тайлов за край экрана юнит ещё рисуется: его самого не видно, но луч фар дотягивается. */
 const LIGHT_REACH = 7
 /** На сколько пикселей спрайта выстрел отбрасывает стрелка или турель назад, смотря чем он стреляет. */
@@ -95,8 +97,6 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
     const shadows = createSprites(gl, program, true)
     const sprites = createSprites(gl, program, true)
     const neutral = createSprites(gl, greyProgram, true)
-    const shadowShift = air ? AIR_SHADOW_SHIFT : SHADOW_SHIFT
-    const shadowAlpha = air ? AIR_SHADOW_ALPHA : SHADOW_ALPHA
 
     return {
       draw({ camera, width, height, view, lights }) {
@@ -113,7 +113,8 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
         if (kind === 'ground') frame++
         if (!emplacements) {
           for (const [entity, position, unit, owner] of world.query(Position, Unit, Owner)) {
-            if (flies(unit.type) !== air) continue
+            const altitude = drawnAltitude(world, entity, unit.type)
+            if ((altitude > 0) !== air) continue
             const { x, y } = drawnPosition(position, unit, time.alpha)
             if (Math.abs(x - camera.x) > halfWidth || Math.abs(y - camera.y) > halfHeight) continue
 
@@ -127,12 +128,19 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
             // Свет встаёт на узел сетки пиксель-арта, иначе его пиксели не совпадут с пикселями земли.
             const ghost = world.get(entity, Ghost)
             const { lamps, beam } = UNIT_LIGHTS[unit.type]
-            if (!ghost) for (const lamp of lamps) {
-              const lampX = snapToTexel(x + lamp.along * forwardX - lamp.across * forwardY)
-              const lampY = snapToTexel(y + lamp.along * forwardY + lamp.across * forwardX)
-              lights.add(lampX, lampY, lamp.glow * 2, lamp.glow, 1)
+            if (!ghost) {
+              for (const lamp of lamps) {
+                const lampX = snapToTexel(x + lamp.along * forwardX - lamp.across * forwardY)
+                const lampY = snapToTexel(y + lamp.along * forwardY + lamp.across * forwardX)
+                lights.add(lampX, lampY, lamp.glow * 2, lamp.glow, 1)
+              }
+              // При снижении пятно направленной вниз фары приближается к носу.
+              const reach = UNIT_GAITS[unit.type] === 'air' ? 0.7 + 0.3 * altitude : 1
+              lights.beam(
+                snapToTexel(x + beam.along * forwardX), snapToTexel(y + beam.along * forwardY),
+                facing, beam.length * reach, beam.near, beam.spread, beam.level, altitude,
+              )
             }
-            if (!ghost) lights.beam(snapToTexel(x + beam.along * forwardX), snapToTexel(y + beam.along * forwardY), facing, beam.length, beam.near, beam.spread, beam.level)
 
             const direction = directionOf(facing)
             const batch = owner.player ? sprites : neutral
@@ -142,7 +150,8 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
             const converting = world.get(entity, Converting)
             const fade = converting ? Math.max(0, Math.min(1, (converting.left - time.alpha) / converting.total)) : 1
             const [r, g, b, a] = tint(ghost)
-            shadows.push(left + shadowShift, top + shadowShift, SPRITE_TILES, SPRITE_TILES, u, v, frameWidth, frameHeight, 0, 0, 0, shadowAlpha * fade, 0)
+            const shift = shadowShift(altitude)
+            shadows.push(left + shift, top + shift, SPRITE_TILES, SPRITE_TILES, u, v, frameWidth, frameHeight, 0, 0, 0, shadowAlpha(altitude) * fade, 0)
             batch.push(left, top, SPRITE_TILES, SPRITE_TILES, u, v, frameWidth, frameHeight, r * fade, g * fade, b * fade, a * fade, teamIndex(owner.player))
           }
         }
@@ -153,7 +162,9 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
           // Турель здания рисуется в верхнем слое: её основание уже нарисовано проходом зданий.
           const mountedOnBuilding = !carrier && world.has(parent, Building)
           if (mountedOnBuilding !== emplacements) continue
-          if (!mountedOnBuilding && (!carrier || flies(carrier.type) !== air)) continue
+          if (!mountedOnBuilding && !carrier) continue
+          const altitude = carrier ? drawnAltitude(world, parent, carrier.type) : 0
+          if ((altitude > 0) !== air) continue
           const { x, y } = drawnPosition(position, turret, time.alpha)
           if (Math.abs(x - camera.x) > halfWidth || Math.abs(y - camera.y) > halfHeight) continue
           // Поворот турели — относительно носителя: оба сглаживаются по отдельности, как в симуляции.
@@ -162,9 +173,8 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
           const kick = recoilPixels(entity) / TEXELS_PER_TILE
           const left = x - Math.cos(facing) * kick - camera.x - TURRET_TILES / 2
           const top = y - Math.sin(facing) * kick - camera.y - TURRET_TILES / 2
-          const turretShadowShift = mountedOnBuilding ? SHADOW_SHIFT : shadowShift
-          const turretShadowAlpha = mountedOnBuilding ? SHADOW_ALPHA : shadowAlpha
-          shadows.push(left + turretShadowShift / 2, top + turretShadowShift / 2, TURRET_TILES, TURRET_TILES, u, v, frameWidth, frameHeight, 0, 0, 0, turretShadowAlpha, 0)
+          const shift = shadowShift(altitude) / 2
+          shadows.push(left + shift, top + shift, TURRET_TILES, TURRET_TILES, u, v, frameWidth, frameHeight, 0, 0, 0, shadowAlpha(altitude), 0)
           const batch = owner.player ? sprites : neutral
           batch.push(left, top, TURRET_TILES, TURRET_TILES, u, v, frameWidth, frameHeight, ...tint(world.get(parent, Ghost)), teamIndex(owner.player))
         }

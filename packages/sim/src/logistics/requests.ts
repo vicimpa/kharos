@@ -4,10 +4,10 @@ import { inputsOf, recipeOf } from '../economy/assembly'
 import { isStore, buildingSpec, feedOf, isReady, type BuildingSpec } from '../base/buildings'
 import { availableIn, flowsOf, spareOf, type Flows } from './flows'
 import { isOwn } from '../common'
-import { Assembly, Building, Converting, Drop, Inventory, Off, Owner, Position, Producer, Site, Trade, Unit, Wanted } from '../components'
-import { depositAt } from '../terrain/deposits'
+import { Assembly, Building, Converting, Drop, Inventory, Off, Owner, Position, Producer, Site, SupplyLine, Trade, Unit, Wanted } from '../components'
+import { lineBetween, mineOre, permitsRoute, ships, stationIntakes, type Intake } from './distribution'
 import { SALE_EPSILON, centerOf, deliveredTo } from '../economy/inventory'
-import { entriesOf, GOODS, isOre, isProduct, ORE_OF, WARES, type Amounts, type Good, type Ore, type Resource, type Ware } from '../economy/resources'
+import { entriesOf, GOODS, isOre, isProduct, WARES, type Amounts, type Good, type Resource, type Ware } from '../economy/resources'
 import type { GameView, Sim } from '../state'
 import { amountOf, roomFor } from '../economy/storage'
 import { researchNeeds } from '../economy/topics'
@@ -20,8 +20,8 @@ import { inCircles, networkOf, zonesOf, type Zone } from '../economy/zones'
  * — руду из шахт (её берут где угодно: месторождение решает, где шахта, а не зона), цех — сырьё своего рецепта,
  * турель и станция поставки — патроны, машина снабжения — патроны туда, где она стоит, станция запроса — то, что
  * заказал игрок. Свободные грузовики игрока берут самую важную заявку и везут груз из хранилищ, переработки
- * и цехов той же зоны. Когда заявок нет, они развозят готовое по хранилищам. Руду без переработки никто не возит:
- * она копится в шахте, пока завод не построят.
+ * и цехов той же зоны. Когда заявок нет, они развозят готовое по хранилищам. Назначенные шахты отправляют
+ * добычу на станцию даже без переработки. Станция сама служит источником руды для следующих получателей.
  * Игроку не нужно указывать каждому грузовику, что и куда везти.
  */
 
@@ -34,6 +34,8 @@ export interface Request {
   zone: Zone
   /** Где искать груз: в своей зоне (готовое) или в своих шахтах где угодно (руда). */
   source: 'zone' | 'mines'
+  /** Пункт принимает груз только у назначенных шахт и станций. */
+  intake?: Intake
   /** Заявка на продажу: ей хранилища отдают и резерв, см. givenBy. */
   sale: boolean
   /** Дефицит материалов стройки или очереди нужно довезти до последней доли. */
@@ -74,14 +76,24 @@ const isRequester = (sim: GameView, entity: Entity) => {
 /** Сколько этого груза станция запроса держит по заказу игрока; у остальных — ноль. */
 const wantedOf = (sim: Sim, entity: Entity, resource: Good) => sim.world.get(entity, Wanted)?.items[resource] ?? 0
 
-/** Сколько у станции запроса лишнего сверх заказа: его увозят в хранилища. */
-const surplusOf = (sim: Sim, entity: Entity, resource: Good) => Math.max(0, spareOf(sim, entity, resource) - wantedOf(sim, entity, resource))
+/** Между станциями переезжает только избыток. Обычным потребителям станция выдаёт свой запас. */
+export function availableFor(sim: Sim, flows: Flows, source: Entity, request: Request) {
+  const { to, resource, sale } = request
+  if (request.intake && !request.intake.sources.includes(source)) return 0
+  if (!permitsRoute(sim, source, to, resource)) return 0
+  const offered = availableIn(sim, flows, source, resource, sale)
+  if (!sim.world.has(to, Wanted)) return offered
+  const line = lineBetween(sim, source, to, resource)
+  const limit = line ? line.target - amountOf(sim.world.get(to, Inventory)!, resource) - (flows.incoming.get(to)?.[resource] ?? 0) : Infinity
+  const held = Math.max(wantedOf(sim, source, resource), line?.keep ?? 0, flows.targets?.get(source)?.[resource] ?? 0)
+  return Math.max(0, Math.min(limit, offered - held))
+}
 
-/**
- * Не берёт ли заказчик to груз у source: станция запроса не берёт у другой станции. Иначе две станции, заказавшие одно
- * и то же, возили бы его друг у друга по кругу.
- */
-export const barred = (sim: Sim, to: Entity, source: Entity) => isRequester(sim, to) && isRequester(sim, source)
+/** Пока машина ехала за излишком, игрок мог увеличить запас станции. */
+export function pickupReserve(sim: Sim, source: Entity, to: Entity, resource: Good) {
+  const held = Math.max(wantedOf(sim, source, resource), lineBetween(sim, source, to, resource)?.keep ?? 0)
+  return held && (sim.world.has(to, Wanted) || isStore(sim, to)) ? held : 0
+}
 
 /**
  * Заказ своих готовых станций запроса: сколько груза resource держать; ноль — не заказывать. Заказ всех грузов вместе
@@ -111,7 +123,12 @@ export function setWanted(sim: Sim, player: number, buildings: Entity[], resourc
 export function materialsFor(sim: GameView, entity: Entity): Amounts | undefined {
   const { world } = sim
   const site = world.get(entity, Site)
-  if (site) return site.demolish ? undefined : buildingSpec(site.type).materials
+  if (site) {
+    if (site.demolish) return undefined
+    // При закладке лимиты склада фиксируют смету. В сохранении она может отличаться от нового каталога.
+    const limits = world.get(entity, Inventory)?.limits
+    return limits && Object.keys(limits).length ? limits : buildingSpec(site.type).materials
+  }
   const producer = world.get(entity, Producer)
   const [head] = producer?.queue ?? []
   if (!producer || !head || producer.progress > 0) return undefined
@@ -127,13 +144,6 @@ export function missingFor(sim: GameView, entity: Entity, incoming?: Amounts): A
     if (lack > MATERIAL_EPSILON) missing[resource] = lack
   }
   return missing
-}
-
-/** Какая руда лежит под шахтой: вид месторождения, переведённый в руду. */
-export function mineOre(sim: GameView, mine: Entity): Ore | undefined {
-  const position = sim.world.get(mine, Position)
-  const kind = position ? depositAt(sim, position.x, position.y)?.kind : undefined
-  return kind === undefined ? undefined : ORE_OF[kind]
 }
 
 const NOTHING_OFFERED: Good[] = []
@@ -230,8 +240,11 @@ export function outletCargo(sim: Sim, flows: Flows, source: Entity, resource: Go
   const remainder = !!(drained || spec?.trades || spec?.researches || spec?.requester || world.has(source, Drop) || (world.has(source, Assembly) && !isProduct(resource)))
   const available = availableIn(sim, flows, source, resource)
   if (!spec?.requester) return { available, remainder }
-  const promised = flows.outgoing.get(source)?.[resource] ?? 0
-  return { available: Math.max(0, Math.min(available, surplusOf(sim, source, resource) - promised)), remainder }
+  // Станция не выталкивает транзитный груз на склад раньше назначенного рейса.
+  const line = world.get(source, SupplyLine)
+  if (isOre(resource) || (line && ships(line.resource, resource))) return { available: 0, remainder }
+  const held = flows.targets?.get(source)?.[resource] ?? wantedOf(sim, source, resource)
+  return { available: Math.max(0, available - held), remainder }
 }
 
 /** Ближайшая к точке зона: по расстоянию до края её ближайшего круга. */
@@ -296,12 +309,22 @@ export function indexRequests(sim: GameView, players: Iterable<number>) {
     const owner = world.get(entity, Owner)
     if (owner) byPlayer.get(owner.player)?.sales.push(entity)
   }
+  const intakes = stationIntakes(sim)
+  const targets = new Map<Entity, Amounts>()
+  for (const [to, goods] of intakes) {
+    for (const [good, intake] of goods) if (!isOre(good)) {
+      let stock = targets.get(to)
+      if (!stock) targets.set(to, stock = {})
+      stock[good] = intake.target
+    }
+  }
   // Предложения могут измениться между трубами и грузовиками. Список самих заказчиков общий.
   return () => {
     const offering = offerIndex(sim)
     return (player: number, flows: Flows) => {
+      flows.targets = targets
       const list = byPlayer.get(player)
-      return list ? collectRequests(sim, player, flows, list, offering) : []
+      return list ? collectRequests(sim, player, flows, list, offering, intakes) : []
     }
   }
 }
@@ -313,7 +336,7 @@ export function requestsOf(sim: GameView, player: number, flows = flowsOf(sim)):
   return indexRequests(sim, [player])()(player, flows)
 }
 
-function collectRequests(sim: GameView, player: number, flows: Flows, list: Requesters, offering: ReturnType<typeof offerIndex>): Request[] {
+function collectRequests(sim: GameView, player: number, flows: Flows, list: Requesters, offering: ReturnType<typeof offerIndex>, intakes: ReturnType<typeof stationIntakes>): Request[] {
   const { world } = sim
   const zones = zonesOf(sim, player)
   const requests: Request[] = []
@@ -325,14 +348,14 @@ function collectRequests(sim: GameView, player: number, flows: Flows, list: Requ
     const own = zones.find((zone) => inCircles(zone.circles, x, y))
     return own ?? (anywhere ? nearestZone(zones, x, y) : undefined)
   }
-  type Demand = Partial<Pick<Request, 'source' | 'sale' | 'materials'>> & { anywhere?: boolean }
+  type Demand = Partial<Pick<Request, 'source' | 'sale' | 'materials' | 'intake'>> & { anywhere?: boolean }
   const need = (to: Entity, resource: Good, amount: number, priority: number, options: Demand = {}) => {
     const { source = 'zone', anywhere = false, sale = false, materials = false } = options
     const left = amount - (flows.incoming.get(to)?.[resource] ?? 0)
     const minimum = minimumLoad({ materials, sale })
     if (materials || sale ? left <= minimum : left < minimum) return
     const zone = zoneOf(to, anywhere)
-    if (zone) requests.push({ to, resource, amount: left, priority, zone, source, sale, materials })
+    if (zone) requests.push({ to, resource, amount: left, priority, zone, source, sale, materials, intake: options.intake })
   }
 
   // Стройки и производство: материалы, которых нет на месте.
@@ -399,7 +422,15 @@ function collectRequests(sim: GameView, player: number, flows: Flows, list: Requ
     if (!isReady(sim, player, entity)) continue
     const wanted = world.get(entity, Wanted)!
     const inventory = world.get(entity, Inventory)!
-    for (const [resource, amount] of entriesOf(wanted.items)) need(entity, resource, amount - amountOf(inventory, resource), PRIORITY.production)
+    const assigned = intakes.get(entity)
+    for (const [resource, amount] of entriesOf(wanted.items)) {
+      if (!assigned?.has(resource)) need(entity, resource, amount - amountOf(inventory, resource), PRIORITY.production)
+    }
+    if (assigned) for (const [resource, intake] of assigned) {
+      need(entity, resource, intake.target - amountOf(inventory, resource), PRIORITY.production, {
+        source: isOre(resource) ? 'mines' : 'zone', intake, materials: true,
+      })
+    }
   }
   // Продажа: товар заявки.
   for (const entity of list.sales) {
@@ -426,8 +457,7 @@ export function acceptsDelivery(sim: Sim, player: number, to: Entity, resource: 
   if (unit) return !!unitSpec(unit.type).supplies
   if (!isReady(sim, player, to) || world.has(to, Converting)) return false
   if (isStore(sim, to)) return true
-  // Станция запроса — только заказанное и не сверх заказа.
-  if (isRequester(sim, to)) return amountOf(inventory, resource) < wantedOf(sim, to, resource) - 1e-9
+  if (isRequester(sim, to)) return isOre(resource) || amountOf(inventory, resource) < wantedOf(sim, to, resource) - 1e-9
   const order = world.get(to, Trade)
   if (order) return order.total <= 0 && !order.buy && !world.has(to, Off) && order.resource === resource
   if (materialsFor(sim, to)?.[resource]) return true

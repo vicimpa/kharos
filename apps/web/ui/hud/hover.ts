@@ -38,7 +38,8 @@ export const hoverTips = (ui: Ui, state: HudState, touch: boolean) => {
         ui.text(reserve, { color: COLORS.dim })
       })
       // Что из него выйдет и через что: руду ещё надо переработать.
-      ui.text(chainOf(hover.kind), { color: COLORS.dim, wrap: 300 })
+      const chain = chainOf(hover.kind, state.tech)
+      if (chain) ui.text(chain, { color: COLORS.dim, wrap: 300 })
     })
   }
   if (state.pipeHover) {

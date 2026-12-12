@@ -42,6 +42,10 @@ export interface UnitSpec<RequiredBuilding extends string = BuildingType> {
   accepts?: readonly Good[]
   /** Грузовик: возит груз по заявкам зон, из шахты, по маршруту. См. hauling.ts. */
   hauls?: boolean
+  /** Вместимость пассажирского отсека. Места в нём делят с грузом. */
+  seats?: number
+  /** Занимаемые места на борту. Без этого поля юнит перевезти нельзя. */
+  boardingSize?: number
   /** Транспортный луч: им юнит отдаёт ресурсы со своего склада или забирает на него. */
   beam?: BeamSpec
   /** Сколько тайлов от центра юнит видит; без поля — по классу, и не меньше дальности оружия. См. vision/sources.ts. */
@@ -83,6 +87,7 @@ const definitions = {
     supply: 0,
   },
   builder: {
+    boardingSize: 1,
     about: 'Строитель сам подвозит материалы на свою стройку, если их никто не везёт: кузов на 10 и луч, как у грузовика.',
     speed: 4,
     turn: 5,
@@ -98,6 +103,7 @@ const definitions = {
     supply: 1,
   },
   infantry: {
+    boardingSize: 1,
     speed: 3,
     turn: 10,
     radius: 0.3,
@@ -110,6 +116,7 @@ const definitions = {
     supply: 1,
   },
   truck: {
+    boardingSize: 3,
     about: 'Грузовик возит добытое из шахты в хранилище и заказанное по зонам: см. hauling.ts. Своим лучом он и забирает груз, и сгружает его: зданиям лучи не нужны. Харвестер — шахта на колёсах: копает медленнее шахты, зато сам и где угодно, и сам возит руду на переработку. Тяжелее грузовика: его ловят в поле, и он должен пережить первый налёт.',
     speed: 3.5,
     turn: 4,
@@ -125,6 +132,7 @@ const definitions = {
     supply: 1,
   },
   flamer: {
+    boardingSize: 1,
     about: 'Пехота. Огнемётчик: штурмовик ближнего боя — выжигает пехоту в окопах и здания, к броне ему не подойти.',
     speed: 3.4,
     turn: 10,
@@ -139,6 +147,7 @@ const definitions = {
     supply: 1,
   },
   rocketeer: {
+    boardingSize: 1,
     speed: 2.6,
     turn: 10,
     radius: 0.3,
@@ -167,6 +176,7 @@ const definitions = {
     supply: 2,
   },
   flak: {
+    boardingSize: 3,
     about: 'Зенитка: быстрая машина со спаренной автопушкой, бьёт только по воздуху — далеко и сильно.',
     speed: 5,
     turn: 4.5,
@@ -182,6 +192,7 @@ const definitions = {
     supply: 2,
   },
   lancer: {
+    boardingSize: 3,
     about: 'Лазеру нужен кремний.',
     speed: 4.5,
     turn: 4.5,
@@ -211,6 +222,7 @@ const definitions = {
     supply: 3,
   },
   artillery: {
+    boardingSize: 6,
     about: 'Артиллерия: гаубица на колёсном лафете. Бьёт дальше турелей, но видит меньше, чем стреляет, — ей нужен разведчик; хрупкая и с мёртвой зоной вблизи, без прикрытия её съедают машинки. Второй тир.',
     speed: 2.4,
     turn: 2.2,
@@ -337,6 +349,42 @@ const definitions = {
     materials: { metal: 10, fuel: 12, parts: 2 },
     research: 'bombing',
     supply: 3,
+  },
+  heavyTruck: {
+    about: 'Большой грузовик возит крупные партии между станциями. На широких дорогах получает обычный бонус колёсной техники.',
+    speed: 2.5,
+    turn: 2.4,
+    radius: 0.6,
+    cost: 300,
+    buildTime: 14,
+    kind: 'vehicle',
+    hp: 300,
+    sight: 6,
+    inventory: 75,
+    hauls: true,
+    boardingSize: 6,
+    beam: { radius: 2, rate: 15, give: true, take: true },
+    materials: { metal: 12, blocks: 4 },
+    research: 'vehicles',
+    supply: 2,
+  },
+  airTransport: {
+    about: 'Транспортный самолёт перевозит пассажиров и груз. Чем больше мест занимают пассажиры, тем меньше свободного места для груза.',
+    speed: 4.5,
+    turn: 3,
+    radius: 0.75,
+    cost: 750,
+    buildTime: 20,
+    kind: 'air',
+    hp: 300,
+    sight: 8,
+    inventory: 60,
+    seats: 6,
+    hauls: true,
+    beam: { radius: 2, rate: 15, give: true, take: true },
+    materials: { metal: 15, parts: 4, fuel: 8 },
+    research: 'airTransport',
+    supply: 4,
   },
 } as const satisfies Record<string, UnitSpec<string>>
 

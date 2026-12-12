@@ -2,7 +2,7 @@ import type { Entity } from '@kharos/engine/ecs'
 import { isStore } from '../base/buildings'
 import type { CarryOrder } from './carrying'
 import { NONE, isOwn } from '../common'
-import { Batch, Fetch, Hauler, Inventory, Site, Trade } from '../components'
+import { Airlift, Batch, Fetch, Hauler, Inventory, Site, Trade } from '../components'
 import { deliveredTo } from '../economy/inventory'
 import type { Amounts, Good } from '../economy/resources'
 import type { GameView, Sim } from '../state'
@@ -12,6 +12,8 @@ import { amountOf, roomFor } from '../economy/storage'
 export interface Flows {
   incoming: Map<Entity, Amounts>
   outgoing: Map<Entity, Amounts>
+  /** Остаток, который приёмники линий держат для своих потребителей. */
+  targets?: Map<Entity, Amounts>
 }
 
 export const emptyFlows = (): Flows => ({ incoming: new Map(), outgoing: new Map() })
@@ -33,6 +35,13 @@ export function flowsOf(sim: GameView, except = NONE as Entity): Flows {
   const hasManualOrders = countAutomaticTrips(sim, flows, except)
   if (hasManualOrders) countManualTrips(sim, flows, except)
   countBuilderTrips(sim, flows, except)
+  if (sim.world.count(Airlift)) {
+    for (const [plane, flight, cargo] of sim.world.query(Airlift, Inventory)) {
+      if (plane !== except && flight.from !== NONE) {
+        addCargo(flows.outgoing, flight.from as Entity, flight.resource, flight.amount - amountOf(cargo, flight.resource))
+      }
+    }
+  }
   return flows
 }
 

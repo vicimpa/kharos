@@ -9,7 +9,7 @@ import type { Scene } from '../../game/scene'
 import { t, type Key } from '@kharos/i18n'
 import { quoteName } from '@kharos/session/chatCommands'
 import { modeBar } from './mode'
-import { commandsOf, dealOf, marketAvailable, type Deal, type FerryDraft, type Page, type Slot } from '../commands/pages'
+import { commandsOf, dealOf, marketAvailable, TRADE, type Deal, type FerryDraft, type Page, type Slot } from '../commands/pages'
 import { hoverTips } from './hover'
 import { commandDetails, floatingBar, minimapView, type BarActions } from './bar'
 import { createChat } from './chat'
@@ -29,7 +29,7 @@ const GROUP_SLOT = 44
 const TILE = 32
 
 export interface HudActions extends BarActions, Pick<Game,
-  'place' | 'pave' | 'route' | 'serve' | 'carry' | 'truckMenu' | 'patrol' | 'aim' | 'deploy' | 'flyTo' |
+  'place' | 'pave' | 'route' | 'serve' | 'freight' | 'carry' | 'truckMenu' | 'patrol' | 'aim' | 'deploy' | 'flyTo' |
   'selectGroup' | 'assignGroup' | 'clearGroup' | 'cancelMode' | 'finishMode' | 'confirmPlacement' |
   'clearSelection' | 'stopSelection' | 'say'
 > {
@@ -358,12 +358,12 @@ export function createHud(actions: () => HudActions, gui: Gui, openMenu: () => v
         detail = null
       }
       const { trade } = state
-      const market = page === 'sell' || page === 'buy'
-      const dealing = trade && deal && market ? dealOf(trade, state.credits, page === 'buy', deal) : null
+      const market = page === 'sell' || page === 'buy' || page === 'autoSale' ? page : null
+      const dealing = trade && deal && market ? dealOf(trade, state.credits, market, deal) : null
       if (market && !dealing) {
         deal = null
         // Открытая заявка остаётся на экране. За новым грузом корабль, занятый подарком, не полетит.
-        if (!trade?.order && !marketAvailable(trade)) {
+        if (page === 'autoSale' ? !trade?.autoSale : !trade?.order && !marketAvailable(trade)) {
           page = 'root'
           detail = null
         }
@@ -375,6 +375,10 @@ export function createHud(actions: () => HudActions, gui: Gui, openMenu: () => v
             pave: (tool) => game.pave(tool),
             route: (start) => game.route(start),
             serve: (start) => game.serve(start),
+            freight: (pick) => {
+              page = 'root'
+              game.freight(pick)
+            },
             carry: (pick) => game.carry(pick),
             patrol: (start) => game.patrol(start),
             aim: (silo) => game.aim(silo),
@@ -393,15 +397,14 @@ export function createHud(actions: () => HudActions, gui: Gui, openMenu: () => v
 
       // Снизу вверх: нижняя панель и то, что над ней, уведомления, сообщения, полоса, подсказки и окна.
       const draft = {
-        deal: dealing && { ...dealing, buying: page === 'buy' },
+        deal: dealing,
         ferry,
         setAmount: (amount: number) => {
           if (deal) deal = { ...deal, amount }
         },
         confirm: () => {
-          if (!trade || !dealing || dealing.amount < 1) return
-          game.send({ type: page === 'buy' ? 'buy' : 'sell', port: trade.port, resource: dealing.resource, amount: dealing.amount })
-          deal = null
+          const submit = slots[TRADE]
+          if (dealing && submit && !submit.disabled) submit.run()
         },
       }
       const mode = state.editor ? null : state.mode
@@ -443,7 +446,7 @@ export function createHud(actions: () => HudActions, gui: Gui, openMenu: () => v
       chat.draw(ui, state, GUTTER, layout.portrait ? frame.bottom + GUTTER : GUTTER, touch, chatWidth)
       topBar(ui, state, techOpen, toggleTech, touch, openMenu)
       const slot = detail && slots[detail.index]
-      if (detail && slot && !mode) commandDetails(ui, slot, detail.index, state.stock?.items ?? [], touch, () => { detail = null })
+      if (detail && slot && !mode) commandDetails(ui, slot, detail.index, state, touch, () => { detail = null })
       hoverTips(ui, state, touch)
       if (roster && state.players.length) rosterWindow(ui, state, top, game)
       if (state.truckMenu && state.haul) truckWindow(ui, state, game)

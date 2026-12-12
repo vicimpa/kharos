@@ -1,7 +1,7 @@
 export const round = (value: number, digits = 2) => Number(value.toFixed(digits))
 export const pad = (value: string | number, width: number) => String(value).padStart(width)
 /** Время в секундах как «м:сс». */
-export const clock = (time: number) => `${Math.floor(time / 60)}:${pad(Math.floor(time % 60), 2)}`
+export const clock = (time: number) => `${Math.floor(time / 60)}:${String(Math.floor(time % 60)).padStart(2, '0')}`
 
 /** Печатает таблицу: первый столбец шире остальных. */
 export function printTable(head: (string | number)[], rows: (string | number)[][], first = 14, rest = 9) {

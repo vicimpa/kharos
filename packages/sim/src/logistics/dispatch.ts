@@ -1,9 +1,10 @@
 import type { Entity } from '@kharos/engine/ecs'
-import { buildingSpec, isReady, isStore } from '../base/buildings'
-import { addCargo, availableIn, emptyFlows, flowsOf, spaceFor, type Flows } from './flows'
-import { barred, cargoIn, minimumLoad, indexRequests, isOutlet, offerIndex, offersOf, outletCargo, type Request, type RequestIndex } from './requests'
+import { UNDERGROUND_REACH, buildingSpec, isReady, isStore } from '../base/buildings'
+import { addCargo, emptyFlows, flowsOf, spaceFor, type Flows } from './flows'
+import { availableFor, cargoIn, minimumLoad, indexRequests, isOutlet, offerIndex, offersOf, outletCargo, type Request, type RequestIndex } from './requests'
 import { NONE } from '../common'
-import { Building, Converting, Drop, Hauler, Inventory, Off, Owner, Path, Position, Unit, Unreachable } from '../components'
+import { Landing, Airlift, Boarding, Building, Collection, SupplyLine, Converting, Drop, Hauler, Inventory, Off, Owner, Path, Position, Unit, Unreachable, Wanted } from '../components'
+import { lineBetween, ships } from './distribution'
 import { unreachable, walledIn } from './haulers'
 import { centerDistance, centerOf } from '../economy/inventory'
 import { isOre, type Good, type Ore } from '../economy/resources'
@@ -110,6 +111,7 @@ function idleFleets(sim: Sim, staggered: boolean) {
   const phase = sim.time.tick % DISPATCH_TICKS
   world.batch([Hauler, Owner, Unit], (truck, hauler, owner) => {
     if (staggered && (Math.max(0, owner.player - 1) * DISPATCH_STRIDE) % DISPATCH_TICKS !== phase) return
+    if (world.has(truck, Landing) || world.has(truck, Airlift) || world.has(truck, Boarding)) return
     if (hauler.route.length || hauler.order || hauler.mine !== NONE || hauler.pickup !== NONE || hauler.from !== NONE || hauler.to !== NONE) return
     const cargo = world.get(truck, Inventory)
     if ((cargo && loadOf(cargo) > 1e-9) || world.has(truck, Path) || world.has(truck, Converting)) return
@@ -124,7 +126,7 @@ function idleFleets(sim: Sim, staggered: boolean) {
     if (!fleet || !isReady(sim, owner.player, entity) || world.has(entity, Converting)) return
     const spec = buildingSpec(building.type)
     if (isOutlet(spec)) fleet.outlets.push(entity)
-    else if (spec.extract) fleet.mines.push(entity)
+    if (spec.extract || spec.requester) fleet.mines.push(entity)
   })
   return fleets
 }
@@ -188,12 +190,12 @@ function planRequests(sim: Sim, flows: Flows, sources: Sources) {
     const cache = serving ? assigned : ordinary
     const saved = cache.get(request)
     if (saved) return saved
-    const { to, resource, sale } = request
+    const { to, resource } = request
     const minimum = minimumLoad(request)
     const network = serving ? undefined : networkOf(sim, to)
     // Свободного груза в пределах диспетчеризации может только убавиться.
     const allowed = (source: Entity) =>
-      source !== to && !barred(sim, to, source) && availableIn(sim, flows, source, resource, sale) >= minimum
+      source !== to && availableFor(sim, flows, source, request) >= minimum
     const target = centerOf(sim, to)
     const legs = (offering: readonly Entity[]) => {
       const result: DeliveryLeg[] = []
@@ -214,39 +216,96 @@ function planRequests(sim: Sim, flows: Flows, sources: Sources) {
   }
 }
 
+/** При постоянном спросе на металл очередь кремния тоже должна двигаться. */
+function lastTrip(sim: Sim, from: Entity, resource: Good) {
+  return sim.world.get(from, Collection)?.lastTrip ?? sim.world.get(from, SupplyLine)?.lastTrip[resource] ?? -1
+}
+
+/** Пустую машину не держим у станции. После полуминуты ожидания вывозим и неполную партию. */
+function canTakeTrip(sim: Sim, truck: Entity, assigned: Entity | undefined, source: Entity, request: Request, room: number, available: number) {
+  if (assigned !== undefined && source !== assigned &&
+    (request.to !== assigned || sim.world.get(assigned, SupplyLine)?.to !== source)) return false
+  if (!request.intake) return assigned === undefined
+  const line = lineBetween(sim, source, request.to, request.resource)
+  if (!line) return assigned === undefined
+  if (line.trucks.length && !line.trucks.includes(truck)) return false
+  if (sim.world.get(truck, Unit)?.type !== 'heavyTruck') return true
+  const since = line.waiting[request.resource] ?? sim.time.tick
+  if ((sim.time.tick - since) * sim.time.step >= 30) return true
+  const cargo = sim.world.get(source, Inventory)!
+  return loadOf(cargo) >= cargo.capacity - 1e-6 || available >= Math.min(room, request.amount, line.target) * 2 / 3
+}
+
 /** Выбирает рейс в порядке приоритета заявки и длины обеих частей пути. */
-function requestedJob(sim: Sim, flows: Flows, plan: ReturnType<typeof planRequests>, requests: readonly Request[], truck: Entity, room: number, filter: readonly Good[], serving?: ReadonlySet<number>) {
+function requestedJob(sim: Sim, flows: Flows, plan: ReturnType<typeof planRequests>, requests: readonly Request[], truck: Entity, room: number, filter: readonly Good[], serving?: ReadonlySet<number>, assigned?: Entity) {
   let best: Job | undefined
+  let last: number | undefined
   const at = centerOf(sim, truck)
   for (const request of requests) {
     // Заявки идут по убыванию приоритета. Обе части пути могут только уменьшить оценку.
     const priority = request.priority * PRIORITY_WEIGHT
-    if (best && priority <= best.score) break
-    const { resource, to, sale } = request
+    if (best && priority < best.score) break
+    const { resource, to } = request
     const minimum = minimumLoad(request)
+    if (assigned !== undefined && to !== assigned && !request.intake?.sources.includes(assigned)) continue
     if (request.amount < minimum || (filter.length && !filter.includes(resource)) || (serving && !serving.has(to)) || unreachable(sim, to)) continue
     const { pipes, local, outer } = plan(request, serving !== undefined)
     if (!local.length && !outer.length) continue
-    // В своей сети заказчик получит груз по трубам. Назначенный игроком грузовик сам обслуживает цель.
-    if (pipes.length && pipes.some(source => availableIn(sim, flows, source, resource, sale) >= minimum)) continue
+    // Сначала оставляем местные заказы трубе. Дальние станции проверим после обычных рейсов.
+    if (pipes.length && pipes.some(source => availableFor(sim, flows, source, request) >= minimum)) continue
     // Место у получателя имеет смысл проверять лишь для рейса, который может стать лучшим.
     let wanted: number | undefined
     for (const candidates of [local, outer]) {
       let found = false
       for (const leg of candidates) {
         // Наличие местного груза исключает внешних поставщиков, даже если рейс уступает лучшему.
-        if (candidates === outer && best && priority - leg.distance <= best.score) continue
-        const available = availableIn(sim, flows, leg.source, resource, sale)
-        if (available < minimum) continue
+        if (!request.intake && candidates === outer && best && priority - leg.distance <= best.score) continue
+        const available = availableFor(sim, flows, leg.source, request)
+        if (available < minimum || !canTakeTrip(sim, truck, assigned, leg.source, request, room, available)) continue
         found = true
         const score = priority - Math.hypot(at.x - leg.at.x, at.y - leg.at.y) - leg.distance
-        if (best && score <= best.score) continue
+        // В пределах одного пункта сравниваем давность последнего вывоза, затем длину пути.
+        const trip = request.intake ? lastTrip(sim, leg.source, resource) : undefined
+        if (best && (best.to === to && last !== undefined && trip !== undefined && trip !== last
+          ? trip > last : score <= best.score)) continue
         wanted ??= Math.min(request.amount, room, spaceFor(sim, truck, to, resource, flows))
         if (wanted < minimum) break
+        last = trip
         best = { from: leg.source, to, resource, amount: Math.min(wanted, available), score }
       }
       if (found) break
     }
+  }
+  return best
+}
+
+/**
+ * Свободная машина в пределах одного пролёта колодцев помогает на линии длиной от двух пролётов.
+ * Из двух полных кузовов один оставляем трубе, чтобы станция не ждала последнюю мелочь с машиной.
+ */
+function assistStation(sim: Sim, flows: Flows, plan: ReturnType<typeof planRequests>, stations: Request[], truck: Entity, room: number, filter: readonly Good[]) {
+  let best: Job | undefined
+  for (const request of stations) {
+    const { to, resource } = request
+    if (request.amount < 2 * room || (filter.length && !filter.includes(resource)) || unreachable(sim, to)) continue
+    const { pipes } = plan(request, false)
+    if (!pipes.length || spaceFor(sim, truck, to, resource, flows) < room) continue
+    let nearest: Entity | undefined
+    let distance = Infinity
+    for (const source of pipes) {
+      if (availableFor(sim, flows, source, request) < minimumLoad(request)) continue
+      const length = centerDistance(sim, source, to)
+      if (length < distance) {
+        nearest = source
+        distance = length
+      }
+    }
+    if (nearest === undefined || distance < 2 * UNDERGROUND_REACH || unreachable(sim, nearest)) continue
+    const available = availableFor(sim, flows, nearest, request)
+    if (available < 2 * room || !canTakeTrip(sim, truck, undefined, nearest, request, room, available)) continue
+    const pickup = centerDistance(sim, truck, nearest)
+    if (pickup > UNDERGROUND_REACH || (best && best.score >= -pickup - distance)) continue
+    best = { from: nearest, to, resource, amount: room, score: -pickup - distance }
   }
   return best
 }
@@ -292,6 +351,25 @@ export function dispatch(sim: Sim, requests?: () => RequestIndex) {
     for (const [entity, mark] of world.query(Unreachable)) if (mark.until <= sim.time.tick) expired.push(entity)
     for (const entity of expired) world.remove(entity, Unreachable)
   }
+  const assigned = new Map<Entity, Entity>()
+  for (const [source, line, inventory, owner] of world.query(SupplyLine, Inventory, Owner)) {
+    if (!isReady(sim, owner.player, source) || !isReady(sim, owner.player, line.to as Entity)) continue
+    for (const id of line.trucks) {
+      const truck = id as Entity
+      const job = world.get(truck, Hauler)
+      // Погибшую машину или переведённую на другую постоянную работу заменяет свободный парк.
+      if (!job || world.get(truck, Owner)?.player !== owner.player || job.mine !== NONE || job.serve.length || job.route.length) continue
+      assigned.set(truck, source)
+    }
+    if (line.trucks.some(id => assigned.get(id as Entity) !== source)) {
+      line.trucks = line.trucks.filter(id => assigned.get(id as Entity) === source)
+    }
+    for (const resource of Object.keys(inventory.items) as Good[]) {
+      if (!ships(line.resource, resource)) continue
+      if ((inventory.items[resource] ?? 0) <= line.keep) delete line.waiting[resource]
+      else line.waiting[resource] ??= sim.time.tick
+    }
+  }
   const fleets = idleFleets(sim, staggered)
   if (!fleets.size) return
   const flows = flowsOf(sim)
@@ -305,7 +383,13 @@ export function dispatch(sim: Sim, requests?: () => RequestIndex) {
     const sources = dispatchSources(sim, player, fleet, bound)
     const requests = requestsFor(player, flows)
     const plan = planRequests(sim, flows, sources)
+    // На постоянных линиях сначала даём свободным большим машинам шанс взять полную партию.
+    if (requests.some(request => request.intake?.sources.some(source => world.has(source, SupplyLine)))) {
+      const rank = (truck: Entity) => assigned.has(truck) ? 0 : world.get(truck, Unit)?.type === 'heavyTruck' ? 1 : 2
+      fleet.trucks.sort((a, b) => rank(a) - rank(b))
+    }
     let needs: Request[] | undefined
+    let stations: Request[] | undefined
     const distant: Entity[] = []
     const assign = (truck: Entity, retry: boolean) => {
       const room = world.get(truck, Inventory)?.capacity ?? 0
@@ -315,8 +399,15 @@ export function dispatch(sim: Sim, requests?: () => RequestIndex) {
       // Цель освобождает грузовик после получения всего заказа. Обещанного в рейсах пока недостаточно.
       if (hauler.supply !== NONE && !(needs ??= requestsFor(player, emptyFlows())).some((request) => request.to === hauler.supply)) hauler.supply = NONE
       const serving = hauler.supply !== NONE ? new Set([hauler.supply]) : hauler.serve.length ? new Set(hauler.serve) : undefined
-      let job = requestedJob(sim, flows, plan, requests, truck, room, hauler.filter, serving)
+      const line = serving ? undefined : assigned.get(truck)
+      if (line === undefined && !serving && world.get(truck, Unit)?.type === 'airTransport') return
+      let job = requestedJob(sim, flows, plan, requests, truck, room, hauler.filter, serving, line)
+      if (!job && line !== undefined) return
       if (!job && !serving) job = outletJob(sim, flows, sources, truck, room, hauler.filter)
+      if (!job && !serving && requests.length) {
+        stations ??= requests.filter(request => world.has(request.to, Wanted))
+        if (stations.length) job = assistStation(sim, flows, plan, stations, truck, room, hauler.filter)
+      }
       if (!job) return
       const { from, to, resource, amount } = job
       // Дальний порожний пробег оставляем на конец этого прохода. Местные машины успеют забрать
@@ -329,6 +420,13 @@ export function dispatch(sim: Sim, requests?: () => RequestIndex) {
           return
         }
       }
+      const supply = lineBetween(sim, from, to, resource)
+      if (supply) {
+        delete supply.waiting[resource]
+        supply.lastTrip[resource] = sim.time.tick
+      }
+      const collection = world.get(from, Collection)
+      if (collection) collection.lastTrip = sim.time.tick
       hauler.from = from
       hauler.to = to
       hauler.resource = resource

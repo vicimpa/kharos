@@ -9,7 +9,7 @@ export function haulerCommands(slots: Slots, haul: NonNullable<HudState['haul']>
     // Верхний ряд — режим работы: грузовик работает в одном, он и подсвечен. «Сам» снимает остальные.
     slots[0] = {
       label: t('grid.truckAuto'),
-      active: job.kind === 'auto',
+      active: job.kind === 'auto' && !haul.paused,
       title: t('grid.truckAutoTip'),
       run: () => send({ type: 'serve', units, buildings: [] }),
     }
@@ -90,6 +90,7 @@ export function requestCommands(slots: Slots, request: NonNullable<HudState['req
   } else if (page === 'request' && !deal) {
     // Сначала — какой груз: ячейка на каждый, с заказанным количеством. Количество — на следующем шаге.
     WARES.forEach((ware, i) => {
+      if (request.goods && !request.goods.includes(ware)) return
       const amount = wanted[ware] ?? 0
       slots[i] = {
         label: amount ? `${t(`goods.${ware}`)} ×${amount}` : t(`goods.${ware}`),

@@ -4,6 +4,8 @@
  * Разделы:
  *   table   — боевые числа юнитов: цена, прочность, дальность и урон по классам брони;
  *   duel    — парные бои отрядов равной цены;
+ *   delivery — доставка на станцию по трубе, машинами и вместе;
+ *   expansion — две базы на одном запасе руды, смена адреса сбора и простой производства;
  *   economy — рудник, производство и разгон настоящими командами;
  *   siege   — штурм узла обороны с ремонтом и без;
  *   raid    — набег на экономику противника;
@@ -18,6 +20,8 @@
  *        bun run balance economy    — только один раздел.
  */
 import { printDuels, printStats, runCombat } from './balance/combat'
+import { runExpansion } from './balance/expansion'
+import { runDelivery } from './balance/delivery'
 import { runEconomy } from './balance/economy'
 import { runSiege } from './balance/siege'
 import { runRaids } from './balance/raid'
@@ -30,6 +34,8 @@ const modes: Record<string, () => void> = {
   duel: printDuels,
   combat: runCombat,
   economy: runEconomy,
+  delivery: runDelivery,
+  expansion: runExpansion,
   siege: runSiege,
   raid: runRaids,
   research: runResearch,
@@ -43,6 +49,8 @@ const modes: Record<string, () => void> = {
   all: () => {
     runCombat()
     runEconomy()
+    runDelivery()
+    runExpansion()
     runSiege()
     runRaids()
     runResearch()

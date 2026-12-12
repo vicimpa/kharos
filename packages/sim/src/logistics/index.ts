@@ -1,3 +1,5 @@
+export { canLinkSupply, collectionStatus, lineStatus, stationGoods } from './distribution'
+export { airCargoAt, airliftPlan } from './airlift'
 export { isCarrySource, isCarryTarget } from './carrying'
 export {
   AMMO_REORDER, flowsOf, incomingTo, materialsFor, missingFor, refineryFor, requestsOf, spaceFor, spareOf,

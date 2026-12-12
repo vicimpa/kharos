@@ -76,12 +76,14 @@ export interface BuildingSpec<RequiredBuilding extends string = BuildingType> {
    */
   rearms?: boolean
   /**
-   * Станция запроса: держит у себя то, что заказал игрок (Wanted), — грузовики и трубы довозят недостающее, лишнее
-   * увозят в хранилища. Отдаёт запас нуждам своей сети, как хранилище, но не другим станциям. См. logistics/dispatch.ts.
+   * Станция запроса держит запас для потребителей. Другим станциям и складам отдаёт только излишек
+   * сверх заказа игрока (Wanted). См. logistics/requests.ts.
    */
   requester?: boolean
   /** Через это здание продают ресурсы: грузовики свозят их сюда из хранилищ его зоны, см. trade.ts. */
   trades?: boolean
+  /** Открывает автопродажу космопортам своей энергосети. */
+  exchange?: boolean
   /** Каких юнитов здание производит, когда достроено. Потребитель энергии при её нехватке производит медленнее. */
   produces?: readonly UnitType[]
   /** Доход в кредитах в секунду. У потребителя энергии он падает вместе с её нехваткой. */
@@ -148,8 +150,8 @@ export interface BuildingSpec<RequiredBuilding extends string = BuildingType> {
    */
   requires?: readonly RequiredBuilding[]
   /**
-   * Исследование (Topic), которое открывает здание вдобавок к requires: без него строители его не ставят. Переработку
-   * открывает исследование её руды, цех — его изделия, армию — свои темы; шахту, космопорт и накопитель — открытия.
+   * Исследование (Topic), которое открывает здание вдобавок к requires. Исследование переработки открывает
+   * и завод, и хранилище ресурса. Хранилище изделия требует готового цеха.
    * Трубы и колодцы строители в меню не берут, их тянут: темы проверяет протяжка, см. pipeStroke.
    */
   research?: Topic
@@ -310,7 +312,7 @@ const definitions = {
     cost: 450,
     power: -5,
     materials: { blocks: 10 },
-    produces: ['buggy', 'flak', 'lancer', 'supplier', 'tank', 'artillery', 'tesla', 'carrier', 'mcv'],
+    produces: ['buggy', 'flak', 'lancer', 'supplier', 'tank', 'artillery', 'tesla', 'carrier', 'mcv', 'heavyTruck'],
     requires: ['radar'],
     research: 'vehicles',
     menu: 30,
@@ -359,7 +361,7 @@ const definitions = {
     cost: 500,
     power: -4,
     materials: { metal: 15, blocks: 5 },
-    produces: ['airTruck', 'drone', 'gunship', 'bomber'],
+    produces: ['airTruck', 'drone', 'gunship', 'bomber', 'airTransport'],
     rearms: true,
     requires: ['radar'],
     research: 'aviation',
@@ -490,7 +492,7 @@ const definitions = {
     height: 2,
     cost: 150,
     ...warehouse('metal', 400),
-    requires: ['smelter'],
+    research: 'metalOre',
     menu: 14,
   },
   siliconStore: {
@@ -498,7 +500,7 @@ const definitions = {
     height: 2,
     cost: 150,
     ...warehouse('silicon', 300),
-    requires: ['siliconWorks'],
+    research: 'siliconOre',
     menu: 15,
   },
   fuelTank: {
@@ -506,7 +508,7 @@ const definitions = {
     height: 2,
     cost: 200,
     ...warehouse('fuel', 300),
-    requires: ['distillery'],
+    research: 'fuelOre',
     menu: 16,
   },
   khariteVault: {
@@ -514,7 +516,7 @@ const definitions = {
     height: 1,
     cost: 250,
     ...warehouse('kharite', 60),
-    requires: ['enricher'],
+    research: 'khariteOre',
     menu: 17,
   },
   lithiumStore: {
@@ -522,7 +524,7 @@ const definitions = {
     height: 1,
     cost: 200,
     ...warehouse('lithium', 120),
-    requires: ['evaporator'],
+    research: 'lithiumOre',
     menu: 18,
   },
   uraniumCask: {
@@ -530,7 +532,7 @@ const definitions = {
     height: 1,
     cost: 300,
     ...warehouse('uranium', 60),
-    requires: ['uraniumMill'],
+    research: 'uraniumOre',
     menu: 19,
   },
   blockYard: {
@@ -570,10 +572,11 @@ const definitions = {
     width: 2,
     height: 2,
     cost: 250,
-    materials: { blocks: 4 },
+    materials: { metal: 10 },
     inventory: 100,
     requester: true,
-    requires: ['blockPlant'],
+    requires: ['smelter'],
+    research: 'metalOre',
     menu: 24,
   },
   spaceport: {
@@ -600,6 +603,18 @@ const definitions = {
     requires: ['generator'],
     research: 'trade',
     menu: 28,
+  },
+  exchange: {
+    about: 'Одна биржа ведёт автопродажу во всех космопортах своей энергосети. Каждый порт хранит свой порог.',
+    width: 2,
+    height: 2,
+    cost: 150,
+    materials: { metal: 10, parts: 4 },
+    power: -2,
+    exchange: true,
+    requires: ['spaceport'],
+    research: 'exchange',
+    menu: 45,
   },
   wall: {
     about: 'Дешёвая стена не расширяет зону: иначе цепочкой стен можно было бы бесплатно протянуть контроль через карту.',

@@ -26,6 +26,28 @@ export const spaceport: BuildingDrawing = {
   },
 }
 
+/** Биржа: табло с золотыми столбцами и огни связи с портами на крыше. */
+export const exchange: BuildingDrawing = {
+  draw(g, t, light) {
+    slab(g, 0, 5, 32, 27, 4, IRON)
+    slab(g, 2, 1, 28, 26, 5, STEEL)
+    g.rect(4, 4, 24, 16, INK)
+    g.rect(5, 5, 22, 14, STEEL[0])
+    for (let y = 8; y <= 16; y += 4) g.rect(5, y, 22, 1, STEEL[1])
+    for (const [i, height] of [4, 8, 6, 9, 12].entries()) {
+      const x = 7 + i * 4
+      g.rect(x, 18 - height, 3, height, GOLD[0])
+      g.rect(x, 18 - height, 2, height, GOLD[1])
+      g.rect(x, 18 - height, 3, 1, GOLD[2])
+    }
+    for (let i = 0; i < 6; i++) bulb(g, light, 5 + i * 4, 22, chase(t, i / 6))
+    g.rect(11, 25, 10, 6, INK)
+    g.rect(12, 26, 8, 4, STEEL[2])
+    g.rect(12, 26, 8, 1, GOLD[0])
+    g.rect(15, 27, 2, 3, STEEL[0])
+  },
+}
+
 /**
  * Хранилища у каждого ресурса свои, и, как у переработки, силуэт говорит, что в них лежит: штабеля слитков,
  * герметичные боксы, круглые баки, бронированный сейф, поддоны блоков, бункер боеприпасов и шкаф компонентов. Цвет груза — его цвет на складе.

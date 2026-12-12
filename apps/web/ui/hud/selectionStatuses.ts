@@ -11,7 +11,7 @@ const percent = (value: number) => `${Math.round(value * 100)}%`
 
 /** Что набирается в панели: сделка космопорта и подарок союзнику (их держит view.ts). */
 export interface BarDraft {
-  deal: (NonNullable<ReturnType<typeof dealOf>> & { buying: boolean }) | null
+  deal: ReturnType<typeof dealOf>
   ferry: FerryDraft | null
   setAmount(amount: number): void
   confirm(): void
@@ -77,7 +77,15 @@ function armyCondition(state: HudState, { hint }: Rows) {
   if (health < 1) hint(t('hud.armyHealth', { percent: percent(health) }))
   if (ammo !== null && ammo < 1) hint(t('hud.armyAmmo', { percent: percent(ammo) }))
   if (empty > 0) hint(t('hud.armyEmpty', { count: empty }), COLORS.warn)
-  if (armed > 0 && !state.construction) hint(t('hud.armed'))
+  const { landing } = state
+  if (landing && (landing.grounded.length || landing.rising)) {
+    const phases = ['approach', 'descending', 'landed', 'rising'] as const
+    const labels = phases.filter(phase => landing[phase]).map(phase => {
+      const label = t(`landing.${phase}`)
+      return landing[phase] > 1 ? `${label} ×${landing[phase]}` : label
+    })
+    hint(labels.join(' · '))
+  } else if (armed > 0 && !state.construction) hint(t('hud.armed'))
 }
 
 function storage(state: HudState, { good, hint }: Rows) {
@@ -95,7 +103,11 @@ function storage(state: HudState, { good, hint }: Rows) {
   }
   if (request) {
     const wanted = WARES.filter(ware => request.wanted[ware]).flatMap(ware => good(ware, request.have[ware] ?? 0, request.wanted[ware]))
-    hint([`${t('hud.request')}: `, ...wanted, Object.keys(request.wanted).length === 0 ? t('hud.requestNone') : ''])
+    const station = state.freight?.station
+    if (wanted.length || (!station?.line && !station?.mines.length)) {
+      hint([`${t('hud.request')}: `, ...wanted, wanted.length ? '' : t('hud.requestNone')])
+    }
+    if (request.incoming.length) hint([`${t('hud.requestIncoming')}: `, ...request.incoming.flatMap(({ resource, amount }) => good(resource, amount))])
   }
   if (refinery) {
     const product = resourceOf(refinery.ore)
@@ -103,6 +115,36 @@ function storage(state: HudState, { good, hint }: Rows) {
       ore: good(refinery.ore), oreName: t(`goods.${refinery.ore}`),
       product: good(product), productName: t(`goods.${product}`), intake: refinery.intake,
     }).flat())
+  }
+}
+
+function freightStatus(state: HudState, { hint }: Rows) {
+  if (!state.freight) return
+  const { station, collection, assignment, plane } = state.freight
+  const line = station?.line
+  const status = line?.status ?? collection?.status ?? assignment?.status
+  if (assignment) {
+    const resource = assignment.resource ? t(`goods.${assignment.resource}`) : t('freight.allOre')
+    hint(`${resource} · ${assignment.source} → ${assignment.address ?? '—'}`)
+  }
+  if (collection?.count) hint(`${t('freight.gather')} ×${collection.count}${collection.address ? ' → ' + collection.address : ''}`)
+  if (station?.mines.length) hint(`${t('buildings.mine')} ×${station.mines.length} → ${t('freight.gather')}`)
+  if (line) {
+    const resource = line.resource ? t(`goods.${line.resource}`) : t('freight.allOre')
+    hint(`${resource} → ${line.address ?? '—'} · ${line.trucks.length ? t('freight.assignLine') + ' ×' + line.trucks.length : t('grid.truckAuto')}`)
+    hint(t('freight.levels', { keep: line.keep, target: line.target }))
+  }
+  if (status) hint(t(`freight.status.${status}`), status === 'lost' || status === 'blocked' || status === 'full' ? COLORS.warn : COLORS.soft)
+  if (plane) {
+    const flight = plane.flight
+    if (flight) {
+      hint(`${t(flight.repeat ? 'freight.shuttle' : 'freight.flight')} → ${flight.destination}`)
+      hint(t('freight.manifest', { aboard: flight.aboard, waiting: flight.waiting }))
+      const phase = flight.phase === 'return' && !flight.waiting ? 'collect' : flight.phase
+      hint(t(`freight.phase.${phase}`), phase === 'blocked' ? COLORS.warn : COLORS.soft)
+    } else {
+      hint(t('freight.plan', { units: plane.units.length, trips: plane.trips, cargo: plane.cargo }))
+    }
   }
 }
 
@@ -146,7 +188,12 @@ function cargo(state: HudState, { good, hint }: Rows) {
     const goods = items.length ? items.flatMap(({ resource, amount }) => good(resource, amount)) : [t('common.empty')]
     hint([...rich<Run[]>('hud.cargo', { items: goods, capacity }).flat(), ...activity])
   }
-  if (state.cargo) cargoLine(state.cargo, state.haul ? ` ${jobText(state.haul.job)}` : '')
+  if (state.cargo) {
+    const plane = state.freight?.plane
+    const job = state.haul?.job
+    const describe = job && !state.haul?.paused && !plane?.flight && (!(plane || state.freight?.assignment) || job.kind !== 'auto')
+    if (!plane?.flight || state.cargo.items.length) cargoLine(state.cargo, describe ? ` ${jobText(job)}` : '')
+  }
   if (state.carry) {
     const { going, toSite, toStore } = state.carry
     const activity = going > 0 ? 'hud.fetchGoing' : toSite > 0 ? 'hud.fetchToSite' : toStore > 0 ? 'hud.fetchToStore' : 'hud.fetchHolds'
@@ -165,18 +212,26 @@ function tradeLabel({ resource, wanted, delivered, price, buy, flight }: NonNull
 
 function dealInput(deal: NonNullable<BarDraft['deal']>, draft: BarDraft, { ui, good, hint }: Rows) {
   ui.box({ direction: 'row', align: 'center', gap: 6 }, () => {
-    ui.flow([`${t(deal.buying ? 'grid.buy' : 'grid.sell')}: `, ...good(deal.resource, deal.amount)], { width: 200, color: COLORS.soft })
+    ui.flow([`${t(`grid.${deal.page}`)}: `, ...good(deal.resource, deal.amount)], { width: 200, color: COLORS.soft })
     const field = ui.input('deal', String(deal.amount), { width: 72, digits: true, maxLength: 6 })
     const amount = Math.max(0, Math.min(deal.max, Math.floor(Number(field.value)) || 0))
     if (amount !== deal.amount) draft.setAmount(amount)
     if (field.keys.includes('Enter')) draft.confirm()
   })
+  if (deal.page === 'autoSale') return hint(t('grid.autoSaleTip'))
   const total = deal.amount * deal.price
-  hint(deal.buying ? t('hud.dealBuy', { total, room: deal.room - deal.amount }) : t('hud.dealSell', { total, left: deal.max - deal.amount }))
+  hint(deal.page === 'buy' ? t('hud.dealBuy', { total, room: deal.room - deal.amount }) : t('hud.dealSell', { total, left: deal.max - deal.amount }))
 }
 
 function spaceport({ trade, players }: HudState, draft: BarDraft, rows: Rows) {
   const { hint, progressBar } = rows
+  if (draft.deal?.page === 'autoSale') return dealInput(draft.deal, draft, rows)
+  if (trade?.autoSale?.rule) {
+    const { resource, keep } = trade.autoSale.rule
+    const paused = trade.autoSale.lack || trade.off
+    hint(t(paused ? 'hud.autoSalePaused' : 'hud.autoSale', { name: t(`goods.${resource}`), amount: keep }), paused ? COLORS.warn : COLORS.soft)
+    if (trade.autoSale.lack) hint(t(`grid.${trade.autoSale.lack}`), COLORS.warn)
+  }
   if (trade?.order) {
     const { order } = trade
     progressBar(order.flight ?? order.delivered / order.wanted, tradeLabel(order))
@@ -186,13 +241,17 @@ function spaceport({ trade, players }: HudState, draft: BarDraft, rows: Rows) {
     progressBar(flight, t('hud.ferrying', { name, percent: percent(flight) }))
   } else if (trade && draft.deal) {
     dealInput(draft.deal, draft, rows)
-  } else if (trade) {
+  } else if (trade && !trade.autoSale?.rule) {
     hint(t(trade.offers.length ? 'hud.sellHint' : 'hud.nothingToSell') + t('hud.buyHint'))
   }
   if (draft.ferry) hint(t('hud.ferryDraft', { name: draft.ferry.name, list: listOfDraft(draft.ferry) || t('common.empty') }))
 }
 
 function infrastructure(state: HudState, { good, hint, progressBar }: Rows) {
+  if (state.exchange) {
+    hint(t('hud.exchangePorts', state.exchange), state.exchange.ports ? COLORS.soft : COLORS.warn)
+    hint(t('buildingInfo.exchange'))
+  }
   const { deposit } = state
   if (deposit) {
     hint(rich<Run[]>('hud.depositLeft', { icon: good(deposit.kind), name: t(`goods.${deposit.kind}`), left: deposit.left > 0 ? t('hud.left', { amount: deposit.left }) : t('hud.depositDepleted') }).flat())
@@ -274,6 +333,7 @@ export function selectionStatuses(ui: Ui, state: HudState, width: number, draft:
   readiness(state, rows)
   armyCondition(state, rows)
   storage(state, rows)
+  freightStatus(state, rows)
   ammunition(state, rows)
   factory(state, rows)
   cargo(state, rows)

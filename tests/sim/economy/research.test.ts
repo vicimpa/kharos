@@ -78,7 +78,7 @@ test('чем глубже тема, тем она дороже и дольше',
   }
 })
 
-test('плавильню открывает исследование руды металла: лаборатория берёт руду из шахты своей сети и кредиты по ходу работы', () => {
+test('плавка открывает плавильню и склад металла после завершения работы лаборатории', () => {
   const sim = createSim(options)
   let found: { mine: Entity; lab: Entity } | undefined
   for (let cellY = -6; cellY < 6 && !found; cellY++) {
@@ -105,6 +105,7 @@ test('плавильню открывает исследование руды м
   expect(hasResearch(sim, 1, 'metalFound')).toBe(true)
   plan(sim, 'metalOre')
   expect(planOf(sim, 1)).toEqual(['metalOre'])
+  expect(isUnlocked(sim, 1, 'metalYard')).toBe(false)
   // Шахта ещё не накопала руды: лаборатория стоит и ничего не тратит.
   const ore = sim.world.get(mine, Inventory)!
   ore.items.metalOre = 0
@@ -123,6 +124,7 @@ test('плавильню открывает исследование руды м
   expect(start - creditsOf(sim, 1)).toBeGreaterThanOrEqual(cost - 1)
   expect(start - creditsOf(sim, 1)).toBeLessThanOrEqual(cost + 1)
   expect(isUnlocked(sim, 1, 'smelter')).toBe(true)
+  expect(isUnlocked(sim, 1, 'metalYard')).toBe(true)
   expect(planOf(sim, 1)).toEqual([])
   sim.advance(TICK)
   expect(sim.world.get(lab, Research)!.lack).toBe('idle')

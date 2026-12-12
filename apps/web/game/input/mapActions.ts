@@ -6,6 +6,7 @@ import type { Point } from '../camera/view'
 import { unitUnder } from './orders'
 import { sendCommand, type Scene } from '../scene'
 import type { createSelectionControls, Modifiers } from './selection'
+import { addFreightTargets, pickingGroup } from './freight'
 import { chooseTarget, selectedTrucks, storeAt } from './targeting'
 
 /** Действия над точкой карты общие для мыши, жестов и кнопок HUD. Координаты заданы в тайлах. */
@@ -40,7 +41,7 @@ export function createMapActions(scene: Scene, selection: ReturnType<typeof crea
   }
 
   /** При наборе патруля и наводке удара протяжка мышью переключает игрока на выделение. */
-  const canBoxSelect = () => !scene.targeting || scene.targeting.type === 'patrol' || scene.targeting.type === 'aim'
+  const canBoxSelect = () => pickingGroup(scene.targeting) || !scene.targeting || scene.targeting.type === 'patrol' || scene.targeting.type === 'aim'
   const touchPlacement = () => !scene.edit && (scene.targeting?.type === 'place' || scene.targeting?.type === 'deploy')
 
   const primary = (point: Point, modifiers: Modifiers, dragged = false) => {
@@ -49,6 +50,10 @@ export function createMapActions(scene: Scene, selection: ReturnType<typeof crea
     scene.selectionBox = null
     if (dragged && scene.targeting?.type !== 'pave') {
       if (!canBoxSelect()) return
+      if (scene.targeting?.type === 'freight' && 'picked' in scene.targeting.pick) {
+        if (box) addFreightTargets(scene, scene.targeting.pick, box.hits)
+        return
+      }
       scene.targeting = null
       if (box) return selection.select(box.hits, modifiers.shiftKey)
     }

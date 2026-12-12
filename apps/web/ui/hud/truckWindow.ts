@@ -15,7 +15,8 @@ export function createTruckWindow() {
     const units = state.haul!.units
     if (pickedCargo && pickedCargo.building !== menu.building) pickedCargo = null
     const chosen = pickedCargo
-    const available = chosen ? (menu.take.find(({ resource }) => resource === chosen.resource)?.amount ?? 0) : 0
+    const item = menu.take.find(({ resource }) => resource === chosen?.resource)
+    const available = item?.amount ?? 0
     const amount = chosen ? Math.max(1, Math.min(available, chosen.amount)) : 0
     const name = menu.type ? t(`buildings.${menu.type}`) : ''
     const close = () => game.truckMenu(null)
@@ -36,7 +37,7 @@ export function createTruckWindow() {
         }
       })
     }
-    ui.box({ id: 'truck', anchor: { centerX: 0, centerY: 0 }, width, maxHeight: ui.height - 24, skin: 'panel', padding: [16, 18], direction: 'column', gap: 10, align: 'stretch' }, () => {
+    ui.box({ id: 'truck', anchor: { centerX: 0, centerY: 0 }, width, maxHeight: ui.height - 24, scroll: true, skin: 'panel', padding: [16, 18], direction: 'column', gap: 10, align: 'stretch' }, () => {
       ui.box({ direction: 'row', align: 'center', gap: 8 }, () => {
         ui.box({ grow: 1 }, () => ui.text(t('truck.title', { name }), { color: COLORS.bright, wrap: width - 90 }))
         if (ui.button('truck:close', { height: 36, padding: [0, 10] }, () => ui.text('✕', SHADOW))) close()
@@ -47,6 +48,13 @@ export function createTruckWindow() {
           ui.text(t('truck.take'), { color: COLORS.soft })
           goods(menu.take, 'truck:take', (resource, have) => (pickedCargo = { building: menu.building, resource, amount: have }), chosen?.resource)
           if (chosen && available >= 1) {
+            const plane = state.freight?.plane
+            if (plane && !plane.flight && item?.air) {
+              const load = Math.min(amount, item.air)
+              if (ui.button('truck:flight', { height: 36, skin: 'button-primary' }, () => ui.text(t('freight.flyTo') + ' ×' + load, SHADOW))) {
+                game.freight({ kind: 'flyTo', plane: plane.plane, units: plane.units, cargo: { from: menu.building, resource: chosen.resource, amount: load } })
+              }
+            }
             ui.box({ direction: 'row', align: 'center', gap: 4 }, () => {
               if (ui.button('truck:less', { height: 36, padding: [0, 10], disabled: amount <= 1 }, () => ui.text(`−${CARRY_STEP}`, SHADOW))) pickedCargo = { ...chosen, amount: Math.max(1, amount - CARRY_STEP) }
               ui.box({ minWidth: 56, direction: 'row', justify: 'center' }, () => res(ui, chosen.resource, { amount }))

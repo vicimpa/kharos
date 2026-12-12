@@ -1,7 +1,7 @@
 import type { Entity } from '@kharos/engine/ecs'
 import { allied } from './allies'
 import { isOwn } from '../common'
-import { Attached, Doomed, Hauler, Owner, Unit } from '../components'
+import { Airlift, Attached, Doomed, Hauler, Owner, Unit } from '../components'
 import { carriedBy } from '../logistics/haulers'
 import { clearOrders } from '../orders/queue'
 import type { GameView, Sim } from '../state'
@@ -19,7 +19,7 @@ import { stopUnit } from '../orders/assignments'
 /** Кого из названных юнитов можно отдать: свои, живые и не турели на носителе. */
 export const giftable = (sim: GameView, player: number, units: readonly Entity[]) =>
   [...new Set(units)].filter(
-    (entity) => sim.world.has(entity, Unit) && isOwn(sim, player, entity) && !sim.world.has(entity, Attached) && !sim.world.has(entity, Doomed),
+    (entity) => sim.world.has(entity, Unit) && isOwn(sim, player, entity) && !sim.world.has(entity, Airlift) && !sim.world.has(entity, Attached) && !sim.world.has(entity, Doomed),
   )
 
 /** Отдаёт юнитов союзнику. Возвращает, сколько перешло; ноль — отдавать было нечего или он не союзник. */

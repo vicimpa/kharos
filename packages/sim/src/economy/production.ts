@@ -2,7 +2,7 @@ import type { Entity, Time } from '@kharos/engine/ecs'
 import { tileKey } from '@kharos/engine/terrain'
 import { buildingSpec, missingBuildings, type BuildingType } from '../base/buildings'
 import { isOwn, ownerOf } from '../common'
-import { Building, Converting, Doomed, Inventory, Off, Owner, Position, Producer, Site, Unit } from '../components'
+import { Building, Converting, Doomed, Inventory, Off, Owner, Passenger, Position, Producer, Site, Unit } from '../components'
 import { addCredits, pay, reward } from './credits'
 import { powerSupply } from './income'
 import { unloadCargo } from '../logistics/drops'
@@ -49,6 +49,7 @@ export const QUEUE_LIMIT = 5
 /** Сколько места в лимите армии занято у игрока: его юниты и заказы во всех его очередях, см. Rules.armyLimit. */
 export function armyOf(sim: GameView, player: number) {
   let used = 0
+  for (const [, passenger, owner] of sim.world.query(Passenger, Owner)) if (owner.player === player) used += UNITS[passenger.unit.type].supply
   for (const [, unit, owner] of sim.world.query(Unit, Owner)) if (owner.player === player) used += UNITS[unit.type].supply
   for (const [, producer, owner] of sim.world.query(Producer, Owner)) {
     if (owner.player === player) for (const unit of producer.queue) used += UNITS[unit].supply

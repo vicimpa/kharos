@@ -68,7 +68,12 @@ export function stepsDone(sim: GameView, player: number): boolean[] {
     sale: rewards.includes('sale'),
   }
   const done = STEPS.map(({ key }) => met[key])
-  for (let i = done.length - 2; i >= 0; i--) done[i] ||= done[i + 1]
+  // Склад можно построить первым. Засчитываем его отдельно, без пропуска плавильни.
+  let later = false
+  for (let i = done.length - 1; i >= 0; i--) {
+    done[i] ||= later
+    if (STEPS[i].key !== 'metalYard') later = done[i]
+  }
   // Пропуск исследования не означает, что добыча уже налажена.
   if (sim.rules.techTree) return done
   return STEPS.map(({ key }, i) => done[i] || key === 'lab' || key === 'metalOre')

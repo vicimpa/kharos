@@ -1,10 +1,10 @@
 import { t } from '@kharos/i18n'
-import { TRANSFER_CAPACITY } from '@kharos/sim/economy'
+import { RESOURCES, TRANSFER_CAPACITY } from '@kharos/sim/economy'
 import type { HudState } from '../../game/hud/read'
 import { BACK, CANCEL, DEMOLISH, LIST, putList, type Actions, type Deal, type FerryDraft, type Page, type Slot, type Slots } from './grid'
 
 /** Кнопки продажи и закупки космопорта: начало нижнего ряда. Отмена заказа техники у космопорта тогда — на месте «Назад». */
-const TRADE = 8
+export const TRADE = 8
 /** Подарок союзнику — сверху: нижний ряд космопорта уже занят торговлей, разбором и выключателем. */
 const FERRY = 0
 
@@ -28,7 +28,16 @@ export const marketAvailable = (trade: HudState['trade']) => !!trade && !trade.o
  * Сделка в пределах возможного: количество — не больше max (продажа — сколько есть в запасе, закупка — на сколько
  * хватает кредитов и места в трюме, room), и почём единица. null — такого ресурса космопорт сейчас не предлагает.
  */
-export function dealOf(trade: NonNullable<HudState['trade']>, credits: number, buying: boolean, deal: Deal) {
+export function dealOf(trade: Trade, credits: number, page: Market, deal: Deal) {
+  if (page === 'autoSale') {
+    if (!trade.autoSale || trade.autoSale.lack) return null
+    const resource = RESOURCES.find(item => item === deal.resource)
+    if (!resource) return null
+    // Порог можно задать до поступления первого груза. Поле ввода вмещает шесть цифр.
+    const max = 999_999
+    return { page, resource, amount: Math.max(0, Math.min(max, Math.floor(deal.amount) || 0)), max } as const
+  }
+  const buying = page === 'buy'
   if (!marketAvailable(trade)) return null
   const purchase = trade.purchases.find(({ resource }) => resource === deal.resource)
   const offer = trade.offers.find(({ resource }) => resource === deal.resource)
@@ -37,31 +46,48 @@ export function dealOf(trade: NonNullable<HudState['trade']>, credits: number, b
   const { resource, price } = item
   const room = purchase?.room ?? 0
   const max = buying ? Math.max(0, Math.min(room, Math.floor(credits / price))) : offer!.available
-  return { resource, amount: Math.max(0, Math.min(max, Math.floor(deal.amount) || 0)), price, max, room }
+  return { page, resource, amount: Math.max(0, Math.min(max, Math.floor(deal.amount) || 0)), price, max, room }
 }
 
 type Trade = NonNullable<HudState['trade']>
+type Market = Extract<Page, 'sell' | 'buy' | 'autoSale'>
 
-function marketCommands(slots: Slots, trade: Trade, credits: number, buying: boolean, deal: Deal | null, { send, pick, open }: Actions) {
+function marketCommands(slots: Slots, trade: Trade, credits: number, page: Market, deal: Deal | null, { send, pick, open }: Actions) {
   const { port } = trade
-  const picked = deal && dealOf(trade, credits, buying, deal)
-  if (!picked) {
+  const buying = page === 'buy'
+  const picked = deal && dealOf(trade, credits, page, deal)
+  if (!picked && page === 'autoSale') {
+    if (!trade.autoSale) return
+    const { rule, lack } = trade.autoSale
+    putList(slots, RESOURCES.map(resource => ({
+      label: t(`goods.${resource}`), good: resource, active: rule?.resource === resource,
+      disabled: !!lack,
+      title: lack ? t(`grid.${lack}`) : t('grid.autoSaleTip'),
+      run: () => pick({ resource, amount: rule?.resource === resource ? rule.keep : DEAL_START }),
+    })))
+    if (rule) slots[CANCEL] = {
+      label: t('common.turnOff'), title: t('grid.stopAutoSale'),
+      run: () => {
+        send({ type: 'stopAutoSale', port })
+        open('root')
+      },
+    }
+    slots[BACK] = { label: t('common.back'), run: () => open('root') }
+  } else if (!picked) {
     // Сначала — что продать или купить: ячейка на ресурс. Количество — на следующем шаге.
     putList(
       slots,
       (buying ? trade.purchases : trade.offers).map((item): Slot => {
         const { resource, price } = item
-        const limit = dealOf(trade, credits, buying, { resource, amount: DEAL_START })!
-        // Ресурс, который игрок ещё не научился делать, с орбиты не продают: ячейка видна, но закрыта.
-        const research = 'research' in item ? item.research : null
+        const limit = dealOf(trade, credits, page, { resource, amount: DEAL_START })!
         return {
           label: buying ? t(`goods.${resource}`) : `${t(`goods.${resource}`)} ×${limit.max}`,
           good: resource,
-          disabled: limit.max < 1 || !!research,
-          title: research ? t('grid.needsResearch', { name: t(`research.${research}`) })
-            : limit.max >= 1 ? buying ? t('grid.buyPrice', { price })
+          disabled: limit.max < 1,
+          title: limit.max >= 1
+            ? buying ? t('grid.buyPrice', { price })
               : 'here' in item && item.here < limit.max ? t('grid.sellFar', { price, here: item.here }) : t('grid.sellPrice', { price })
-            : limit.room < 1 ? t('grid.noRoom') : t('grid.noCredits'),
+            : limit.room === 0 ? t('grid.noRoom') : t('grid.noCredits'),
           run: () => pick({ resource, amount: limit.amount }),
         }
       }),
@@ -69,12 +95,25 @@ function marketCommands(slots: Slots, trade: Trade, credits: number, buying: boo
     slots[BACK] = { label: t('common.back'), run: () => open('root') }
   } else {
     // Верхний ряд — прибавить, второй — убавить; «Всё» — сколько есть в запасе или на сколько хватает кредитов и трюма.
-    const { resource, amount, price, max } = picked
+    const { resource, amount, max } = picked
     const set = (next: number) => pick({ resource, amount: Math.max(0, Math.min(max, next)) })
     DEAL_STEPS.forEach((step, i) => {
       slots[i] = { label: `+${step}`, disabled: amount >= max, run: () => set(amount + step) }
       slots[i + 4] = { label: `−${step}`, disabled: amount <= 0, run: () => set(amount - step) }
     })
+    if (picked.page === 'autoSale') {
+      slots[DEAL_STEPS.length] = { label: '0', active: !amount, run: () => set(0) }
+      slots[TRADE] = {
+        label: t('grid.keepStock', { amount }), good: resource, title: t('grid.autoSaleTip'),
+        run: () => {
+          send({ type: 'autoSale', port, resource, keep: amount })
+          open('root')
+        },
+      }
+      slots[BACK] = { label: t('common.back'), run: () => pick(null) }
+      return
+    }
+    const { price } = picked
     slots[DEAL_STEPS.length] = { label: t('grid.all'), active: amount >= max, title: `×${max}`, run: () => set(max) }
     slots[TRADE] = {
       label: `${t(buying ? 'grid.buy' : 'grid.sell')} ×${amount}`,
@@ -197,6 +236,18 @@ export function portCommands(slots: Slots, state: HudState, page: Page, deal: De
   const available = marketAvailable(trade)
   const ferryBlocked = available ? undefined : off ? t('hud.switchedOff') : t('grid.giveBusyTip')
   if (page === 'root') {
+    if (trade.autoSale) {
+      const { rule, lack } = trade.autoSale
+      // В паузе оставляем доступ к отключению правила.
+      slots[FERRY + 1] = {
+        label: lack && !rule ? t(`grid.${lack}`) : t('grid.autoSale'),
+        disabled: !!lack && !rule,
+        active: !!rule && !lack && !off,
+        ...(rule ? { good: rule.resource } : { building: 'exchange' }),
+        title: lack ? t('buildingInfo.exchange') : t('grid.autoSaleTip'),
+        run: () => open('autoSale'),
+      }
+    }
     const blocked = off ? t('hud.switchedOff') : transfer ? t('grid.giveBusyTip') : undefined
     slots[TRADE] = {
       label: t('grid.sell'),
@@ -226,8 +277,8 @@ export function portCommands(slots: Slots, state: HudState, page: Page, deal: De
     }
   } else if (page === 'ally' || page === 'ferryGoods' || (page === 'ferryMore' && ferry)) {
     ferryCommands(slots, state, page, ferry, port, ferryBlocked, actions)
-  } else if (page === 'buy' || page === 'sell') {
-    if (available) return marketCommands(slots, trade, state.credits, page === 'buy', deal, actions)
+  } else if (page === 'buy' || page === 'sell' || page === 'autoSale') {
+    if (available || page === 'autoSale') return marketCommands(slots, trade, state.credits, page, deal, actions)
     if (order?.flight === null) {
       slots[CANCEL] = {
         label: order.delivered > 0 ? t('grid.send') : t('grid.dropSale'),

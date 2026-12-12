@@ -16,6 +16,8 @@ import { currentStep, stepTarget, stepsDone } from '../firstSteps'
 import { paveStrokeOf, placementOf } from '../input/placing'
 import type { Scene } from '../scene'
 import type { HudState, ModeState } from './state'
+import { hasFinishButton } from '../input/freight'
+import { freightHud } from './freight'
 import { selectionHud, truckMenuOf } from './selection'
 import { productionOf } from './production'
 import { groupsOf } from '../input/groups'
@@ -89,6 +91,7 @@ export function readHud(scene: Scene): HudState {
   const step = steps && currentStep(steps)
   const zones = zoneEconomies(sim, player)
   const selected = selectionHud(scene)
+  const freight = freightHud(scene)
   const powerAlert = zones.find((zone) => zone.produced < zone.demand || overloadOf(zone) > 0)
   const stock = stockOf(sim, player)
   const buildings = buildingsHud({
@@ -117,8 +120,9 @@ export function readHud(scene: Scene): HudState {
     commands: scene.session?.commands ?? [],
     admin: scene.session?.admin ?? false,
     editor: scene.session?.editor ?? false,
-    picking: scene.targeting?.type === 'route' || scene.targeting?.type === 'serve',
-    truckMenu: truckMenuOf(scene),
+    picking: hasFinishButton(scene.targeting),
+    freight,
+    truckMenu: freight.plane?.flight ? null : truckMenuOf(scene, freight.plane),
     mode: modeOf(scene, paving),
     steps,
     stepTarget: (step && stepTarget(sim, player, step.key)) ?? null,
@@ -168,6 +172,10 @@ function modeOf(scene: Scene, paving: NonNullable<HudState['construction']>['pav
   const { targeting } = scene
   if (!targeting) return null
   switch (targeting.type) {
+    case 'freight': {
+      const { pick } = targeting
+      return { kind: 'freight', action: pick.kind, count: 'picked' in pick ? pick.picked.length : undefined, cargo: 'cargo' in pick ? pick.cargo?.amount : undefined }
+    }
     case 'carry':
       return targeting.pick === 'source' ? { kind: 'carrySource' } : { kind: 'carryTarget', resource: targeting.pick.resource, amount: targeting.pick.amount }
     case 'aim': return { kind: 'aiming' }

@@ -1,6 +1,6 @@
 import type { Entity } from '@kharos/engine/ecs'
 import { NONE, isOwn, ownerOf } from '../common'
-import { Converting, Drop, Hauler, Inventory, Path, Site, Unit } from '../components'
+import { Landing, Converting, Drop, Hauler, Inventory, Path, Site, Unit } from '../components'
 import { amountOf, beamFor, reaches, roomFor, transfer } from '../economy/inventory'
 import { ownTrucks, releaseHauler, seekBeam, seekDue, type HaulPhase } from './haulers'
 import { manualTripAmount, spareOf } from './flows'
@@ -75,6 +75,7 @@ export function runCarry(sim: Sim, measured?: (phase: HaulPhase) => void) {
   const { world } = sim
   const seeking: { truck: Entity; building: Entity; beam: Entity | undefined }[] = []
   world.batch([Hauler, Inventory], (truck, hauler, cargo) => {
+    if (world.has(truck, Landing)) return
     const order = hauler.order
     if (!order || world.has(truck, Path) || world.has(truck, Converting)) return
     const end = () => {

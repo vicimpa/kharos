@@ -1,13 +1,15 @@
 import type { Entity } from '@kharos/engine/ecs'
-import { buildingSpec, isReady, isStore, levelFactor, levelOf } from '../base/buildings'
-import { Batch, Building, Hauler, Inventory, Off, Owner, Trade, Transfer } from '../components'
+import { BUILDINGS, buildingSpec, isReady, isStore, levelFactor, levelOf } from '../base/buildings'
+import { AutoSale, Batch, Building, Hauler, Inventory, Off, Owner, Trade, Transfer } from '../components'
 import { addCredits, pay, reward } from './credits'
+import { powerSupply } from './income'
 import { SALE_EPSILON, amountOf, deliveredTo, roomFor, take } from './inventory'
 import { unloadCargo } from '../logistics/drops'
+import { availableIn, flowsOf, type Flows } from '../logistics/flows'
 import { RESOURCE_SPECS, WARES, type Amounts, type Good, type Resource, type Ware } from './resources'
-import type { GameView, Sim } from '../state'
+import { TICKS_PER_SECOND, type GameView, type Sim } from '../state'
 import { hasResearch, type Topic } from './topics'
-import { networkOf, zonesOf, type Zone } from './zones'
+import { gridOf, networkOf, zonesOf, type Zone } from './zones'
 
 export { deliveredTo } from './inventory'
 
@@ -153,7 +155,12 @@ export function saleLimit(sim: GameView, port: Entity, resource: Resource, stock
 export function sell(sim: Sim, player: number, port: Entity, resource: Resource, amount: number) {
   if (!Object.hasOwn(RESOURCE_SPECS, resource)) return false
   if (!Number.isFinite(amount) || amount < 1 || !canSell(sim, player, port)) return false
-  const wanted = Math.min(Math.floor(amount), saleLimit(sim, port, resource, saleStockOf(sim, player)))
+  const free = saleStockOf(sim, player)[resource] ?? 0
+  return openSale(sim, port, resource, Math.min(amount, free))
+}
+
+function openSale(sim: Sim, port: Entity, resource: Resource, amount: number) {
+  const wanted = saleLimit(sim, port, resource, { [resource]: amount })
   if (wanted < 1) return false
   sim.world.add(port, Trade({ resource, wanted }))
   return true
@@ -171,6 +178,68 @@ export function closeSale(sim: Sim, player: number, port: Entity) {
   if (delivered < SALE_EPSILON) world.remove(port, Trade)
   else order.wanted = delivered
   return true
+}
+
+export type ExchangeLack = 'exchangeResearch' | 'missingExchange' | 'exchangeOff' | 'exchangePower'
+
+/** В энергосеть входят только свои готовые здания. Одной работающей биржи хватает на все её порты. */
+export function exchangeLack(sim: GameView, port: Entity): ExchangeLack | null {
+  const owner = sim.world.get(port, Owner)
+  if (owner && !hasResearch(sim, owner.player, BUILDINGS.exchange.research)) return 'exchangeResearch'
+  let lack: ExchangeLack = 'missingExchange'
+  for (const entity of gridOf(sim, port)?.buildings ?? []) {
+    if (!buildingSpec(sim.world.get(entity, Building)!.type).exchange) continue
+    if (!sim.world.has(entity, Off)) return (powerSupply(sim).get(entity) ?? 0) > 0 ? null : 'exchangePower'
+    lack = 'exchangeOff'
+  }
+  return lack
+}
+
+export function setAutoSale(sim: Sim, player: number, port: Entity, rule: ReturnType<typeof AutoSale.create> | null) {
+  if (!isPort(sim, player, port)) return false
+  if (!rule) {
+    sim.world.remove(port, AutoSale)
+    return true
+  }
+  if (!Object.hasOwn(RESOURCE_SPECS, rule.resource) || !Number.isSafeInteger(rule.keep) || rule.keep < 0) return false
+  if (exchangeLack(sim, port)) return false
+  sim.world.set(port, AutoSale, rule)
+  return true
+}
+
+/** После распределения рейсов вычитаем обещанный груз и незакрытую часть других продаж ровно один раз. */
+function freeForSale(sim: Sim, player: number, resource: Resource, flows: Flows) {
+  let free = 0
+  for (const zone of zonesOf(sim, player)) {
+    for (const store of zone.buildings) {
+      if (isStore(sim, store)) free += availableIn(sim, flows, store, resource, true)
+    }
+  }
+  for (const [port, order, owner] of sim.world.query(Trade, Owner)) {
+    if (owner.player !== player || order.resource !== resource || order.buy || order.total) continue
+    const assigned = flows.incoming.get(port)?.[resource] ?? 0
+    free -= Math.max(0, order.wanted - deliveredTo(sim, port) - assigned)
+  }
+  return free
+}
+
+/** Проверяем порты одного игрока раз в секунду. Его отсутствие не прерывает начатый рейс. */
+function sellSurplus(sim: Sim) {
+  if (!sim.world.count(AutoSale)) return
+  const due: { port: Entity; player: number; resource: Resource; keep: number }[] = []
+  for (const [port, rule, owner] of sim.world.query(AutoSale, Owner)) {
+    if (sim.time.tick % TICKS_PER_SECOND !== owner.player % TICKS_PER_SECOND) continue
+    if (sim.online && !sim.online.has(owner.player)) continue
+    if (!canSell(sim, owner.player, port) || exchangeLack(sim, port)) continue
+    due.push({ port, player: owner.player, resource: rule.resource, keep: rule.keep })
+  }
+  if (!due.length) return
+  // Внутри query новый Trade появился бы только после обхода. Следующий порт должен видеть его сразу.
+  const flows = flowsOf(sim)
+  for (const { port, player, resource, keep } of due) {
+    const excess = freeForSale(sim, player, resource, flows) - keep
+    if (excess >= 1) openSale(sim, port, resource, excess)
+  }
 }
 
 /** Раз в тик: корабли с полным грузом улетают, а за долетевшие платят. */
@@ -198,4 +267,5 @@ export function trade(sim: Sim) {
     addCredits(sim, player, Math.round(sold * RESOURCE_SPECS[order.resource].price))
     if (sold > 0) reward(sim, player, 'sale')
   }
+  sellSurplus(sim)
 }
