@@ -1,3 +1,4 @@
+import { fieldGoods, servicing, unitSpec } from '../units/unitTypes'
 import type { Entity } from '@kharos/engine/ecs'
 import { NONE, isOwn, ownerOf } from '../common'
 import { Landing, Converting, Drop, Hauler, Inventory, Path, Site, Unit } from '../components'
@@ -31,12 +32,14 @@ export interface CarryOrder {
 
 /** Годится ли склад отдать по приказу: своё здание или стройка со складом, или дроп. */
 export const isCarrySource = (sim: GameView, player: number, entity: Entity) =>
-  sim.world.has(entity, Inventory) && (sim.world.has(entity, Drop) || (isOwn(sim, player, entity) && !sim.world.has(entity, Unit)))
+  sim.world.has(entity, Inventory) && (sim.world.has(entity, Drop) && sim.vision.seesEntity(player, entity) || (isOwn(sim, player, entity) && !sim.world.has(entity, Unit)))
 
 /** Годится ли склад принять груз по приказу: своё здание, стройка или юнит со складом, где этот груз поместится. */
 export function isCarryTarget(sim: GameView, player: number, entity: Entity, resource: Good) {
   const inventory = sim.world.get(entity, Inventory)
   if (!inventory || !isOwn(sim, player, entity) || sim.world.has(entity, Hauler)) return false
+  const unit = sim.world.get(entity, Unit)
+  if (unit && unitSpec(unit.type).fieldService && !fieldGoods(sim, player, unit.type).some(good => good === resource)) return false
   // Стройке — только её материалы: прочее ей некуда деть.
   if (sim.world.has(entity, Site) && !inventory.accepts.includes(resource)) return false
   return roomFor(inventory, resource) > EPSILON
@@ -75,7 +78,7 @@ export function runCarry(sim: Sim, measured?: (phase: HaulPhase) => void) {
   const { world } = sim
   const seeking: { truck: Entity; building: Entity; beam: Entity | undefined }[] = []
   world.batch([Hauler, Inventory], (truck, hauler, cargo) => {
-    if (world.has(truck, Landing)) return
+    if (servicing(sim, truck) || world.has(truck, Landing)) return
     const order = hauler.order
     if (!order || world.has(truck, Path) || world.has(truck, Converting)) return
     const end = () => {

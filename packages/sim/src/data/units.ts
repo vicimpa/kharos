@@ -1,5 +1,5 @@
 import type { BuildingType } from './buildings'
-import type { BeamSpec, Materials, Good } from './cargo'
+import type { Amounts, BeamSpec, Materials, Good } from './cargo'
 import type { MountSpec } from './turrets'
 import type { UnitClass, WeaponType } from './weapons'
 import type { Topic } from './research'
@@ -40,6 +40,10 @@ export interface UnitSpec<RequiredBuilding extends string = BuildingType> {
   inventory?: number
   /** Какой груз принимает склад юнита: без поля — любой. */
   accepts?: readonly Good[]
+  /** Вместимость отдельных отсеков. */
+  limits?: Amounts
+  /** Полевая служба расходует привезённые аккумуляторы и керосин только на стоянке. */
+  fieldService?: { radius: number; rate: number; secondsPerCell: number }
   /** Грузовик: возит груз по заявкам зон, из шахты, по маршруту. См. hauling.ts. */
   hauls?: boolean
   /** Вместимость пассажирского отсека. Места в нём делят с грузом. */
@@ -56,6 +60,8 @@ export interface UnitSpec<RequiredBuilding extends string = BuildingType> {
    * оружие — лазер и разряд.
    */
   ammo?: number
+  /** Запас в секундах полёта. Первый бак или комплект аккумуляторов входит в смету выпуска. */
+  flight?: { good: 'batteries' | 'kerosene'; seconds: number }
   /**
    * Машина снабжения: своим в радиусе radius тайлов от её центра пополняет магазины со своего склада, каждому до rate
    * в секунду. Склад ей наполняют грузовики по заявке, хранилища её сети и станция поставки. См. supply.ts.
@@ -70,6 +76,8 @@ export interface UnitSpec<RequiredBuilding extends string = BuildingType> {
   /** Пояснение к записи для того, кто правит данные; игре не нужно. */
   about?: string
 }
+
+const tenderBays = { batteries: 6, kerosene: 16 } as const
 
 const definitions = {
   mcv: {
@@ -273,7 +281,7 @@ const definitions = {
     supply: 4,
   },
   supplier: {
-    about: 'Машина снабжения: хвост армии. Медленная и крупная, с пулемётчиком против разведки; раздаёт патроны своим вокруг, а сама берёт их у грузовиков в поле, из хранилищ сети и быстрее всего — на станции поставки. Отсеки под топливо и аккумуляторы добавятся в accepts, когда их начнут тратить.',
+    about: 'Машина снабжения: хвост армии. Медленная и крупная, с пулемётчиком против разведки; раздаёт патроны своим вокруг, а сама берёт их у грузовиков в поле, из хранилищ сети и быстрее всего — на станции поставки.',
     speed: 2,
     turn: 2.2,
     radius: 0.75,
@@ -292,7 +300,7 @@ const definitions = {
     supply: 2,
   },
   airTruck: {
-    about: 'Летающие: им нужно топливо. Летающий грузовик: везёт меньше обычного, зато вдвое быстрее и напрямик — над болотами и горами. Его сбивает ПВО.',
+    about: 'Летающий грузовик: везёт меньше обычного, зато вдвое быстрее и напрямик — над болотами и горами. Его сбивает ПВО.',
     speed: 7,
     turn: 5,
     radius: 0.45,
@@ -304,7 +312,8 @@ const definitions = {
     inventory: 10,
     hauls: true,
     beam: { radius: 2, rate: 10, give: true, take: true },
-    materials: { fuel: 4 },
+    materials: { metal: 3, batteries: 1 },
+    flight: { good: 'batteries', seconds: 90 },
     supply: 2,
   },
   drone: {
@@ -316,7 +325,8 @@ const definitions = {
     kind: 'air',
     hp: 70,
     weapon: 'machinegun',
-    materials: { silicon: 3, fuel: 4 },
+    materials: { silicon: 3, batteries: 2 },
+    flight: { good: 'batteries', seconds: 60 },
     ammo: 20,
     supply: 2,
   },
@@ -329,7 +339,8 @@ const definitions = {
     kind: 'air',
     hp: 200,
     weapon: 'launcher',
-    materials: { metal: 12, silicon: 4, fuel: 8 },
+    materials: { metal: 12, silicon: 4, kerosene: 5 },
+    flight: { good: 'kerosene', seconds: 100 },
     research: 'gunship',
     ammo: 50,
     supply: 3,
@@ -346,7 +357,8 @@ const definitions = {
     weapon: 'bomb',
     sight: 7,
     ammo: 70,
-    materials: { metal: 10, fuel: 12, parts: 2 },
+    materials: { metal: 10, kerosene: 8, parts: 2 },
+    flight: { good: 'kerosene', seconds: 96 },
     research: 'bombing',
     supply: 3,
   },
@@ -382,9 +394,29 @@ const definitions = {
     seats: 6,
     hauls: true,
     beam: { radius: 2, rate: 15, give: true, take: true },
-    materials: { metal: 15, parts: 4, fuel: 8 },
+    materials: { metal: 15, parts: 4, kerosene: 6 },
+    flight: { good: 'kerosene', seconds: 144 },
     research: 'airTransport',
     supply: 4,
+  },
+  airTender: {
+    about: 'Мобильная авиамастерская. На стоянке обслуживает борта из двух отсеков, без подключения к сети.',
+    speed: 3.5,
+    turn: 3,
+    radius: 0.65,
+    cost: 480,
+    buildTime: 14,
+    kind: 'vehicle',
+    hp: 240,
+    sight: 6,
+    materials: { metal: 12, blocks: 4, batteries: 2 },
+    research: 'aviation',
+    requires: ['airfield'],
+    inventory: tenderBays.batteries + tenderBays.kerosene,
+    accepts: Object.keys(tenderBays) as (keyof typeof tenderBays)[],
+    limits: tenderBays,
+    fieldService: { radius: 3.5, rate: 1 / 12, secondsPerCell: 60 },
+    supply: 2,
   },
 } as const satisfies Record<string, UnitSpec<string>>
 

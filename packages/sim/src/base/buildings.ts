@@ -1,4 +1,4 @@
-import type { Entity, World } from '@kharos/engine/ecs'
+import type { Entity, World, WorldView } from '@kharos/engine/ecs'
 import { BUILDABLE, BUILDINGS, BUILDING_TYPES, buildingSpec, type BuildingSpec, type BuildingType } from './buildingTypes'
 import { Terrain, isBuildable, isCliffFoot, terrainAt, tileKey } from '@kharos/engine/terrain'
 import { isOwn } from '../common'
@@ -40,7 +40,7 @@ const LEVEL_BONUS = 0.5
 /** Во сколько раз здание этого уровня сильнее первого. */
 export const levelFactor = (level: number) => 1 + LEVEL_BONUS * (level - 1)
 /** Уровень здания; у стройки и у того, что не здание, — первый. */
-export const levelOf = (world: World, entity: Entity) => world.get(entity, Building)?.level ?? 1
+export const levelOf = (world: WorldView, entity: Entity) => world.get(entity, Building)?.level ?? 1
 
 /**
  * Что уровень поднимает у здания: добычу, скорость переработки, ёмкость, трюм и время рейса, выработку или радиус
@@ -97,8 +97,8 @@ export function applyLevel(world: World, entity: Entity) {
   if ((spec.stores || spec.trades) && spec.inventory) inventory.capacity = Math.round(spec.inventory * levelFactor(building.level))
 }
 
-/** Что здание само заказывает на свой склад: патроны турели и станции поставки, стержни реактора; undefined — ничего. */
-export const feedOf = (spec: BuildingSpec): Product | undefined => (spec.ammo || spec.depot ? 'ammo' : spec.burns?.good)
+/** Что здание само заказывает на свой склад: патроны, стержни реактора или керосин заправки. */
+export const feedOf = (spec: BuildingSpec): Product | undefined => (spec.ammo || spec.depot ? 'ammo' : spec.service?.good === 'kerosene' ? 'kerosene' : spec.burns?.good)
 
 /** Выключается ли здание игроком: потребитель энергии и реактор — тот бережёт стержни. */
 export const isSwitchable = (type: BuildingType) => (buildingSpec(type).power ?? 0) < 0 || !!buildingSpec(type).burns

@@ -26,7 +26,7 @@ export function unitStats(type: UnitType): StatRow[] {
   row('class', t(`stats.vs.${spec.kind}`));
   row('speed', tidy(spec.speed));
   row('sight', tidy(unitSight(type)));
-  if (spec.inventory) row('cargo', spec.inventory);
+  if (spec.inventory && !spec.fieldService) row('cargo', spec.inventory);
 
   const weapons = new Map<WeaponType, number>();
   const arm = (weapon: WeaponType | undefined) => weapon && weapons.set(weapon, (weapons.get(weapon) ?? 0) + 1);

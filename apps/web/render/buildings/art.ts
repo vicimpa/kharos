@@ -2,6 +2,7 @@ import { BUILDINGS, type BuildingType } from '@kharos/sim/base'
 import type { BuildingDrawing } from './drawing'
 import { smelter, siliconWorks, distillery, enricher, blockPlant, ammoPlant, partsPlant, mine, evaporator, uraniumMill, rodPlant } from './industrial'
 import { metalYard, siliconStore, fuelTank, khariteVault, blockYard, ammoBunker, partsLocker, lithiumStore, uraniumCask, rodRack, supplyDepot, requestStation, spaceport, exchange, pipeArt, wellArt } from './storage'
+import { batteryPlant, charger, fuelPad, kerosenePlant, keroseneTank } from './aviation'
 import { wall, gate, turret, rocketTurret, cannonTurret, laserTurret, arcTurret, shieldGenerator, silo, interceptor } from './defense'
 import { generator, factory, matter, command, lab, airfield, radar, windtrap, barracks, repairStation, accumulator, reactor } from './base'
 
@@ -15,6 +16,7 @@ export interface BuildingArt extends BuildingDrawing {
 }
 
 const drawings = {
+  batteryPlant, charger, fuelPad, kerosenePlant, keroseneTank,
   silo,
   interceptor,
   rodPlant,

@@ -5,9 +5,10 @@ import { createSpriteProgram, createSprites, createWhiteTexture } from '../sprit
 import type { Entity } from '@kharos/engine/ecs'
 import { tileKey } from '@kharos/engine/terrain'
 import { BUILDINGS, type BuildingSpec, type BuildingType, buildingSpec } from '@kharos/sim/base'
-import { Airlift, Building, Collection, Hauler, Owner, Position, Silo, SupplyLine, Tactics, Wanted } from '@kharos/sim/components'
+import { Airlift, Building, Collection, Hauler, Owner, Position, Silo, SupplyLine, Tactics, Unit, Wanted } from '@kharos/sim/components'
 import { CONTROL_RADIUS, EXPAND_RADIUS, type Zone, allZones, gridOf } from '@kharos/sim/economy'
-import { wellPartners } from '@kharos/sim/logistics'
+import { unitSpec } from '@kharos/sim/units'
+import { SALVAGE_RADIUS, salvagePlan, wellPartners } from '@kharos/sim/logistics'
 import { paveStrokeOf, placementOf } from '../../game/input/placing'
 import type { Scene } from '../../game/scene'
 import { currentStep, stepTarget, stepsDone, type StepTarget } from '../../game/firstSteps'
@@ -62,7 +63,12 @@ function routesOf(scene: Scene): DrawnRoute[] {
   const stopOf = (entity: number) => {
     const position = world.get(entity as Entity, Position)
     const type = world.get(entity as Entity, Building)?.type
-    return position && type !== undefined ? { x: position.x, y: position.y, ...BUILDINGS[type] } : null
+    if (!position) return null
+    if (type !== undefined) return { x: position.x, y: position.y, ...BUILDINGS[type] }
+    const unit = world.get(entity as Entity, Unit)
+    if (!unit) return null
+    const radius = unitSpec(unit.type).radius
+    return { x: position.x - radius, y: position.y - radius, width: radius * 2, height: radius * 2 }
   }
   const routes: DrawnRoute[] = []
   const seen = new Set<string>()
@@ -266,11 +272,12 @@ export function createCursorPass(gl: WebGL2RenderingContext, scene: Scene): Pass
       // Наводка ядерного удара: под указателем — круг взрыва и его ядра. Наводить можно только готовую боеголовку.
       const aim = scene.targeting?.type === 'aim' && scene.sim.world.get(scene.targeting.silo, Silo)?.ready ? scene.camera.pointerTile : null
       const guards = guardsOf(scene, placement)
+      const salvage = scene.targeting?.type === 'freight' && scene.targeting.pick.kind === 'salvage' ? scene.targeting.pick : null
       // Все зоны — пока ставят, тянут, держат Alt или смотрят кнопку здания; иначе — только сеть выбранного.
       const zones = !!placement || !!stroke || scene.zonesHeld || scene.zonesHover || (scene.touch && scene.touchZones)
       const grids = zones ? [] : selectedGrids()
       const target = stepOf(time)
-      if (!zones && !grids.length && !routes.length && !aim && !guards.length && !target) return
+      if (!zones && !grids.length && !routes.length && !aim && !salvage && !guards.length && !target) return
 
       /** Прямоугольник в тайлах от камеры. */
       const rect = (x: number, y: number, width: number, height: number, [r, g, b]: Color, alpha: number) =>
@@ -415,6 +422,23 @@ export function createCursorPass(gl: WebGL2RenderingContext, scene: Scene): Pass
             const tile = i >> 1
             area(stroke.tiles[i], stroke.tiles[i + 1], 1, 1, stroke.allowed[tile] ? good : stroke.short[tile] ? SHORT : FORBIDDEN)
           }
+        }
+      }
+
+      if (salvage && scene.camera.pointerTile) {
+        const x = Math.floor(scene.camera.pointerTile.x), y = Math.floor(scene.camera.pointerTile.y)
+        const { piles } = salvagePlan(scene.sim, scene.player, salvage.units, x, y)
+        const color = piles.length ? ALLOWED : FORBIDDEN
+        const dots = Math.ceil(2 * Math.PI * SALVAGE_RADIUS / gap)
+        const size = ROUTE_DOT / camera.zoom
+        for (let i = 0; i < dots; i++) {
+          const a = i * 2 * Math.PI / dots
+          rect(x + 0.5 + Math.cos(a) * SALVAGE_RADIUS - camera.x - size / 2,
+            y + 0.5 + Math.sin(a) * SALVAGE_RADIUS - camera.y - size / 2, size, size, color, BORDER_ALPHA)
+        }
+        for (const id of piles) {
+          const at = scene.sim.world.get(id, Position)!
+          area(at.x, at.y, 1, 1, color)
         }
       }
 

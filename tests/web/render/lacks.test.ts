@@ -93,3 +93,18 @@ test('знак нехватки у турели и реактора: пусты�
   expect(short.has(empty)).toBe(false)
   expect(lacks.has(full) || short.has(full)).toBe(false)
 })
+
+test('авиазаправка предупреждает о малом остатке керосина только своего игрока', () => {
+  const { sim, buildings: [pad] } = base(['fuelPad'])
+  try {
+    expect(lacksOf(sim, 1).get(pad)).toBe('kerosene')
+    expect(lacksOf(sim, 2).has(pad)).toBe(false)
+    const inventory = sim.world.get(pad, Inventory)!
+    inventory.items.kerosene = 0.5
+    expect(lacksOf(sim, 1).has(pad)).toBe(false)
+    expect(runningLow(sim, 1).get(pad)).toBe('kerosene')
+    expect(runningLow(sim, 2).has(pad)).toBe(false)
+    inventory.items.kerosene = 16
+    expect(runningLow(sim, 1).has(pad)).toBe(false)
+  } finally { sim.destroy() }
+})

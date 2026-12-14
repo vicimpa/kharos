@@ -4,7 +4,7 @@ import { canSendDeploy, siteAt } from '@kharos/sim/base'
 import { canFight } from '@kharos/sim/combat'
 import { Airlift, Hauler, Inventory, Silo, Unit } from '@kharos/sim/components'
 import { creditsOf } from '@kharos/sim/economy'
-import { ROUTE_LIMIT, SERVE_LIMIT, isCarrySource, isCarryTarget, isStop } from '@kharos/sim/logistics'
+import { ROUTE_LIMIT, SERVE_LIMIT, canServe, isCarrySource, isCarryTarget, isStop } from '@kharos/sim/logistics'
 import { BRIDGE_COST, CLIFF_COST, FOUNDATION_COST, PEAK_COST, ROAD_COST } from '@kharos/sim/terrain'
 import type { Point } from '../camera/view'
 import { canPickFreight, finishFreight, pickFreight } from './freight'
@@ -99,8 +99,9 @@ export function chooseTarget(scene: Scene, target: Targeting, point: Point, queu
     }
     case 'route':
     case 'serve': {
-      const building = sim.occupancy.at(x, y)
-      if (building === undefined || !isStop(sim, player, building)) return
+      const building = target.type === 'serve' ? storeAt(scene, point) : sim.occupancy.at(x, y)
+      const allowed = target.type === 'serve' ? canServe : isStop
+      if (building === undefined || !allowed(sim, player, building)) return
       const { buildings } = target
       const index = buildings.indexOf(building)
       if (target.type === 'serve' && index >= 0) buildings.splice(index, 1)

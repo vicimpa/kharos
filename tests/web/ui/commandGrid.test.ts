@@ -1,7 +1,7 @@
 import { createSim } from '@kharos/sim'
 import { type BuildingType, placeBuilding } from '@kharos/sim/base'
-import { Building } from '@kharos/sim/components'
-import { addCredits, grantResearch } from '@kharos/sim/economy'
+import { Building, Flight, Inventory } from '@kharos/sim/components'
+import { addCredits, grantResearch, type Good, put } from '@kharos/sim/economy'
 import { spawnUnit } from '@kharos/sim/units'
 import type { Actions } from '@kharos/web/ui/commands/grid'
 import { DEFAULT_SETTINGS } from '@kharos/web/settings'
@@ -238,10 +238,10 @@ test('логистика завода сохраняет все кнопки з�
       ...actions, send: command => sent.push(command), open: next => sent.push(next),
     })
     const root = grid('root')
-    expect(root[3]?.group).toBe(2)
+    expect(root[3]?.group).toBe(3)
     root[3]?.run()
     const fleet = grid('factoryHaul')
-    expect(fleet.slice(0, 2).map(slot => slot?.unit)).toEqual(['supplier', 'heavyTruck'])
+    expect(fleet.slice(0, 3).map(slot => slot?.unit)).toEqual(['supplier', 'heavyTruck', 'airTender'])
     expect(root[8]?.unit).toBe('mcv')
     fleet[1]?.run()
     fleet[9]?.run()
@@ -270,5 +270,71 @@ test('названия транспорта и кнопки заказа поя�
     expect(grid('root')[4]).toBeNull()
     grantResearch(sim, 1, ['airTransport'])
     expect(grid('root')[4]?.unit).toBe('airTransport')
+  } finally { sim.destroy() }
+})
+
+test('новые товары появляются по одному в заказах, линиях и фильтре только после исследования', () => {
+  const sim = createSim({ size: 96, generator: DEFAULT_SETTINGS.generator, rules: { techTree: true } })
+  try {
+    addCredits(sim, 1, 2000)
+    const scene = createScene(sim, 1, DEFAULT_SETTINGS)
+    const station = placeBuilding(sim.world, 'requestStation', 0, 0, 1)
+    const truck = spawnUnit(sim, 'truck', 1, 5, 0)
+    const pages = (expected: Good[]) => {
+      for (const [entity, page, more] of [[station, 'request', 'requestMore'], [station, 'lineGoods', 'lineMore'], [truck, 'filter', 'filterMore']] as const) {
+        scene.selection.clear()
+        scene.selection.add(entity)
+        const state = readHud(scene)
+        let opened: Page | undefined
+        const grid = commandsOf(state, page, { ...actions, open: next => { opened = next } })
+        grid[10]?.run()
+        if (!expected.length) {
+          expect(opened).not.toBe(more)
+          continue
+        }
+        expect(opened).toBe(more)
+        const goods = commandsOf(state, more, actions).slice(0, 2).flatMap(slot => slot?.good ? [slot.good] : [])
+        expect(goods).toEqual(expected)
+      }
+    }
+    pages([])
+    grantResearch(sim, 1, ['batteries'])
+    pages(['batteries'])
+    grantResearch(sim, 1, ['kerosene'])
+    pages(['batteries', 'kerosene'])
+  } finally { sim.destroy() }
+})
+
+test('авиамастерская показывает только изученные отсеки, приказ пополнения выбирает борта с доступным запасом', () => {
+  const sim = createSim({ size: 96, generator: DEFAULT_SETTINGS.generator, rules: { techTree: true } })
+  try {
+    addCredits(sim, 1, 2000)
+    const scene = createScene(sim, 1, DEFAULT_SETTINGS)
+    const sent: unknown[] = []
+    const grid = (page: Page) => commandsOf(readHud(scene), page, { ...actions, send: command => sent.push(command) })
+    grantResearch(sim, 1, ['vehicles'])
+    scene.selection.add(placeBuilding(sim.world, 'factory', 0, 0, 1))
+    expect(JSON.stringify(grid('root'))).not.toContain('Авиамастерская')
+    expect(grid('factoryHaul').some(slot => slot?.unit === 'airTender')).toBe(false)
+    grantResearch(sim, 1, ['batteries', 'aviation'])
+    expect(grid('factoryHaul')[2]?.unit).toBe('airTender')
+    const tender = spawnUnit(sim, 'airTender', 1, 6, 0)
+    scene.selection.clear()
+    scene.selection.add(tender)
+    const bays = () => readHud(scene).tender?.bays.map(bay => bay.resource)
+    expect(bays()).toEqual(['batteries'])
+    grantResearch(sim, 1, ['kerosene'])
+    expect(bays()).toEqual(['batteries', 'kerosene'])
+    scene.selection.clear()
+    const drone = spawnUnit(sim, 'drone', 1, 10, 0)
+    sim.world.get(drone, Flight)!.seconds = 28
+    scene.selection.add(drone)
+    scene.selection.add(spawnUnit(sim, 'drone', 1, 11, 0))
+    const refill = () => grid('root').find(slot => slot?.label === 'Пополнить')
+    expect(refill()?.disabled).toBe(true)
+    put(sim.world.get(tender, Inventory)!, 'batteries', 1)
+    expect(refill()?.disabled).toBe(false)
+    refill()?.run()
+    expect(sent).toEqual([{ type: 'recall', units: [drone] }])
   } finally { sim.destroy() }
 })

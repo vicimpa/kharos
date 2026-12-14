@@ -16,6 +16,8 @@ export const GOOD_COLORS: Record<Good, number> = {
   ammo: 0xe0803a,
   parts: 0x4fd6a2,
   rods: 0x7ef0b0,
+  batteries: 0x5cedff,
+  kerosene: 0xff9560,
   metalOre: 0x8d7a5f,
   siliconOre: 0x5a6a8a,
   fuelOre: 0x8a7a2a,

@@ -87,9 +87,9 @@ export const Player = component('Player', () => ({
  * Производство юнитов: есть у MCV и у главного здания.
  * queue — очередь заказов, первый строится сейчас; progress — сколько тиков он уже строится;
  * при нехватке энергии растёт медленнее, поэтому бывает дробным. rally — точка сбора, тайл x, y: готовые юниты
- * едут туда сами; пусто — встают у выхода.
+ * едут туда сами; пусто — встают у выхода. В paid хранится фактический расход для возврата после смены рецепта.
  */
-export const Producer = component('Producer', () => ({ queue: [] as UnitType[], progress: 0, rally: [] as number[] }))
+export const Producer = component('Producer', () => ({ queue: [] as UnitType[], progress: 0, rally: [] as number[], paid: undefined as Amounts | undefined }))
 
 /**
  * Превращение: MCV разворачивается в главное здание или здание сворачивается обратно.
@@ -169,8 +169,10 @@ export const Hauler = component('Hauler', () => ({
   filter: [] as Good[],
   /** Дроп, который игрок велел вывезти: грузовик возит с него, пока там что-то лежит. -1 — такого приказа нет. */
   pickup: -1,
+  /** Центр разового сбора в видимой области. Маршрут до следующего груза выбирает диспетчер. */
+  salvage: undefined as { x: number; y: number } | undefined,
   /**
-   * Здания, которые грузовик обслуживает: он возит только по их заявкам, а груз берёт где угодно у игрока.
+   * Грузовик возит только по заявкам этих зданий и машин, а груз берёт на любой своей базе.
    * Пусто — назначения нет. См. logistics/dispatch.ts.
    */
   serve: [] as number[],
@@ -187,6 +189,9 @@ export const Hauler = component('Hauler', () => ({
    */
   trapped: false,
 }))
+
+// Для отмеченных отсеков отключены только новые автоматические заявки. Ручная доставка остаётся доступной.
+export const ManualSupply = component('ManualSupply', () => ({ goods: [] as Good[] }))
 
 /**
  * Склад: груз, который лежит в здании или едет в юните. items — сколько какого груза, вместе с рудой; capacity —
@@ -301,7 +306,8 @@ export const Carrier = component('Carrier', () => ({ turrets: [] as number[] }))
 export const Pave = component('Pave', { kind: 'road' as PaveKind, work: 0, done: false, remove: false })
 
 /** Дроп: груз, брошенный на землю, — склад (Inventory) на тайле Position без хозяина. См. drops.ts. */
-export const Drop = component('Drop')
+// kept — сколько обычного металла под обломками должно остаться после их выветривания.
+export const Drop = component('Drop', { kept: 0, expires: 0 })
 
 /**
  * Тактика юнита — как он ведёт себя без приказа (см. tactics.ts). stance — стойка; patrol — точки патруля x, y
@@ -326,6 +332,12 @@ export const Tactics = component('Tactics', () => ({
  * пополняется в своей сети, см. supply.ts. У юнита без компонента магазин полный.
  */
 export const Magazine = component('Magazine', { ammo: 0 })
+
+/** Остаток полёта в секундах. Станцию выбирает хост, игрок видит только фазу обслуживания. */
+export const Flight = component('Flight', {
+  destination: undefined as { x: number; y: number } | undefined,
+  seconds: 0, phase: 'flying' as 'flying' | 'returning' | 'servicing' | 'waiting', station: -1,
+})
 
 /**
  * Выключено игроком: потребитель энергии не просит её у зоны и не работает — не производит, не стреляет,
@@ -510,4 +522,4 @@ export const Passenger = component('Passenger', () => ({
 }))
 
 /** Реестр сохранения. Публичные проекции его компонентов проверяются в tests/session/wire.test.ts. */
-export const SAVED = [Position, Building, Health, Repair, Turret, Attached, Carrier, Owner, Unit, Path, Player, Producer, Converting, Deploys, Site, Builds, Fetch, Deposit, Hauler, Inventory, Beam, Assembly, Trade, AutoSale, Transfer, Armed, Shot, Blast, Pave, Drop, Tactics, Doomed, Orders, Off, Busy, Batch, Upgrade, Research, Scan, Gate, Shield, Accumulator, Reactor, Burst, Silo, Missile, Interceptor, Chaser, Mark, Glare, Dig, Unreachable, Magazine, Wanted, Collection, SupplyLine, Airlift, Boarding, Passenger, Landing]
+export const SAVED = [Position, Building, Health, Repair, Turret, Attached, Carrier, Owner, Unit, Path, Player, Producer, Converting, Deploys, Site, Builds, Fetch, Deposit, Hauler, Inventory, Beam, Assembly, Trade, AutoSale, Transfer, Armed, Shot, Blast, Pave, Drop, Tactics, Doomed, Orders, Off, Busy, Batch, Upgrade, Research, Scan, Gate, Shield, Accumulator, Reactor, Burst, Silo, Missile, Interceptor, Chaser, Mark, Glare, Dig, Unreachable, Magazine, Wanted, Collection, SupplyLine, Airlift, Boarding, Passenger, Landing, Flight, ManualSupply]

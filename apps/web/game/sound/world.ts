@@ -11,10 +11,12 @@ const PERIOD = 0.1
 const VOLUMES: Partial<Record<SoundName, number>> = {
   doorsLocked: 0.7, liftoff: 1.1, nukeBlast: 1.6, shieldHit: 0.35, shieldDown: 0.6, shieldUp: 0.35, gate: 0.45, built: 0.5, collapse: 0.45,
   deploy: 0.5, rollout: 0.45, crates: 0.35, paved: 0.25, radar: 0.1,
-  shipLaunch: 0.8, shipLand: 0.8, depleted: 0.4, powerOn: 0.35, powerOff: 0.35, cargo: 0.3, surrender: 0.6,
+  warpIn: 0.58, shipBrake: 0.48, shipLand: 0.58, shipLoad: 0.38, shipLaunch: 0.5, shipBoost: 0.48, warpOut: 0.62,
+  depleted: 0.4, powerOn: 0.35, powerOff: 0.35, cargo: 0.3, surrender: 0.6,
 }
 /** Чаще этого, в секундах, один звук не повторяется: ворота закрываются всей стеной, дороги ложатся пачкой. */
 const MIN_GAP: Partial<Record<SoundName, number>> = {
+  warpIn: 0.12, shipBrake: 0.12, shipLand: 0.12, shipLoad: 0.12, shipLaunch: 0.12, shipBoost: 0.12, warpOut: 0.12,
   gate: 0.15, paved: 0.2, crates: 0.15, shieldHit: 0.08, built: 0.2, rollout: 0.3, radar: 15, brownout: 10, countdown: 0.5, unitReady: 0.5, researched: 1, upgraded: 0.5,
   gift: 1, surrender: 5, powerOn: 0.15, powerOff: 0.15, cargo: 0.2, chat: 0.15, chatSystem: 0.15, coins: 0.3, delivered: 0.5,
 }

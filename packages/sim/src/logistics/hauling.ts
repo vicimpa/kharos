@@ -11,9 +11,10 @@ import { acceptsDelivery, offersOf, pickupReserve, requestsOf, type RequestIndex
 import { deliveryFor, dispatch, refineryFor } from './dispatch'
 import { GOODS, resourceOf, type Good } from '../economy/resources'
 import type { GameView, Sim } from '../state'
-import { UNITS } from '../units/unitTypes'
+import { servicing, UNITS } from '../units/unitTypes'
 import { networkOf } from '../economy/zones'
 import { carriedBy, dropJob, HAUL_RETRY_TICKS, MAX_APPROACH_MISSES, ownTrucks, releaseHauler, seekBeam, seekDue, unreachable, type HaulPhase } from './haulers'
+import { nextPile } from './salvage'
 import { runRoutes } from './routes'
 import { runCarry } from './carrying'
 import { dropItems, sweepDrops } from './drops'
@@ -49,12 +50,12 @@ export function assignHaulers(sim: Sim, player: number, mine: Entity, units: Ent
   return trucks.length > 0
 }
 
-/** Нужен ли этому своему зданию или стройке груз прямо сейчас: тогда грузовики можно послать его обеспечить. */
+/** Есть ли у своего здания, стройки или машины незакрытая заявка на груз. */
 export const canSupply = (sim: GameView, player: number, target: Entity) =>
   isOwn(sim, player, target) && requestsOf(sim, player, emptyFlows()).some((request) => request.to === target)
 
 /**
- * Посылает грузовики игрока обеспечить здание или стройку: они бросают прежнюю работу и возят только по его заявкам,
+ * Посылает грузовики игрока к получателю. Они бросают прежнюю работу и возят только по его заявкам,
  * беря груз где угодно у игрока, пока заявки не кончатся. Грузовик, у которого нужное уже в кузове, везёт его сразу.
  */
 export function assignSupply(sim: Sim, player: number, target: Entity, units: Entity[]) {
@@ -256,7 +257,7 @@ export function haul(sim: Sim, requests?: () => RequestIndex, measured?: (phase:
   const intakes = world.count(Collection) ? stationIntakes(sim) : undefined
 
   world.batch([Hauler, Owner, Inventory], (entity, hauler, owner, cargo) => {
-    if (world.has(entity, Landing) || world.has(entity, Airlift) || world.has(entity, Boarding)) return
+    if (servicing(sim, entity) || world.has(entity, Landing) || world.has(entity, Airlift) || world.has(entity, Boarding)) return
     hauler.loading = false
     // Грузовик с маршрутом ездит по нему сам, с ручным приказом — по приказу: см. routes.ts и carrying.ts.
     if (hauler.route.length || hauler.order) return
@@ -313,6 +314,11 @@ export function haul(sim: Sim, requests?: () => RequestIndex, measured?: (phase:
         hauler.resource = ore
         hauler.amount = capacity
         hauler.full = false
+      } else if (hauler.salvage) {
+        if (!nextPile(sim, entity)) {
+          released.push(entity)
+          return
+        }
       } else if (hauler.pickup !== NONE) {
         // Следующий рейс с дропа: первый груз, который пускает фильтр и которому есть куда ехать. Фильтр не пускает
         // ничего из лежащего — приказ снимается; места нет нигде — грузовик ждёт.
@@ -390,6 +396,7 @@ export function haul(sim: Sim, requests?: () => RequestIndex, measured?: (phase:
     if (amountOf(cargo, resource) >= hauler.amount - EPSILON || roomFor(cargo, resource) <= EPSILON) {
       // Доли копятся с погрешностью: полный кузов — ровно полный.
       if (roomFor(cargo, resource) <= EPSILON) put(cargo, resource, EPSILON)
+      if (hauler.salvage && roomFor(cargo, resource) > EPSILON && nextPile(sim, truck, resource)) continue
       hauler.full = true
       if (hauler.to === NONE) homeless.push(truck)
     } else if (hauler.from === hauler.mine && isSpent(sim, hauler.from as Entity)) {

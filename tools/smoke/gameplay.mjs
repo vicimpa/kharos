@@ -26,6 +26,11 @@ try {
   else if (process.argv.includes('--memory')) await memoryProfile()
   else {
     const runs = [
+      ['salvage', { width: 1280, height: 800 }, false, salvage, 'ru-RU'],
+      ['field', { width: 1280, height: 800 }, false, fieldService, 'ru-RU'],
+      ['network', { width: 1280, height: 800 }, false, network, 'ru-RU'],
+      ['shuttle', { width: 1280, height: 800 }, false, shuttle, 'ru-RU'],
+      ['aviation', { width: 1280, height: 800 }, false, aviation, 'ru-RU'],
       ['landing', { width: 1280, height: 800 }, false, landing, 'ru-RU'],
       ['freight', { width: 1280, height: 800 }, false, freight, 'ru-RU'],
       ['delivery', { width: 1280, height: 800 }, false, delivery, 'ru-RU'],
@@ -108,6 +113,129 @@ async function loadSave(page, fixture, name) {
   const id = await page.evaluate(() => JSON.parse(localStorage.getItem('kharos.saves'))[0].id)
   await ui(page, `save:${id}:play`).click()
   await ui(page, 'menu').waitFor()
+}
+
+async function salvage(page) {
+  await loadSave(page, 'tools/smoke/salvageSave.ts', 'Сбор металла')
+  const panel = ui(page, 'selection')
+  await page.mouse.click(480, 427)
+  await page.getByRole('button', { name: 'Собрать груз', exact: true }).click({ timeout: 5000 })
+  await page.mouse.move(640, 400)
+  await page.waitForFunction(() => /Точек сбора — 3\. Первые обломки исчезнут через [0-9]+ с\./.test(document.body.innerText.replace(/\s+/g, ' ')), null, { timeout: 5000 })
+  await page.screenshot({ path: `${output}/salvage-preview.png` })
+  await page.mouse.click(640, 400)
+  await panel.getByText(/Собирает груз/).first().waitFor({ timeout: 3000 })
+  await page.waitForFunction(() => /\b15 из 25/.test(document.querySelector('[data-ui-id="selection"]')?.innerText.replace(/\s+/g, ' ')), null, { timeout: 12000 })
+  await page.screenshot({ path: `${output}/salvage-loaded.png` })
+  await page.waitForFunction(() => document.querySelector('[data-ui-id="selection"]')?.innerText.replace(/\s+/g, ' ').includes('Работа: сам'), null, { timeout: 12000 })
+}
+
+async function fieldService(page) {
+  await loadSave(page, 'tools/smoke/fieldSave.ts', 'Выездная бригада')
+  const panel = ui(page, 'selection')
+  await page.mouse.click(496, 400)
+  const parked = panel.getByText(/На стоянке 1\/1/)
+  await parked.waitFor({ timeout: 5000 })
+  const before = await panel.innerText()
+  assert.match(before, /Аккумуляторы/)
+  assert.match(before, /керосин/i)
+  await page.getByRole('button', { name: 'Аккумуляторы', exact: true }).click({ timeout: 3000 })
+  await panel.getByText(/вручную/).first().waitFor({ timeout: 3000 })
+  await page.screenshot({ path: `${output}/field-parked.png` })
+  await page.mouse.click(880, 425)
+  const recall = page.getByRole('button', { name: 'Пополнить', exact: true })
+  await recall.waitFor({ timeout: 5000 })
+  await page.screenshot({ path: `${output}/field-recall.png` })
+  await recall.click()
+  await page.mouse.move(620, 370)
+  await panel.getByText(/Обслуживание/).first().waitFor({ timeout: 5000 })
+  await page.screenshot({ path: `${output}/field-service.png` })
+  await panel.getByText(/100%/).first().waitFor({ timeout: 15000 })
+  await page.mouse.click(496, 400)
+  await parked.waitFor({ timeout: 5000 })
+  assert.match(await panel.innerText(), /3[.]\d\/6/)
+  await page.mouse.click(640, 233)
+  await page.getByRole('button', { name: 'Обслуживать', exact: true }).click({ timeout: 5000 })
+  await page.mouse.click(496, 425)
+  await page.getByText(/Выбрано 1\/16/).waitFor({ timeout: 3000 })
+  await page.keyboard.press('Enter')
+  await panel.getByText(/Авиамастерская/).first().waitFor({ timeout: 5000 })
+  await page.screenshot({ path: `${output}/field-convoy.png` })
+  await page.mouse.click(496, 425)
+  await parked.waitFor({ timeout: 3000 })
+  await page.mouse.click(350, 240, { button: 'right' })
+  await panel.getByText(/На стоянке 0\/1/).waitFor({ timeout: 3000 })
+  await parked.waitFor({ timeout: 6000 })
+}
+
+async function network(page) {
+  await loadSave(page, 'tools/smoke/networkSave.ts', 'Сеть складов')
+  const pick = async (x, y, label, name) => {
+    await page.mouse.click(x, y)
+    await ui(page, 'selection').getByText(label, { exact: true }).waitFor({ timeout: 5000 })
+    await page.mouse.move(260, 145)
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: `${output}/network-${name}.png` })
+  }
+  await pick(560, 325, 'Склад металла', 'store')
+  await pick(760, 325, 'Электростанция', 'isolated')
+  await pick(480, 385, 'Труба', 'pipe')
+}
+
+async function shuttle(page) {
+  await loadSave(page, 'tools/smoke/shuttleSave.ts', 'Рейс челнока')
+  const shot = name => page.screenshot({ path: `${output}/shuttle-${name}.png` })
+  const press = name => page.getByRole('button', { name, exact: true }).click({ timeout: 5000 })
+  await page.waitForTimeout(2300)
+  await shot('waiting')
+  await page.mouse.click(640, 425)
+  await press('Продажа')
+  // Отмечаем реальный запуск одноразовых буферов Web Audio, сохраняя воспроизведение и панораму.
+  await page.evaluate(() => {
+    window.shuttleAudio = []
+    const start = AudioBufferSourceNode.prototype.start
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      start.apply(this, args)
+      if (!this.loop && this.buffer) window.shuttleAudio.push({ at: performance.now(), ms: Math.round(this.buffer.duration * 1000) })
+    }
+  })
+  await press('Отправить')
+  await page.mouse.click(419, 373)
+  await page.mouse.move(90, 155)
+  const frame = async (ms, delay, name) => {
+    await page.waitForFunction(([ms, delay]) => window.shuttleAudio.some(sound =>
+      sound.ms === ms && performance.now() - sound.at >= delay), [ms, delay], { timeout: 4500 })
+    await shot(name)
+  }
+  await frame(1250, 360, 'entry')
+  await frame(2400, 500, 'approach')
+  await frame(2400, 1820, 'brake')
+  await frame(880, 550, 'load')
+  await frame(1080, 510, 'rise')
+  await frame(1520, 820, 'boost')
+  await frame(1000, 100, 'exit')
+  await frame(1000, 790, 'trail')
+  await frame(1000, 2450, 'empty')
+  const sounds = await page.evaluate(() => window.shuttleAudio)
+  const expected = [1250, 2400, 740, 880, 1080, 1520, 1000]
+  const flight = sounds.slice(sounds.findIndex(sound => sound.ms === expected[0])).filter(sound => expected.includes(sound.ms))
+  assert.deepEqual(flight.map(sound => sound.ms), expected)
+  console.log('Звуки челнока, мс от вызова', flight.map(sound => Math.round(sound.at - flight[0].at)))
+}
+
+async function aviation(page) {
+  await loadSave(page, 'tools/smoke/aviationSave.ts', 'Обслуживание')
+  await page.mouse.click(640, 425)
+  const panel = ui(page, 'selection')
+  await panel.getByText(/Аккумуляторы/).first().waitFor({ timeout: 5000 })
+  for (let i = 0; i < 7; i++) {
+    await page.screenshot({ path: `${output}/aviation-${i}.png` })
+    await page.waitForTimeout(380)
+  }
+  await panel.getByText(/Возврат|Обслуживание/).first().waitFor({ timeout: 12000 })
+  await page.screenshot({ path: `${output}/aviation-return.png` })
+  await panel.getByText(/100%/).first().waitFor({ timeout: 18000 })
+  await page.screenshot({ path: `${output}/aviation-charged.png` })
 }
 
 async function landing(page) {

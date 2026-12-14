@@ -1,11 +1,13 @@
+import { recallFlights } from '../units/flight'
 import { orderLanding, takeOff } from '../units/landing'
 import type { Entity } from '@kharos/engine/ecs'
 import { setWorking } from '../economy/assembly'
 import { embark, startAirlift, stopAirlift } from '../logistics/airlift'
+import { assignSalvage } from '../logistics/salvage'
 import { setCarry } from '../logistics/carrying'
 import { orderAttack } from '../combat/fight'
 import { isOwn, ownUnits } from '../common'
-import { Building, Converting, Deploys, Landing, Orders, Producer } from '../components'
+import { Building, Converting, Deploys, Flight, Landing, Orders, Path, Producer } from '../components'
 import { cancelBuild, demolish } from '../base/construction'
 import { cancelDeploy, orderDeploy, orderPack } from '../base/conversion'
 import { scuttle, surrender } from '../players/defeat'
@@ -14,7 +16,7 @@ import { handOver } from '../players/gift'
 import { assignHaulers, assignPickup, assignSupply } from '../logistics/hauling'
 import { setReserve } from '../logistics/flows'
 import { collectAt, linkSupply } from '../logistics/distribution'
-import { setWanted } from '../logistics/requests'
+import { setAutoSupply, setWanted } from '../logistics/requests'
 import { clearOrders, queueOrder, unitsOf } from './queue'
 import { ping } from '../players/pings'
 import type { Command } from './command'
@@ -63,6 +65,21 @@ function issuePointOrder(sim: Sim, player: number, order: Extract<Command, { typ
 }
 
 function dispatch(sim: Sim, player: number, order: Command, source: OrderSource): boolean {
+  if (order.type === 'autoSupply') {
+    return !order.queue && Array.isArray(order.units) && setAutoSupply(sim, player, order.units as Entity[], order.resource, order.on)
+  }
+  if (order.type === 'recall') return !order.queue && recallFlights(sim, player, order.units)
+  if (order.type === 'salvage') {
+    if (order.queue || !Array.isArray(order.units) || !isMapTile(sim, order.x, order.y)) return false
+    const accepted = assignSalvage(sim, player, order.units, order.x, order.y)
+    for (const id of accepted) {
+      const flight = sim.world.get(id, Flight)
+      if (flight) flight.destination = undefined
+      takeOff(sim, id)
+    }
+    clearOrders(sim, accepted, player)
+    return accepted.length > 0
+  }
   if (order.type === 'land') {
     if (order.queue) return false
     const accepted = orderLanding(sim, player, order.units, order.landed)
@@ -91,6 +108,16 @@ function dispatch(sim: Sim, player: number, order: Command, source: OrderSource)
   // Настройки и стройка из меню сохраняют текущую работу и очередь.
   if (command.type === 'stance' || command.type === 'filter' || command.type === 'build') return true
   const { world } = sim
+  // У разового перелёта нет собственной системы, которая продолжила бы его после обслуживания.
+  if (world.count(Flight)) {
+    const targets = 'plane' in command ? [command.plane as Entity] : unitsOf(command)
+    for (const id of targets) {
+      const flight = world.get(id, Flight)
+      if (!flight || !isOwn(sim, player, id)) continue
+      const path = command.type === 'move' && world.get(id, Path)
+      flight.destination = path ? { x: path.goalX, y: path.goalY } : undefined
+    }
+  }
   if (world.count(Landing)) {
     switch (command.type) {
       case 'move': case 'attack': case 'patrol': case 'haul': case 'supply': case 'pickup': case 'route': case 'serve': case 'carry':

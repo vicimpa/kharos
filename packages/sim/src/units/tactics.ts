@@ -1,3 +1,4 @@
+import { servicing } from './unitTypes'
 import type { Entity } from '@kharos/engine/ecs'
 import { NONE, isOwn, onTurn } from '../common'
 import { Landing, Armed, Path, Position, Tactics, Unit } from '../components'
@@ -168,7 +169,7 @@ export function patrol(sim: Sim) {
   const moves: { entity: Entity; x: number; y: number; leg?: boolean }[] = []
   for (const [entity, tactics, position] of world.query(Tactics, Position)) {
     // Идущего за боеприпасами ведёт снабжение: на место он вернётся, когда наполнит магазин.
-    if (world.has(entity, Landing) || tactics.resupply || world.has(entity, Path) || !onTurn(time, entity, RESUME_TICKS) || fighting(sim, entity)) continue
+    if (servicing(sim, entity) || world.has(entity, Landing) || tactics.resupply || world.has(entity, Path) || !onTurn(time, entity, RESUME_TICKS) || fighting(sim, entity)) continue
     if (tactics.patrol.length) {
       const count = tactics.patrol.length / 2
       const goalX = tactics.patrol[tactics.leg * 2]

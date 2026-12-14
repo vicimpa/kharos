@@ -1,4 +1,5 @@
 import type { Entity } from '@kharos/engine/ecs'
+import { servicing } from '../units/unitTypes'
 import { apply } from './apply'
 import { recipientFilter } from './recipients'
 import type { QueuedOrder } from './command'
@@ -21,7 +22,7 @@ function endless(sim: Sim, entity: Entity) {
 /** Нечем занят: не едет, не строит, не гонится за целью по приказу и не работает по приказу игрока. Дело без конца — не в счёт. */
 function idle(sim: Sim, entity: Entity) {
   const { world } = sim
-  if (world.has(entity, Airlift) || world.has(entity, Boarding) || world.has(entity, Passenger)) return false
+  if (servicing(sim, entity) || world.has(entity, Airlift) || world.has(entity, Boarding) || world.has(entity, Passenger)) return false
   if (endless(sim, entity)) return true
   if (world.has(entity, Path) || world.has(entity, Builds) || world.has(entity, Converting)) return false
   for (const gunner of [entity, ...turretsOf(sim, entity)]) {
@@ -32,7 +33,7 @@ function idle(sim: Sim, entity: Entity) {
   if (world.get(entity, Tactics)?.away) return false
   // Заявки зон грузовик возит и сам, без приказа: их очередь прерывает. Разовое поручение игрока — ждёт.
   const hauler = world.get(entity, Hauler)
-  if (hauler && (hauler.pickup !== NONE || hauler.supply !== NONE || hauler.order)) return false
+  if (hauler && (hauler.pickup !== NONE || hauler.salvage || hauler.supply !== NONE || hauler.order)) return false
   return true
 }
 

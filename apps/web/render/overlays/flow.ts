@@ -4,8 +4,10 @@ import type { Pass } from '../renderer'
 import { createLineProgram, createLines } from '../lines'
 import { BUILDINGS, isPipe } from '@kharos/sim/base'
 import { Batch, Building, Owner, Position, Site } from '@kharos/sim/components'
-import { zonesOf } from '@kharos/sim/economy'
+import { zonesOf, type Zone } from '@kharos/sim/economy'
 import { GOOD_COLORS } from '../art/colors'
+import { prefs } from '../../game/prefs'
+import { networkMarks, selectedNetworks } from './network'
 import type { Scene } from '../../game/scene'
 
 /** Сторона метки пачки в тайлах и толщина её тёмной обводки. */
@@ -34,7 +36,7 @@ export function createFlowPass(gl: WebGL2RenderingContext, scene: Scene): Pass {
    * Подземные отрезки своих колодцев: пунктир от колодца до парного, по графу сети (см. zones.ts). У колодца
    * без пары — красная метка: под землёй он ни с чем не связан.
    */
-  const drawWells = (camera: { x: number; y: number }) => {
+  const drawWells = (camera: { x: number; y: number }, selected: Set<Zone>, brightness: number) => {
     const { world } = scene.sim
     const paired = new Set<number>()
     for (const zone of zonesOf(scene.sim, scene.player)) {
@@ -50,7 +52,10 @@ export function createFlowPass(gl: WebGL2RenderingContext, scene: Scene): Pass {
         for (let step = 0.75; step < length - 0.5; step += 1) {
           const from = step / length
           const to = Math.min(step + 0.5, length - 0.5) / length
-          lines.push(one.x + (two.x - one.x) * from - camera.x, one.y + (two.y - one.y) * from - camera.y, one.x + (two.x - one.x) * to - camera.x, one.y + (two.y - one.y) * to - camera.y, 0.12, 0.25, 0.39, 0.56, 0.7)
+          const accent = selected.has(zone) ? brightness : 0
+          lines.push(one.x + (two.x - one.x) * from - camera.x, one.y + (two.y - one.y) * from - camera.y,
+            one.x + (two.x - one.x) * to - camera.x, one.y + (two.y - one.y) * to - camera.y,
+            0.12, 0.25, 0.39 + 0.53 * accent, 0.56 + 0.4 * accent, 0.7 + 0.3 * accent)
         }
       }
     }
@@ -70,6 +75,19 @@ export function createFlowPass(gl: WebGL2RenderingContext, scene: Scene): Pass {
       const halfWidth = width / 2 / camera.zoom + 1
       const halfHeight = height / 2 / camera.zoom + 1
       lines.clear()
+      const selected = selectedNetworks(scene)
+      const brightness = prefs().selection
+      const stroke = Math.max(1 / camera.zoom, Math.min(0.08, 3 / camera.zoom))
+      for (const zone of selected) {
+        for (const pipe of networkMarks(world, zone).pipes) {
+          const x = pipe.x - camera.x, y = pipe.y - camera.y
+          if (Math.abs(x) > halfWidth || Math.abs(y) > halfHeight) continue
+          const endX = pipe.endX - camera.x, endY = pipe.endY - camera.y
+          lines.push(x, y, endX, endY, stroke * 2.6, 0, 0.32 * brightness, 0.38 * brightness, 0.48 * brightness)
+          lines.push(x, y, endX, endY, stroke, 0.35 * brightness, 0.98 * brightness, brightness, brightness)
+        }
+      }
+      drawWells(camera, selected, brightness)
       for (const [, batch] of world.query(Batch)) {
         const share = (now - batch.sent) / Math.max(1, batch.arrive - batch.sent)
         if (share < 0 || share > 1) continue
@@ -109,7 +127,6 @@ export function createFlowPass(gl: WebGL2RenderingContext, scene: Scene): Pass {
           break
         }
       }
-      drawWells(camera)
       setBlend(gl, 'alpha')
       program.use(view)
       lines.draw()

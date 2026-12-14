@@ -1,18 +1,19 @@
 import { configuredWorkers } from '@kharos/server/workers'
 import assert from 'node:assert/strict'
 import { batchLand, DEFAULT_CONFIG, setTile, Terrain } from '@kharos/engine/terrain'
+import { ridgeTile } from './ridge'
 import type { Entity } from '@kharos/engine/ecs'
 import { createWorldWriter, loadWorld } from '@kharos/server/worldFile'
 import { createSim } from '@kharos/sim'
 import { BUILDINGS, type BuildingSpec, type BuildingType, canBuild } from '@kharos/sim/base'
 import { interceptorLack, warheadLack } from '@kharos/sim/combat'
-import { Building, Chaser, Interceptor, Missile, Owner, Position, Shield, Silo, Site } from '@kharos/sim/components'
+import { Building, Chaser, Drop, Flight, Hauler, Interceptor, Missile, Owner, Position, Shield, Silo, Site } from '@kharos/sim/components'
 import { type Topic, networkOf } from '@kharos/sim/economy'
-import { pipeRoute } from '@kharos/sim/logistics'
+import { pipeRoute, salvagePlan } from '@kharos/sim/logistics'
 import type { PlayerCommand } from '@kharos/sim/orders'
 import { allied, isDefeated } from '@kharos/sim/players'
 import { DEPOSIT_KINDS, type DepositSpot, addDeposit } from '@kharos/sim/terrain'
-import { spawnStartingUnits } from '@kharos/sim/units'
+import { recallable, spawnStartingUnits, unitSpec } from '@kharos/sim/units'
 import { battleStats } from './battleStats'
 import { campaignBase, type BaseSite, type CampaignBase } from './campaignBase'
 import { battleOrders, fightersOf, muster, setRally } from './campaignBattle'
@@ -43,7 +44,8 @@ if (!saved) batchLand(sim.land, () => {
   for (let y = -96; y < 96; y++) for (let x = -96; x < 96; x++) {
     const ridge = y >= -4 && y < 4 && Math.abs(x) > 9 && Math.abs(x) < 33
     const swamp = Math.abs(y) < 13 && Math.abs(x) > 62 && Math.abs(x) < 80
-    setTile(sim.land, x, y, { terrain: ridge ? Terrain.Mountain : swamp ? Terrain.Swamp : Terrain.Rock, tier: 0, cliff: false, biome: 0 })
+    if (ridge) ridgeTile(sim.land, x, y)
+    else setTile(sim.land, x, y, { terrain: swamp ? Terrain.Swamp : Terrain.Rock, tier: 0, cliff: false, biome: 0 })
   }
 })
 
@@ -186,6 +188,13 @@ async function develop() {
   await science('rockets')
   await science('flamer')
   await construction('barracks', 3, -7, 5)
+  await science('batteries')
+  await science('kerosene')
+  await construction('batteryPlant', 1, 0, -8)
+  await construction('kerosenePlant', 1, 2, 8)
+  await construction('fuelPad', 1, 7, 3)
+  await parallel(base => base.work('batteryPlant', true))
+  await parallel(base => base.work('kerosenePlant', true))
   await science('gunship')
   await science('bombing')
   await construction('airfield', 2, 7, 5)
@@ -229,6 +238,7 @@ async function fortify() {
     await stage(`ворота ${dx}`, base => base.build('gate', 1,
       { ...base.site, x: base.site.x + dx, y: base.site.y + base.site.front * 21 }, true))
   }
+  await stage('полевые авиамастерские', base => base.staff('airTender', 1))
   await parallel(setRally)
   await stage('крупные армии четырёх игроков', base => muster(base), 1500)
   report('армии и оборона', { forces: bases.map(base => ({ fighters: fightersOf(base).length, ...base.summary() })) })
@@ -333,8 +343,28 @@ async function war() {
     await base.send({ type: 'stance', units, stance: base === a ? 'defensive' : 'aggressive' })
   })
   await parallel((base, i) => push(base, bases[(i + 2) % 4], { x: base.site.x, y: base.site.front * 15 }, ['scout']))
-  await stats.advance(20)
+  // Оставляем снабжение под прикрытием стен. На открытом месте первые разведчики срывали подвоз.
+  await parallel(async base => {
+    const units = base.units().filter(unit => unit.type === 'airTender').map(unit => unit.id)
+    if (!units.length) return
+    // Две базы выделяют отдельный грузовик, две оставляют заявки свободному парку.
+    const truck = base.units().find(unit => unit.type === 'truck')
+    if (truck && base.player % 2 === 0) await base.send({ type: 'serve', units: [truck.id], buildings: units })
+    await base.send({ type: 'move', units, x: base.site.x + 4, y: base.site.y + base.site.front * 17 })
+  })
+  await stats.advance(10)
+  await parallel(async base => {
+    const low = base.units().filter(unit => {
+      const capacity = unitSpec(unit.type).flight?.seconds
+      const flight = base.view.world.get(unit.id, Flight)
+      return capacity && flight && flight.seconds < capacity * 0.75
+    })
+    const units = recallable(base.view, base.player, low.map(unit => unit.id))
+    if (units.length) await base.send({ type: 'recall', units })
+  })
+  await stats.advance(10)
   await a.send({ type: 'ping', x: c.site.x, y: 25 })
+  const collecting = new Set<number>()
   let rearAssault = false
   for (let round = 0; round < 105 && (ready(c) || ready(d)); round++) {
     assert.ok(ready(a) || ready(b), 'Союз потерял обе базы')
@@ -365,6 +395,29 @@ async function war() {
     await parallel(async base => {
       if (!ready(base)) return
       await base.trade()
+      // Один свободный грузовик на базу. Выбор района только по реплике своего игрока.
+      if (round >= 3 && !collecting.has(base.player)) {
+        const truck = base.units().find(({ id, type }) => {
+          const job = base.view.world.get(id, Hauler)
+          return type === 'truck' && job && !job.serve.length && !job.route.length && !job.order &&
+            job.mine === -1 && job.supply === -1 && job.from === -1 && job.to === -1
+        })
+        if (truck) {
+          let count = 0
+          let best
+          for (const [, drop, { x, y }] of base.view.world.query(Drop, Position)) {
+            if (!drop.expires || Math.hypot(base.site.x - x, base.site.y - y) > 36) continue
+            const { piles } = salvagePlan(base.view, base.player, [truck.id], x, y)
+            if (piles.length <= count) continue
+            count = piles.length
+            best = { x, y }
+          }
+          if (best) {
+            await base.send({ type: 'salvage', units: [truck.id], ...best })
+            collecting.add(base.player)
+          }
+        }
+      }
       if (round % 2 === 0) await muster(base, true)
     })
     await stats.advance(12)

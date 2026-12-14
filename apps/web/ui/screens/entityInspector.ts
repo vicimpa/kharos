@@ -44,6 +44,7 @@ function tasksOf(sim: GameView, entity: Entity): string[] {
     if (hauler.route.length) tasks.push(t('editor.task.route', { stops: hauler.route.map(nameOf).join(' → ') }))
     if (hauler.supply >= 0) tasks.push(t('editor.task.supplies', { name: nameOf(hauler.supply) }))
     if (hauler.pickup >= 0) tasks.push(t('editor.task.pickup'))
+    if (hauler.salvage) tasks.push(t('hud.job.salvage'))
     if (hauler.serve.length) tasks.push(t('editor.task.serves', { list: hauler.serve.map(nameOf).join(', ') }))
     if (hauler.from >= 0) tasks.push(t('editor.task.carries', { good: t(`goods.${hauler.resource}`), from: nameOf(hauler.from), to: hauler.to >= 0 ? nameOf(hauler.to) : '?' }))
   }

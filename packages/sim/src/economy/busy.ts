@@ -2,7 +2,7 @@ import type { Entity } from '@kharos/engine/ecs'
 import { canStartAssembly, cycleSeconds, hasRoom } from './assembly'
 import { BUILDINGS, type BuildingSpec } from '../base/buildings'
 import { NONE } from '../common'
-import { Armed, Assembly, Building, Busy, Converting, Interceptor, Inventory, Producer, Repair, Research, Shield, Silo, Site, Trade, Transfer } from '../components'
+import { Armed, Assembly, Building, Busy, Converting, Flight, Interceptor, Inventory, Producer, Repair, Research, Shield, Silo, Site, Trade, Transfer } from '../components'
 import { alwaysBusy, switchedOff } from './income'
 import { amountOf, roomFor } from './inventory'
 import { missingFor } from '../logistics/requests'
@@ -24,7 +24,7 @@ const HOLD = 2
 const EPSILON = 1e-6
 
 /** Есть ли у готового включённого потребителя дело. Вид, о котором тут ничего не сказано, занят всегда. */
-function working(sim: Sim, entity: Entity, spec: BuildingSpec) {
+function working(sim: Sim, entity: Entity, spec: BuildingSpec, servicing: Set<number>) {
   const { world } = sim
   // Переработка: есть руда и место под готовое.
   if (spec.refines) {
@@ -38,6 +38,8 @@ function working(sim: Sim, entity: Entity, spec: BuildingSpec) {
     const inventory = world.get(entity, Inventory)
     return !!inventory && canStartAssembly(assembly.recipe, inventory, EPSILON)
   }
+  if (spec.service && servicing.has(entity)) return true
+  if (spec.service && !spec.produces) return false
   // Производство: заказ начат или его материалы на месте.
   if (spec.produces) {
     const producer = world.get(entity, Producer)
@@ -73,13 +75,17 @@ function working(sim: Sim, entity: Entity, spec: BuildingSpec) {
 export function markBusy(sim: Sim) {
   const { world, time } = sim
   if (time.tick % BUSY_TICKS) return
+  const servicing = new Set<number>()
+  for (const [, flight] of world.query(Flight)) {
+    if (flight.station !== NONE && flight.phase !== 'returning' && flight.phase !== 'waiting') servicing.add(flight.station)
+  }
   const hold = HOLD / time.step
   for (const [entity, building] of world.query(Building)) {
     const spec: BuildingSpec = BUILDINGS[building.type]
     if ((spec.power ?? 0) >= 0 || alwaysBusy(spec)) continue
     const busy = world.get(entity, Busy)
     const off = world.has(entity, Site) || switchedOff(sim, entity)
-    if (!off && working(sim, entity, spec)) {
+    if (!off && working(sim, entity, spec, servicing)) {
       const until = time.tick + hold
       if (busy) busy.until = until
       else world.add(entity, Busy({ until }))

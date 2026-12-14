@@ -14,7 +14,7 @@ export const BACK = 11
 export const LIST = 8
 
 /** Страница сетки строителя: корень с разделами или сами здания раздела. */
-export type Page = 'root' | 'factoryHaul' | 'economy' | 'storage' | 'industry' | 'production' | 'military' | 'defense' | 'paving' | 'logistics' | 'filter' | 'reserve' | 'request' | 'supplyLine' | 'lineOre' | 'lineGoods' | 'flight' | 'sell' | 'buy' | 'autoSale' | 'ally' | 'ferryGoods' | 'ferryMore' | 'gift' | 'scuttle'
+export type Page = 'root' | 'factoryHaul' | 'economy' | 'storage' | 'industry' | 'production' | 'military' | 'defense' | 'paving' | 'logistics' | 'filter' | 'filterMore' | 'reserve' | 'request' | 'requestMore' | 'supplyLine' | 'lineOre' | 'lineGoods' | 'lineMore' | 'flight' | 'sell' | 'buy' | 'autoSale' | 'ally' | 'ferryGoods' | 'ferryMore' | 'gift' | 'scuttle'
 
 /** Ячейка сетки команд. */
 export interface Slot {

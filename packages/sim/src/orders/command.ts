@@ -14,6 +14,12 @@ import type { UnitType } from '../units/unitTypes'
  * Команды — простые данные, пригодные для JSON. Чтобы добавить команду, добавь её поля в session/src/host/command.ts и обработчик в orders/apply.ts.
  */
 export type PlayerCommand = (
+  /** Собрать доступный груз в районе указанного тайла. */
+  | { type: 'salvage'; units: number[]; x: number; y: number }
+  /** Досрочное обслуживание с продолжением текущего задания. */
+  | { type: 'recall'; units: number[] }
+  /** Автоматический подвоз к выбранному отсеку мобильной мастерской. */
+  | { type: 'autoSupply'; units: number[]; resource: Good; on: boolean }
   /** Посадка на ближайшем свободном месте или взлёт. */
   | { type: 'land'; units: number[]; landed: boolean }
   /** Разовый рейс или переправа. Груз со склада берётся только в первый рейс. */
@@ -47,7 +53,7 @@ export type PlayerCommand = (
   | { type: 'build'; building: BuildingType; x: number; y: number; builders: number[] }
   /** Привязать свои грузовики к своей шахте: они будут возить добытое из неё в хранилища, а не работать на заявки зон. */
   | { type: 'haul'; units: number[]; mine: number }
-  /** Послать свои грузовики обеспечить грузом своё здание или стройку: возят по их заявкам, пока те не кончатся. */
+  /** Обеспечить своё здание, стройку или машину до выполнения текущих заявок. */
   | { type: 'supply'; units: number[]; target: number }
   /** Заявка на продажу до amount единиц ресурса: грузовики свезут его в космопорт из хранилищ его зоны, потом придут кредиты. */
   | { type: 'sell'; port: number; resource: Resource; amount: number }
@@ -104,7 +110,7 @@ export type PlayerCommand = (
   | { type: 'abortLaunch'; silo: number }
   /** Дать своим грузовикам маршрут: свои здания-остановки по кругу. Меньше двух остановок — снять маршрут. */
   | { type: 'route'; units: number[]; stops: number[] }
-  /** Своим грузовикам — возить только по заявкам этих своих зданий. Пусто — снять назначение. */
+  /** Закрепить грузовики за зданиями и машинами. Пустой список снимает назначение. */
   | { type: 'serve'; units: number[]; buildings: number[] }
   /** Какие грузы возить своим грузовикам; пусто — любые. */
   | { type: 'filter'; units: number[]; goods: Good[] }

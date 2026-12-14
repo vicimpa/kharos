@@ -1,3 +1,4 @@
+import { clockOf } from '../../game/hud/format'
 import { rich, t } from '@kharos/i18n'
 import { type Good, RELIEF_BELOW, RELIEF_INCOME, WARES, resourceOf } from '@kharos/sim/economy'
 import type { HudState, Stack, TruckJob } from '../../game/hud/read'
@@ -26,7 +27,7 @@ function listOfDraft(ferry: FerryDraft) {
 
 /** Чем заняты выбранные грузовики — словами, с названиями зданий, см. TruckJob. */
 function jobText(job: TruckJob) {
-  const names = job.buildings.map((type) => t(`buildings.${type}`))
+  const names = job.targets.map(target => 'unit' in target ? t(`units.${target.unit}`) : t(`buildings.${target.building}`))
   const good = job.resource ? t(`goods.${job.resource}`) : ''
   switch (job.kind) {
     case 'carry':
@@ -71,12 +72,17 @@ function readiness(state: HudState, { hint }: Rows) {
   }
 }
 
-function armyCondition(state: HudState, { hint }: Rows) {
+function armyCondition(state: HudState, { hint, good }: Rows) {
   if (!state.army) return
   const { health, ammo, empty, armed } = state.army
   if (health < 1) hint(t('hud.armyHealth', { percent: percent(health) }))
   if (ammo !== null && ammo < 1) hint(t('hud.armyAmmo', { percent: percent(ammo) }))
   if (empty > 0) hint(t('hud.armyEmpty', { count: empty }), COLORS.warn)
+  for (const flight of state.flights) {
+    const { phase, seconds, capacity } = flight
+    hint([...good(flight.good), ` ${t(`goods.${flight.good}`)} · ${clockOf(seconds)} · ${percent(seconds / capacity)}`,
+      phase === 'flying' ? '' : ` · ${t(`hud.flight.${phase}`)}`], phase === 'waiting' || !seconds ? COLORS.warn : COLORS.soft)
+  }
   const { landing } = state
   if (landing && (landing.grounded.length || landing.rising)) {
     const phases = ['approach', 'descending', 'landed', 'rising'] as const
@@ -148,7 +154,7 @@ function freightStatus(state: HudState, { hint }: Rows) {
   }
 }
 
-function ammunition({ ammo, supplies, rods }: HudState, { good, hint }: Rows) {
+function ammunition({ ammo, supplies, rods, tender }: HudState, { good, hint }: Rows) {
   function stock(label: string, resource: Good, have: number, capacity: number, tip: string, warn: boolean) {
     hint([`${label}: `, ...good(resource, have, capacity), tip], warn ? COLORS.warn : COLORS.soft)
   }
@@ -160,6 +166,15 @@ function ammunition({ ammo, supplies, rods }: HudState, { good, hint }: Rows) {
     const empty = have <= 0
     const tip = empty ? t('hud.suppliesEmpty') : t('hud.suppliesTip', { radius: supplies.radius })
     stock(t(`goods.${resource}`), resource, have, capacity, tip, empty)
+  }
+  if (tender) {
+    const { parked, units, radius } = tender
+    hint(t('hud.flight.parked', { parked, total: units.length, radius }), parked ? COLORS.soft : COLORS.warn)
+    for (const { resource, have, capacity, automatic } of tender.bays) {
+      const empty = have < 1e-8
+      const status = !automatic ? t('hud.flight.manual') : empty ? t('hud.flight.delivery') : ''
+      stock(t(`goods.${resource}`), resource, Math.floor(have * 10) / 10, capacity, status, empty && automatic > 0)
+    }
   }
   if (rods) {
     stock(t('hud.rods'), 'rods', rods.have, rods.capacity, t(rods.burning ? 'hud.rodsTip' : 'hud.rodsEmpty'), rods.have <= 0 && !rods.burning)

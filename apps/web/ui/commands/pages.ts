@@ -33,7 +33,7 @@ function productionCommands(slots: Slots, state: HudState, step: StepSpec | unde
   // Страницы торговли закрывают собой заказ техники и разбор.
   if (production) {
     // На заводе девять ячеек под заказы. Транспорт занимает одну, отмена очереди остаётся доступной.
-    const fleet = production.options.filter(({ unit }) => unit === 'supplier' || unit === 'heavyTruck')
+    const fleet = production.options.filter(({ unit }) => unit === 'supplier' || unit === 'heavyTruck' || !!UNITS[unit].fieldService)
     const grouped = fleet.length > 1
     if (page === 'factoryHaul') {
       slots[BACK] = { label: t('common.back'), run: () => open('root') }
@@ -49,8 +49,11 @@ function productionCommands(slots: Slots, state: HudState, step: StepSpec | unde
       const inFleet = fleet.indexOf(option)
       if (page === 'factoryHaul' ? inFleet < 0 : grouped && inFleet >= 0) continue
       const { index, unit, cost, affordable, materials, missing, capped } = option
+      const drive = UNITS[unit].flight
       slots[page === 'factoryHaul' ? inFleet : index] = {
         label: t(`units.${unit}`),
+        about: drive ? t('hud.flight.tip', { seconds: drive.seconds })
+          : UNITS[unit].fieldService ? t('hud.flight.tenderTip') : undefined,
         unit,
         cost,
         materials,

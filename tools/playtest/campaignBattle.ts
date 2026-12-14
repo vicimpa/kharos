@@ -2,7 +2,7 @@ import { BUILDINGS } from '@kharos/sim/base'
 import { isEmpty } from '@kharos/sim/combat'
 import { Building, Ghost, Owner, Path, Position, Producer, Site } from '@kharos/sim/components'
 import { creditsOf } from '@kharos/sim/economy'
-import { type UnitType, flies, isFighter, unitSpec } from '@kharos/sim/units'
+import { type UnitType, flies, isFighter, servicing, unitSpec } from '@kharos/sim/units'
 import type { CampaignBase } from './campaignBase'
 
 type Quota = Partial<Record<UnitType, number>>
@@ -69,7 +69,7 @@ export function battleOrders() {
   const sectors = [[-16, 0], [0, -16], [16, 0], [0, 16], [-13, -13], [13, -13], [13, 13], [-13, 13]]
   async function push(base: CampaignBase, enemy: CampaignBase, waypoint: Point, wings: readonly Wing[] = ['line', 'siege', 'air', 'screen']) {
     const { world } = base.view
-    const army = fightersOf(base).filter(unit => !isEmpty(base.view, unit.id))
+    const army = fightersOf(base).filter(unit => !isEmpty(base.view, unit.id) && !servicing(base.view, unit.id))
     const buildings = []
     for (const [id, building, owner, at] of world.query(Building, Owner, Position)) {
       if (owner.player !== enemy.player || world.has(id, Ghost) || world.has(id, Site)) continue
@@ -87,6 +87,8 @@ export function battleOrders() {
       const importance = (type: keyof typeof BUILDINGS) => {
         if (wing === 'air' && type === 'rocketTurret') return 9
         if (wing === 'siege' && (type === 'cannonTurret' || type === 'wall' || type === 'gate')) return 7
+        // Разведанные заправки можно оставить без снабжения. Чужих запасов соперник не видит.
+        if (type === 'fuelPad' || type === 'charger') return 4
         if (type === 'generator' || type === 'shieldGenerator' || type === 'supplyDepot') return 5
         return 0
       }

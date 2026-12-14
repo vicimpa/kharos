@@ -1,6 +1,8 @@
 import { t } from '@kharos/i18n'
 import { NONE } from '@kharos/sim'
-import { type Good, ORES, WARES } from '@kharos/sim/economy'
+import { SALVAGE_RADIUS } from '@kharos/sim/logistics'
+import { warePage } from './freight'
+import { type Good, ORES } from '@kharos/sim/economy'
 import type { HudState } from '../../game/hud/state'
 import { BACK, CANCEL, type Actions, type Page, type Slot, type Slots } from './grid'
 
@@ -26,20 +28,20 @@ function stationCommands(slots: Slots, station: Station, request: NonNullable<Hu
     if (!line) return destination(resource ?? undefined)
     send({ type: 'linkSupply', from, to: line.to, resource: resource ?? undefined, keep, target, trucks })
   }
-  if (page === 'lineOre' || page === 'lineGoods') {
+  if (page === 'lineOre' || page === 'lineGoods' || page === 'lineMore') {
     const select = (resource: Good | null) => {
       set(resource, line?.keep ?? 0, line?.target ?? request.capacity, line?.trucks ?? [])
       if (line) open('supplyLine')
     }
     const ore = page === 'lineOre'
-    const list: readonly Good[] = ore ? ORES : WARES
+    const list = ore ? ORES : warePage(slots, request.goods, page, 'lineGoods', 'lineMore', open)
     list.forEach((good, i) => {
-      if (!request.goods.includes(good)) return
+      if (!good || !request.goods.includes(good)) return
       slots[i] = { label: t(`goods.${good}`), good, active: line?.resource === good, run: () => select(good) }
     })
     if (ore) slots[8] = { label: t('freight.allOre'), active: line?.resource === null, run: () => select(null) }
-    slots[10] = { label: ore ? t('freight.goods') : t('grid.ore'), run: () => open(ore ? 'lineGoods' : 'lineOre') }
-    slots[BACK] = { label: t('common.back'), run: () => open(line ? 'supplyLine' : 'root') }
+    if (!slots[10]) slots[10] = { label: ore ? t('freight.goods') : t('grid.ore'), run: () => open(ore ? 'lineGoods' : 'lineOre') }
+    slots[BACK] = { label: t('common.back'), run: () => open(!ore ? 'lineOre' : line ? 'supplyLine' : 'root') }
     return
   }
   if (page !== 'supplyLine') return
@@ -105,7 +107,40 @@ export function distributionCommands(slots: Slots, state: HudState, page: Page, 
       }
     }
   }
-  if (page === 'root' || page === 'flight') flightCommands(slots, state, page, actions)
+  if (page === 'root' && state.tender) {
+    const { units, bays } = state.tender
+    for (const { resource, automatic } of bays) {
+      const index = slots.findIndex(slot => !slot)
+      if (index < 0) break
+      const enabled = automatic === units.length
+      slots[index] = {
+        label: t(`goods.${resource}`), good: resource, lamp: enabled,
+        title: t(enabled ? 'hud.flight.pause' : 'hud.flight.resume', { count: automatic, total: units.length }),
+        run: () => send({ type: 'autoSupply', units, resource, on: !enabled }),
+      }
+    }
+  }
+  if (page === 'root' || page === 'flight') {
+    flightCommands(slots, state, page, actions)
+    if (page === 'root' && state.haul && !plane?.flight && !state.construction) {
+      const index = [6, 7, 5, 10].find(i => !slots[i])
+      const { units, job } = state.haul
+      if (index !== undefined) slots[index] = {
+        label: t('freight.salvage'), active: job.kind === 'salvage',
+        title: t('freight.tips.salvage', { radius: SALVAGE_RADIUS }),
+        run: () => freight({ kind: 'salvage', units }),
+      }
+    }
+    if (state.flights?.length) {
+      const slot = [5, 6, 7, 4, 8, 10].find(i => !slots[i])
+      if (slot !== undefined) slots[slot] = {
+        label: t('hud.flight.recall'),
+        title: t('hud.flight.recallTip'),
+        disabled: !state.recall.length,
+        run: () => send({ type: 'recall', units: state.recall }),
+      }
+    }
+  }
 }
 
 function landingSlot(landing: HudState['landing'], { send }: Actions): Slot | null {

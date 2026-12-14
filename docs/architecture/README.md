@@ -8,7 +8,7 @@
   → видимость игрока → снимок / дельта / слои карты → Replica → HUD, звук, WebGL
 ```
 
-[Точки входа и проверки](../development.md) · [Владельцы данных](ownership.md) · [Решения](decisions.md) · [Репликация](replication.md) · [Журнал проверок](../../.audit/refactoring/VERIFICATION.md)
+[Точки входа и проверки](../development.md) · [Владельцы данных](ownership.md) · [Решения](decisions.md) · [Снабжение авиации](../gameplay.md#как-снабжать-авиацию) · [Репликация](replication.md) · [Журнал проверок](../../.audit/refactoring/VERIFICATION.md)
 
 ## Кто зависит от кого
 

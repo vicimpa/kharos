@@ -27,6 +27,7 @@ export type CarryPick = 'source' | { from: number; resource: Good; amount: numbe
 
 /** У линии и сбора можно отметить группу рамкой. Остальным приказам нужна одна точка. */
 export type FreightPick =
+  | { kind: 'salvage'; units: number[] }
   | { kind: 'deliverOre'; mines: number[] }
   | { kind: 'gather'; station: number; picked: number[] }
   | { kind: 'assignLine'; from: number; picked: number[] }

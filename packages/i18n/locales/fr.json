@@ -19,6 +19,7 @@
     "gunship": "Hélicoptère d'assaut",
     "bomber": "Bombardier",
     "carrier": "Porte-drones",
+    "airTender": "Camion de piste",
     "supplier": "Véhicule de ravitaillement"
   },
   "buildings": {
@@ -70,12 +71,17 @@
     "cannonTurret": "Tourelle à canon",
     "laserTurret": "Tourelle laser",
     "arcTurret": "Tourelle à arc",
-    "shieldGenerator": "Générateur de bouclier"
+    "shieldGenerator": "Générateur de bouclier",
+    "batteryPlant": "Usine de batteries",
+    "kerosenePlant": "Unité de raffinage",
+    "keroseneTank": "Cuve de kérosène",
+    "charger": "Borne de recharge",
+    "fuelPad": "Station de ravitaillement"
   },
   "buildingInfo": {
     "command": "Le cœur de la base : il donne une zone de construction, un peu de revenus et produit constructeurs et camions. Le laser du toit frappe les ennemis dans toute la zone. Les constructeurs ne le bâtissent pas : c'est un MCV qui se déploie",
     "generator": "Produit de l'énergie pour la zone. Sans énergie, les bâtiments travaillent plus lentement ou s'arrêtent",
-    "accumulator": "Stocke le surplus d’énergie de la zone et le restitue quand la production manque : la base survit à une centrale détruite tant que la charge dure. Construit avec du lithium",
+    "accumulator": "Stocke le surplus d’énergie pour les pénuries. Nécessite du lithium et des batteries",
     "reactor": "Donne 60 d'énergie tant qu'une barre brûle : une par minute, les camions apportent les barres. Éteint, il économise les barres. Détruit avec du combustible, il explose et touche tout le monde autour — place-le derrière un mur et à l'écart",
     "silo": "Assemble une ogive nucléaire avec 20 barres et 10 composants et la lance sur n’importe quel point de la carte. Tout le monde apprend le lancement par le chat et voit le missile en vol, le site de lancement est marqué pour les joueurs dotés d’un radar. L’explosion de rayon 12 frappe tout le monde sans distinction, les boucliers ne l’arrêtent pas. Détruit avec une ogive à l’intérieur, il explose",
     "interceptor": "Assemble seul des missiles intercepteurs, un à la fois pour 600 crédits, 4 composants et 10 de carburant du réseau, et en garde jusqu’à 4. Chacun abat un missile nucléaire ennemi visant l’intérieur de son rayon de 80 dès qu’il y entre. Sans énergie, il assemble plus lentement ; éteint, il n’assemble ni ne tire",
@@ -108,7 +114,7 @@
     "windtrap": "Capte l'humidité du vent",
     "barracks": "Forme l'infanterie",
     "factory": "Produit les véhicules terrestres et les MCV pour de nouvelles bases",
-    "airfield": "Produit l'aviation. Au-dessus, l'aviation se réapprovisionne en munitions depuis les entrepôts de son réseau",
+    "airfield": "Produit des appareils, les réarme depuis le réseau et recharge les appareils légers",
     "lab": "Plusieurs laboratoires étudient un même sujet ensemble, plus vite",
     "repairStation": "Répare les véhicules et bâtiments proches contre des crédits, mais pas sous le feu ; l’infanterie proche se soigne plus vite. Consomme de l’énergie",
     "supplyDepot": "Garde des munitions pour les véhicules de ravitaillement et les charge avec son rayon quatre fois plus vite que les entrepôts. Camions et tuyaux le gardent plein ; il ne sert pas les autres demandes",
@@ -121,7 +127,12 @@
     "cannonTurret": "Canon à effet de zone contre les véhicules terrestres ; ne tire pas en l'air. Utilise les munitions de son propre stock",
     "laserTurret": "Laser sans munitions, alimenté par l'énergie de la zone. Très efficace contre les véhicules lourds ; tire aussi sur les aéronefs",
     "arcTurret": "Arc sans munitions, alimenté par l'énergie de la zone. Portée courte, mais il saute sur les voisins : idéal contre l'infanterie groupée ; quatre fois plus faible contre les unités volantes",
-    "shieldGenerator": "Un dôme de rayon 7 absorbe les dégâts infligés à vous et à vos alliés dessous depuis l’extérieur et depuis les airs ; qui entre frappe sans passer par le bouclier. S’éteint sans énergie"
+    "shieldGenerator": "Un dôme de rayon 7 absorbe les dégâts infligés à vous et à vos alliés dessous depuis l’extérieur et depuis les airs ; qui entre frappe sans passer par le bouclier. S’éteint sans énergie",
+    "batteryPlant": "Assemble des batteries à partir de métal et de silicium",
+    "kerosenePlant": "Raffine le carburant en kérosène",
+    "keroseneTank": "Stocke le kérosène pour le réseau",
+    "charger": "Stocke les batteries et recharge trois fois plus vite que l’aérodrome. La puissance est partagée entre appareils",
+    "fuelPad": "Ravitaille les appareils dans un rayon de trois cases. Les conduites et camions renouvellent le stock"
   },
   "rewards": {
     "deploy": "Centre de commandement déployé",
@@ -148,7 +159,9 @@
     "fuelOre": "Pétrole",
     "khariteOre": "Minerai de kharite",
     "lithiumOre": "Minerai de lithium",
-    "uraniumOre": "Minerai d’uranium"
+    "uraniumOre": "Minerai d’uranium",
+    "batteries": "Batteries",
+    "kerosene": "Kérosène"
   },
   "common": {
     "back": "Retour",
@@ -396,7 +409,7 @@
     "filterTip": "Quelles cargaisons le camion prend en « Auto » et « Itinéraire » ; rien de coché — toutes",
     "serve": "Desservir",
     "serveCount": "Desservir : {count}",
-    "serveTip": "Transporter seulement pour les bâtiments choisis : clique dessus — les camions leur apportent ce qui manque depuis n’importe quel entrepôt. Bouton droit ou Entrée — terminé, Échap — annuler",
+    "serveTip": "Ravitailler uniquement les bâtiments et véhicules sélectionnés. Clic droit ou Entrée pour valider, Échap pour annuler.",
     "carryOrNot": "Transporter ou non",
     "ore": "Minerai",
     "oreTip": "Transporter le minerai ou non",
@@ -431,19 +444,19 @@
     "keepStock": "Garder {amount}",
     "stopAutoSale": "Arrêter les ventes à venir. La commande en cours reste active.",
     "sellingTip": "Vente en cours : ouvrir la commande",
-    "sellTip": "Vendre des ressources à l'orbite",
+    "sellTip": "La navette récupère le fret rassemblé. Paiement {seconds} s après son appel",
     "buy": "Achat",
     "buyBusyTip": "Le spatioport est occupé par une vente",
     "buyTip": "Commander des ressources à l'orbite au triple du prix de vente",
     "noRoom": "Ne rentre pas dans le stock du spatioport",
-    "buyPrice": "{price} l'unité ; le vaisseau arrive dans 20 s",
+    "buyPrice": "{price} l’unité, livraison dans {seconds} s",
     "sellPrice": "{price} l'unité",
     "sellFar": "{price} l'unité. {here} dans le réseau du spatioport, les camions apportent le reste depuis d’autres réseaux",
     "send": "Expédier",
-    "sendTip": "Le vaisseau part avec ce qui a déjà été livré",
+    "sendTip": "Appeler la navette pour récupérer le fret déjà livré",
     "dropSale": "Annuler la commande",
     "give": "À un allié",
-    "giveTip": "Argent et fret à un allié : le vaisseau met 20 s",
+    "giveTip": "Livrer de l’argent et du fret à un allié en {seconds} s",
     "giveBusyTip": "Le spatioport est occupé : un vaisseau est déjà en route",
     "noAllies": "Aucun allié : proposez une alliance dans la liste avec Tab",
     "gift": "Donner à un allié",
@@ -676,8 +689,24 @@
       "serve": "Travail : transporte seulement pour : {list}",
       "mine": "Travail : transporte le minerai de la mine au raffinage",
       "supply": "Travail : approvisionne « {name} » — apporte ce qui manque",
+      "salvage": "Ramassage du fret dans la zone",
       "pickup": "Travail : ramasse la cargaison au sol",
       "mixed": "Les camions choisis ont des travaux différents"
+    },
+    "flight": {
+      "manual": " · manuel",
+      "pause": "Suspendre les livraisons. Les trajets en cours se termineront. Actif sur {count}/{total}.",
+      "resume": "Activer les livraisons automatiques. Actif sur {count}/{total}.",
+      "tenderTip": "Ravitaille les aéronefs à l’arrêt, même hors réseau. Les camions livrent les réserves automatiquement.",
+      "parked": "À l’arrêt {parked}/{total} · Rayon {radius}",
+      "delivery": " — en attente de livraison",
+      "recall": "Ravitaillement",
+      "recallTip": "Rejoindre un point de service proche et actif puis reprendre la mission. Disponible après une seconde de vol.",
+      "flying": "En vol",
+      "returning": "Retour",
+      "servicing": "Entretien",
+      "waiting": "Sans ravitaillement",
+      "tip": "{seconds} s de vol. Retour automatique quand la réserve est faible"
     }
   },
   "landing": {
@@ -693,6 +722,9 @@
   "freight": {
     "detach": "Désaffecter",
     "deliverOre": "Acheminer",
+    "salvage": "Récupérer",
+    "piles": "Tas visibles · {count}.",
+    "decay": "La première ferraille disparaît dans {seconds} s.",
     "gather": "Collecte",
     "assignLine": "Véhicules",
     "supplyTo": "Livraison",
@@ -716,6 +748,7 @@
     "manifest": "À bord {aboard} · en attente {waiting}",
     "tips": {
       "deliverOre": "Choisissez votre station pour tout le minerai extrait",
+      "salvage": "Choisissez le centre. Les camions ramassent le fret visible dans un rayon de {radius} cases selon leurs filtres.",
       "gather": "Sélectionnez les mines avec un cadre ou une par une. Répétez pour retirer",
       "assignLine": "Sélectionnez les véhicules par cadre ou un par un. Sans sélection, les véhicules libres assurent les trajets",
       "supplyTo": "Choisissez une autre station de destination",
@@ -743,7 +776,7 @@
     "place": "Placer",
     "placing": "Construction : {name}",
     "routing": "Itinéraire des camions",
-    "serving": "Desserte des bâtiments",
+    "serving": "Ravitaillement",
     "patrolling": "Patrouille",
     "aiming": "Frappe nucléaire",
     "deploying": "Déploiement du MCV",
@@ -761,7 +794,7 @@
       "pavingShort": " ; crédits insuffisants pour {short} cases — elles sont en jaune",
       "remove": "Trace un cadre sur ce qu'il faut démonter",
       "routing": "Clique dans l'ordre sur tes bâtiments avec entrepôt ; arrêts : {stops}",
-      "serving": "Clique sur tes bâtiments, un second clic retire ; marqués : {count}",
+      "serving": "Sélectionnez vos bâtiments et véhicules. Cliquez à nouveau pour les retirer. Sélection de {count}",
       "patrolling": "Clique jusqu'où patrouiller ; avec Maj — un point de plus",
       "aiming": "Clique sur la carte — la frappe tombera là",
       "deploying": "Clique où déployer : en vert c'est possible, le MCV s'y rend seul",
@@ -878,7 +911,9 @@
     "wells": "Puits",
     "bridges": "Ponts",
     "foundation": "Fondations",
-    "earthworks": "Terrassement"
+    "earthworks": "Terrassement",
+    "batteries": "Batteries",
+    "kerosene": "Kérosène"
   },
   "researchInfo": {
     "science": "Le premier laboratoire : toute recherche commence par lui",
@@ -928,7 +963,9 @@
     "wells": "Les puits font passer le tuyau sous terre : on roule et on bâtit dessus",
     "bridges": "Le pont est une route sur le marais",
     "foundation": "Les fondations rendent le sable constructible et accélèrent les chantiers",
-    "earthworks": "Les constructeurs rasent les montagnes et adoucissent les falaises"
+    "earthworks": "Les constructeurs rasent les montagnes et adoucissent les falaises",
+    "batteries": "Assemble des batteries à partir de métal et de silicium",
+    "kerosene": "Raffine le carburant en kérosène"
   },
   "tech": {
     "title": "Recherche",

@@ -1,7 +1,8 @@
+import { fieldGoods, servicing, unitSpec } from '../units/unitTypes'
 import type { Entity } from '@kharos/engine/ecs'
 import { isReady } from '../base/buildings'
 import { NONE, isOwn, onTurn } from '../common'
-import { Landing, Converting, Hauler, Inventory, Owner, Path } from '../components'
+import { Landing, Converting, Doomed, Hauler, Inventory, Owner, Path, Unit } from '../components'
 import { amountOf, beamFor, reachesStop, transfer } from '../economy/inventory'
 import { carriedBy, dropJob, HAUL_RETRY_TICKS, ownTrucks, releaseHauler, seekBeam, seekDue, type HaulPhase } from './haulers'
 import { lineBetween, permitsRoute } from './distribution'
@@ -58,17 +59,26 @@ export function setRoute(sim: Sim, player: number, units: Entity[], stops: Entit
   return trucks.length > 0
 }
 
-/** Сколько зданий может обслуживать грузовик. */
+// Мобильную цель снабжают по заявкам. Грузовик не забирает из неё груз на следующую остановку.
+export function canServe(sim: GameView, player: number, target: Entity) {
+  const { world } = sim
+  const unit = world.get(target, Unit)
+  if (!unit) return isStop(sim, player, target)
+  return isOwn(sim, player, target) && !world.has(target, Doomed) && world.has(target, Inventory)
+    && (!!unitSpec(unit.type).supplies || fieldGoods(sim, player, unit.type).length > 0)
+}
+
+/** Сколько получателей может обслуживать грузовик. */
 export const SERVE_LIMIT = 16
 
 /**
- * Назначает грузовики игрока обслуживать здания: дальше они возят только по их заявкам, беря груз в любых своих
- * хранилищах, цехах и шахтах. Годятся свои готовые здания со складом, повторы выбрасываются; пустой список снимает
- * назначение. Грузовик бросает прежнюю работу, шахту и маршрут; груз в кузове сначала отвезёт в хранилище.
+ * Грузовик возит только по заявкам отмеченных зданий и машин. Сырьё ищет на всех своих базах.
+ * Пустой список снимает назначение. Чужие и потерянные цели не прерывают прежнюю работу.
  */
 export function setServe(sim: Sim, player: number, units: Entity[], buildings: Entity[]) {
   const { world } = sim
-  const serve = [...new Set(buildings)].filter((building) => isStop(sim, player, building)).slice(0, SERVE_LIMIT)
+  const serve = [...new Set(buildings)].filter(target => canServe(sim, player, target)).slice(0, SERVE_LIMIT)
+  if (buildings.length && !serve.length) return false
   const trucks = ownTrucks(sim, player, units)
   for (const truck of trucks) {
     releaseHauler(sim, truck)
@@ -124,7 +134,7 @@ export function runRoutes(sim: Sim, measured?: (phase: HaulPhase) => void) {
   const ended: Entity[] = []
 
   world.batch([Hauler, Owner, Inventory], (truck, hauler, owner) => {
-    if (world.has(truck, Landing)) return
+    if (servicing(sim, truck) || world.has(truck, Landing)) return
     if (!hauler.route.length) return
     if (world.has(truck, Path) || world.has(truck, Converting)) return
     const player = owner.player

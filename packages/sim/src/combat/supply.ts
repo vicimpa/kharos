@@ -9,7 +9,7 @@ import type { GameView, Sim } from '../state'
 import { leaveHome, stanceOf } from '../units/tactics'
 import { TRACE_CELL } from '../terrain/traces'
 import { turretSpec } from './turrets'
-import { flies, unitSpec, type UnitType } from '../units/unitTypes'
+import { servicing, flies, unitSpec, type UnitType } from '../units/unitTypes'
 import { orderMove } from '../units/destination'
 import { WEAPONS, type WeaponSpec, type WeaponType } from './weapons'
 import { inCircles, linkGap, networkOf, zonesOf, type Zone } from '../economy/zones'
@@ -325,6 +325,7 @@ function refillMagazines(sim: Sim, sources: AmmoSources, seconds: number) {
     } else if (supplier) {
       magazine.ammo += take(supplier.stock, 'ammo', Math.min(capacity - magazine.ammo, supplier.rate * seconds))
     }
+    if (servicing(sim, entity)) continue
     if (tactics?.resupply) {
       if (inSupply) tactics.supplyTried.length = 0
       // Наполнил — встаёт и возвращается, куда помнит (patrol), и снова воюет по стойке. Путь у идущего за снабжением —

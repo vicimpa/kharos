@@ -1,8 +1,8 @@
 import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
 import { createWireFrame } from '@kharos/session/wire'
 import { createSim } from '@kharos/sim'
-import { Landing, Position, Unit } from '@kharos/sim/components'
-import { addCredits } from '@kharos/sim/economy'
+import { Flight, Inventory, Landing, ManualSupply, Position, Unit } from '@kharos/sim/components'
+import { addCredits, put } from '@kharos/sim/economy'
 import { exitAlliance, offerAlliance } from '@kharos/sim/players'
 import { spawnUnit } from '@kharos/sim/units'
 import { expect, test } from 'bun:test'
@@ -111,5 +111,43 @@ test('в тумане высота пропадает вместе с борто
     step(0.5)
     expect(world.has(plane, Unit)).toBe(true)
     expect(world.get(plane, Landing)?.height).toBe(0)
+  } finally { sim.destroy() }
+})
+
+test('хост принимает досрочное пополнение от владельца и скрывает расход мастерской от соперника', () => {
+  const sim = createSim({ ...options, fog: false, rules: { techTree: false } })
+  try {
+    for (const player of [1, 2]) addCredits(sim, player, 1000)
+    const plane = spawnUnit(sim, 'drone', 1, 20, 0)
+    const tender = spawnUnit(sim, 'airTender', 1, 0, 0)
+    const stock = sim.world.get(tender, Inventory)!
+    put(stock, 'batteries', 4)
+    const host = testHost(sim, undefined, { players: { a: 1, b: 2 }, names: {} })
+    const owner = join(host, 'a')
+    const enemy = join(host, 'b')
+    const step = (duration: number) => run(host, [owner, enemy], duration)
+    const order = { type: 'recall' as const, units: [plane] }
+    step(2)
+    const toggle = { type: 'autoSupply' as const, units: [tender], resource: 'kerosene' as const, on: false }
+    enemy.sim.send(toggle)
+    enemy.sim.send(order)
+    owner.sim.send({ ...order, queue: true })
+    owner.peer.receive(JSON.stringify({ type: 'command', command: { ...order, station: tender } }))
+    step(1)
+    expect(sim.world.get(plane, Flight)?.phase).toBe('flying')
+    expect(sim.world.has(tender, ManualSupply)).toBe(false)
+    owner.sim.send(toggle)
+    owner.sim.send(order)
+    step(TICK)
+    expect(owner.sim.world.get(plane, Flight)?.phase).toBe('returning')
+    expect(sim.world.get(plane, Flight)?.station).toBe(tender)
+    step(5)
+    expect(owner.sim.world.get(plane, Flight)?.phase).toBe('flying')
+    expect(owner.sim.world.get(tender, Inventory)?.items.batteries).toBeLessThan(4)
+    expect(enemy.sim.world.has(tender, Unit)).toBe(true)
+    expect(owner.sim.world.get(tender, ManualSupply)?.goods).toEqual(['kerosene'])
+    expect(enemy.sim.world.has(tender, ManualSupply)).toBe(false)
+    expect(enemy.sim.world.has(tender, Inventory)).toBe(false)
+    expect(enemy.sim.world.has(plane, Flight)).toBe(false)
   } finally { sim.destroy() }
 })

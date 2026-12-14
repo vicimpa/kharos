@@ -48,11 +48,12 @@ export function resolveOrder(sim: GameView, player: number, units: Entity[], poi
   // Работа для строителей: стройка, разбор, своё повреждённое — здание или юнит — или здание, которое улучшают.
   const damaged = seen ? sim.occupancy.at(x, y) : undefined
   const planned = seen ? siteAt(sim, x, y) : undefined
-  const broken = unitAt(true) ?? damaged
+  const ownUnit = unitAt(true)
+  const broken = ownUnit ?? damaged
   const site = planned ?? (broken !== undefined && (canRepair(sim, player, broken) || world.has(broken, Upgrade)) ? broken : undefined)
   const builders = units.some((entity) => world.has(entity, Repair))
-  // То, чему грузовики могут привезти груз: своя стройка или здание в точке.
-  const needy = planned ?? damaged
+  // Разовая доставка по заявке работает и для мобильных получателей.
+  const needy = planned ?? damaged ?? ownUnit
   const isTruck = (entity: Entity) => world.has(entity, Hauler)
   const trucks = units.some(isTruck)
   const drop = seen && trucks ? dropAt(sim, x, y) : undefined

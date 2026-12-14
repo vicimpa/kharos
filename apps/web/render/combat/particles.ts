@@ -11,6 +11,7 @@ import type { Frame, Pass } from '../renderer'
 import { createSprites } from '../sprites'
 import { BLAST_FRAMES, PUFF_KINDS } from './art'
 import { SILO_STEAM, chaserAt, launchProgress, missileAt, rocketLift } from '../../game/missiles'
+import { shuttleOrders, shuttleWake } from '../../game/shuttle'
 import type { Scene } from '../../game/scene'
 import { drawnAltitude, drawnPosition } from '../interpolation'
 
@@ -206,6 +207,19 @@ export function createSmokeUpdater(scene: Scene, atlas: UploadedAtlas, smoke: Qu
     const halfWidth = width / 2 / camera.zoom + 2
     const halfHeight = height / 2 / camera.zoom + 2
     smoke.clear()
+    // Двойной след остаётся позади сопел и с возрастом расползается по ветру.
+    const exhaust = (x: number, y: number, age: number, opacity: number, index: number) => {
+      const size = 0.38 + age * 0.5
+      const frame = atlas.frames[BLAST_FRAMES + index % PUFF_KINDS]
+      const drift = age * SMOKE_WIND
+      smoke.push(x - camera.x - size / 2 + windX * drift, y - camera.y - size / 2 + windY * drift - age * SMOKE_RISE,
+        size, size, frame.u, frame.v, frame.width, frame.height,
+        0.8 * day * opacity, 0.92 * day * opacity, day * opacity, opacity)
+    }
+    for (const [entity, order, at] of shuttleOrders(world)) {
+      if (Math.abs(at.x - camera.x) > halfWidth + 12 || Math.abs(at.y - camera.y) > halfHeight + 12) continue
+      shuttleWake(entity, at, order, time, exhaust)
+    }
     let kept = 0
     for (const item of puffs) {
       item.age += delta

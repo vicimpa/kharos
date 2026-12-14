@@ -6,17 +6,21 @@ import type { Pass } from '../renderer'
 import { createSpriteProgram, createSprites } from '../sprites'
 import { BUILDINGS, siteTicks } from '@kharos/sim/base'
 import {
-  Armed, Attached, Building, Converting, Orders, Owner, Path, Position, Producer, Site, Unit,
+  Armed, Attached, Building, Converting, Flight, Orders, Owner, Path, Position, Producer, Site, Unit,
 } from '@kharos/sim/components'
-import { buildTicks, networkOf } from '@kharos/sim/economy'
+import { buildTicks } from '@kharos/sim/economy'
 import { UNITS, unitSpec } from '@kharos/sim/units'
 import type { Scene } from '../../game/scene'
+import { networkMarks, selectedNetworks } from './network'
 import { statusLift } from './statusBars'
 import { prefs } from '../../game/prefs'
 import { drawnPosition } from '../interpolation'
 
 /** Сторона картинки кольца в пикселях. */
 const RING_SIZE = 64
+/** Длина плеча уголка в пикселях без тёмной каймы. */
+const MIN_ARM = 2
+const MAX_ARM = 20
 /** Насколько кольцо шире самого юнита, в тайлах. */
 const RING_MARGIN = 0.2
 /** Толщина рамок в пикселях экрана. */
@@ -24,8 +28,6 @@ const BORDER = 1
 const BOX_FILL_ALPHA = 0.12
 /** Насколько ярко подсвечены те, кого выберет рамка, пока её тянут. */
 const HIT_ALPHA = 0.5
-/** Насколько ярки рамки остальной сети труб выбранного здания или трубы. */
-const NETWORK_ALPHA = 0.35
 /** Высота полоски прогресса в пикселях экрана и её отступ от сущности в тайлах. */
 const BAR_HEIGHT = 4
 const BAR_GAP = 0.3
@@ -45,12 +47,16 @@ const QUEUE_ALPHA = 0.35
 type Color = readonly [number, number, number]
 /** Зелёный выделения — приглушённый: чистый резал глаз на тёмной земле. Яркость колец и рамок — в настройках, см. prefs.ts. */
 const SELECTED: Color = [0.45, 0.92, 0.55]
+const ACTIVE_BUILDING: Color = [0.6, 1, 0.53]
+const NETWORK: Color = [0.36, 0.94, 1]
 /** Пунктир к цели выбранного стрелка и рамка на ней. */
 const TARGET: Color = [1, 0.35, 0.3]
 const TARGET_ALPHA = 0.7
 const BAR_BACK: Color = [0.03, 0.05, 0.08]
 const BAR_CONVERTING: Color = [1, 0.8, 0.3]
 const BAR_PRODUCING: Color = [0.35, 0.65, 1]
+const BAR_CHARGE: Color = [0.2, 0.94, 1]
+const BAR_FUEL: Color = [1, 0.55, 0.23]
 const BAR_BUILDING: Color = [0.45, 0.9, 0.55]
 /** Рамка своей площадки, к которой строитель ещё не приступил: ночью чертёж на земле почти не виден. */
 const PLANNED: Color = [0.3, 0.6, 1]
@@ -76,12 +82,23 @@ const GROUP_ORDER = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']
 const GROUP_ALPHA = 0.75
 const GROUP_TEXT: Color = [0.95, 0.85, 0.45]
 
-/** Кольцо выделения и белый квадрат для рамок и полосок. */
+/** Кольцо, заливка и уголки. Один спрайт с каймой на угол, остальные три получаем отражением. */
 export function selectionSprites(): Sprite[] {
   const ring = new Pixmap(RING_SIZE, RING_SIZE)
   ring.ring(RING_SIZE / 2, RING_SIZE / 2, RING_SIZE / 2 - 3, 4, 0xffffff)
   const white = new Pixmap(4, 4).rect(0, 0, 4, 4, 0xffffff)
-  return [ring, white].map(ready)
+  const sprites = [ring, white]
+  for (let arm = MIN_ARM; arm <= MAX_ARM; arm++) {
+    const size = arm + 2
+    const stroke = arm < 5 ? 1 : arm < 10 ? 2 : 3
+    const corner = new Pixmap(size, size)
+    corner.rect(0, 0, size, stroke + 2, 0x0b121a)
+    corner.rect(0, 0, stroke + 2, size, 0x0b121a)
+    corner.rect(1, 1, arm, stroke, 0xffffff)
+    corner.rect(1, 1, stroke, arm, 0xffffff)
+    sprites.push(corner)
+  }
+  return sprites.map(ready)
 }
 
 /**
@@ -91,7 +108,7 @@ export function selectionSprites(): Sprite[] {
  */
 export function createSelectionPass(gl: WebGL2RenderingContext, scene: Scene, art: PackedAtlas): Pass {
   const atlas = uploadAtlas(gl, art)
-  const [ringFrame, whiteFrame] = atlas.frames
+  const [ringFrame, whiteFrame, ...corners] = atlas.frames
   // Середина кадра белой заливки: по краям текстуры цвет подмешивался бы от соседей.
   const whiteU = whiteFrame.u + whiteFrame.width / 2
   const whiteV = whiteFrame.v + whiteFrame.height / 2
@@ -104,17 +121,18 @@ export function createSelectionPass(gl: WebGL2RenderingContext, scene: Scene, ar
     sprites.push(x, y, width, height, whiteU, whiteV, 0, 0, r * alpha, g * alpha, b * alpha, alpha)
 
   /** Рамка толщиной border внутри прямоугольника. */
-  const frame = (x: number, y: number, width: number, height: number, border: number, color: Color) => {
-    rect(x, y, width, border, color)
-    rect(x, y + height - border, width, border, color)
-    rect(x, y, border, height, color)
-    rect(x + width - border, y, border, height, color)
+  const frame = (x: number, y: number, width: number, height: number, border: number, color: Color, alpha = 1) => {
+    rect(x, y, width, border, color, alpha)
+    rect(x, y + height - border, width, border, color, alpha)
+    rect(x, y, border, height, color, alpha)
+    rect(x + width - border, y, border, height, color, alpha)
   }
 
   return {
-    draw({ camera, view }) {
+    draw({ camera, view, width: screenWidth, height: screenHeight }) {
       const { world, time } = scene.sim
       const pixel = 1 / camera.zoom
+      const halfWidth = screenWidth * pixel / 2, halfHeight = screenHeight * pixel / 2
       sprites.clear()
 
       /** Где сущность на экране: верхний левый угол и размер в тайлах от камеры. Для юнита — описанный квадрат. */
@@ -247,12 +265,13 @@ export function createSelectionPass(gl: WebGL2RenderingContext, scene: Scene, ar
         rect(toX - camera.x + pixel, toY - camera.y - 0.9, 0.45, 0.3, SELECTED, 1)
       }
 
-      // Круг раздачи выбранной машины снабжения: свои внутри него пополняют магазины с её склада.
+      // Радиус снабжения и обслуживания. В пути авиамастерская свёрнута.
       for (const entity of scene.selection) {
         const unit = world.get(entity, Unit)
         const position = world.get(entity, Position)
-        const supplies = unit && unitSpec(unit.type).supplies
-        if (!supplies || !position) continue
+        const spec = unit && unitSpec(unit.type)
+        const supplies = spec?.supplies ?? (!world.has(entity, Path) && spec?.fieldService)
+        if (!unit || !supplies || !position) continue
         const center = drawnPosition(position, unit, time.alpha)
         const count = Math.ceil((Math.PI * 2 * supplies.radius) / step)
         for (let i = 0; i < count; i++) {
@@ -263,36 +282,47 @@ export function createSelectionPass(gl: WebGL2RenderingContext, scene: Scene, ar
         }
       }
 
-      /** Кольцо вокруг юнита или рамка вокруг здания; alpha — насколько ярко, до настройки игрока. */
+      // У выбранного здания длинные зелёные уголки. На остальных узлах сети
+      // короткие бирюзовые засечки, с отступом от соседей и тёмной подложкой.
       const brightness = prefs().selection
-      const mark = (entity: Entity, share: number) => {
+      const mark = (entity: Entity, share: number, linked = false) => {
         const bounds = boundsOf(entity)
         if (!bounds) return
+        const { x, y, width, height } = bounds
+        if (x + width < -halfWidth || y + height < -halfHeight || x > halfWidth || y > halfHeight) return
         const alpha = share * brightness
         if (bounds.round) {
-          sprites.push(
-            bounds.x, bounds.y, bounds.width, bounds.height,
-            ringFrame.u, ringFrame.v, ringFrame.width, ringFrame.height,
-            SELECTED[0] * alpha, SELECTED[1] * alpha, SELECTED[2] * alpha, alpha,
-          )
-        } else {
-          rect(bounds.x, bounds.y, bounds.width, pixel * 2, SELECTED, alpha)
-          rect(bounds.x, bounds.y + bounds.height - pixel * 2, bounds.width, pixel * 2, SELECTED, alpha)
-          rect(bounds.x, bounds.y, pixel * 2, bounds.height, SELECTED, alpha)
-          rect(bounds.x + bounds.width - pixel * 2, bounds.y, pixel * 2, bounds.height, SELECTED, alpha)
+          sprites.push(x, y, width, height, ringFrame.u, ringFrame.v, ringFrame.width, ringFrame.height,
+            SELECTED[0] * alpha, SELECTED[1] * alpha, SELECTED[2] * alpha, alpha)
+          return
+        }
+        const span = Math.min(width, height) * camera.zoom
+        const color = linked ? NETWORK : ACTIVE_BUILDING
+        if (span < 14) {
+          if (linked) rect(x + width * 0.25, y + height - 2 * pixel, width * 0.5, 2 * pixel, color, alpha)
+          else frame(x, y, width, height, pixel, color, alpha)
+          return
+        }
+        const inset = (linked && span >= 32 ? 2 : 0) * pixel
+        const arm = Math.max(MIN_ARM, Math.min(linked ? 9 : MAX_ARM, Math.round(span * (linked ? 0.16 : 0.26))))
+        const strength = linked ? alpha : Math.min(1, alpha * 1.32)
+        if (!linked) frame(x, y, width, height, pixel, color, alpha * 0.46)
+        const size = (arm + 2) * pixel
+        const corner = corners[arm - MIN_ARM]
+        for (const right of [false, true]) {
+          for (const bottom of [false, true]) {
+            sprites.push(right ? x + width - inset - size : x + inset, bottom ? y + height - inset - size : y + inset, size, size,
+              right ? corner.u + corner.width : corner.u, bottom ? corner.v + corner.height : corner.v,
+              right ? -corner.width : corner.width, bottom ? -corner.height : corner.height,
+              color[0] * strength, color[1] * strength, color[2] * strength, strength)
+          }
         }
       }
-      // Обзор сети: у выбранного своего здания, трубы или стройки — бледные рамки на всём, что с ним в одной сети.
-      // Чего в рамках нет, то от сети отрезано.
-      const networked = new Set<Entity>()
-      for (const entity of scene.selection) {
-        if (world.get(entity, Owner)?.player !== scene.player) continue
-        const network = networkOf(scene.sim, entity)
-        if (!network) continue
-        for (const member of network.buildings) networked.add(member)
-        for (const member of network.sites) networked.add(member)
+      for (const zone of selectedNetworks(scene)) {
+        for (const entity of networkMarks(world, zone).buildings) {
+          if (!scene.selection.has(entity)) mark(entity, 0.95, true)
+        }
       }
-      for (const entity of networked) if (!scene.selection.has(entity)) mark(entity, NETWORK_ALPHA)
       for (const entity of scene.selection) mark(entity, 1)
       // Кого выберет рамка, если отпустить её сейчас, — бледнее выбранных.
       for (const entity of scene.selectionBox?.hits ?? []) if (!scene.selection.has(entity)) mark(entity, HIT_ALPHA)
@@ -328,6 +358,12 @@ export function createSelectionPass(gl: WebGL2RenderingContext, scene: Scene, ar
         const top = bounds.y - statusLift(world, entity, camera.zoom) - BAR_GAP - height
         rect(bounds.x - pixel, top - pixel, bounds.width + pixel * 2, height + pixel * 2, BAR_BACK)
         rect(bounds.x, top, bounds.width * Math.min(1, Math.max(0, value)), height, color)
+      }
+      // Цвет полосы совпадает с цветом отсека. Данные борта видит только своя сторона.
+      if (scene.sim.rules.unitAmmo) for (const [entity, flight, unit, owner] of world.query(Flight, Unit, Owner)) {
+        if (owner.player !== scene.player || flight.phase !== 'servicing') continue
+        const drive = unitSpec(unit.type).flight!
+        bar(entity, flight.seconds / drive.seconds, drive.good === 'batteries' ? BAR_CHARGE : BAR_FUEL)
       }
       for (const [entity, converting, owner] of world.query(Converting, Owner)) {
         if (owner.player === scene.player) bar(entity, 1 - converting.left / converting.total, BAR_CONVERTING)

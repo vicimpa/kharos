@@ -85,10 +85,10 @@ export function campaignBase(client: Client, site: BaseSite) {
     await send({ type: 'produce', producer, unit })
     return true
   }
-  async function staff(unit: 'builder' | 'truck', count: number) {
+  async function staff(unit: 'builder' | 'truck' | 'airTender', count: number) {
     const have = units().filter(entry => entry.type === unit).length
     if (have >= count) return true
-    const core = ready('command')[0]
+    const core = ready(unit === 'airTender' ? 'factory' : 'command')[0]
     const pending = world.get(core, Producer)?.queue.filter(type => type === unit).length ?? 0
     if (have + pending < count) await produce(core, unit)
     return false

@@ -28,12 +28,13 @@ export const addCargo = (map: Map<Entity, Amounts>, entity: Entity, resource: Go
   amounts[resource] = (amounts[resource] ?? 0) + amount
 }
 
-export function flowsOf(sim: GameView, except = NONE as Entity): Flows {
+/** При сборе ничейных грузов считаем только свои брони. Чужой рейс не даёт прав на кучу до погрузки. */
+export function flowsOf(sim: GameView, except = NONE as Entity, player?: number): Flows {
   const flows = emptyFlows()
   countPipeDeliveries(sim, flows)
   // Дробные партии суммируются в одном порядке на каждом тике.
-  const hasManualOrders = countAutomaticTrips(sim, flows, except)
-  if (hasManualOrders) countManualTrips(sim, flows, except)
+  const hasManualOrders = countAutomaticTrips(sim, flows, except, player)
+  if (hasManualOrders) countManualTrips(sim, flows, except, player)
   countBuilderTrips(sim, flows, except)
   if (sim.world.count(Airlift)) {
     for (const [plane, flight, cargo] of sim.world.query(Airlift, Inventory)) {
@@ -65,10 +66,10 @@ function countBuilderTrips(sim: GameView, flows: Flows, except: Entity) {
   }
 }
 
-function countAutomaticTrips(sim: GameView, flows: Flows, except: Entity) {
+function countAutomaticTrips(sim: GameView, flows: Flows, except: Entity, player?: number) {
   let hasManualOrders = false
   sim.world.batch([Hauler, Inventory], (truck, hauler, cargo) => {
-    if (truck === except) return
+    if (truck === except || (player !== undefined && !isOwn(sim, player, truck))) return
     if (hauler.order) hasManualOrders = true
     if (hauler.to === NONE && hauler.from === NONE) return
     const carried = amountOf(cargo, hauler.resource)
@@ -89,10 +90,10 @@ export function manualTripAmount(order: CarryOrder, cargo: ReturnType<typeof Inv
   return Math.min(order.left, load)
 }
 
-function countManualTrips(sim: GameView, flows: Flows, except: Entity) {
+function countManualTrips(sim: GameView, flows: Flows, except: Entity, player?: number) {
   sim.world.batch([Hauler, Inventory], (truck, hauler, cargo) => {
     const order = hauler.order
-    if (truck === except || !order) return
+    if (truck === except || !order || (player !== undefined && !isOwn(sim, player, truck))) return
     const carried = amountOf(cargo, order.resource)
     const planned = manualTripAmount(order, cargo, carried)
     addCargo(flows.incoming, order.to as Entity, order.resource, planned)

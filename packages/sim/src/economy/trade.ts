@@ -24,7 +24,7 @@ export const BUY_MARKUP = 3
 export const BUY_SECONDS = SELL_SECONDS
 
 /** Сколько тиков летит корабль этого космопорта: с уровнем рейс короче во столько же раз, во сколько больше трюм. */
-export const flightTicks = (sim: Sim, port: Entity, seconds: number) => Math.round(seconds / levelFactor(levelOf(sim.world, port)) / sim.time.step)
+export const flightTicks = (sim: GameView, port: Entity, seconds: number) => Math.round(seconds / levelFactor(levelOf(sim.world, port)) / sim.time.step)
 
 /** Продаётся ли ресурс с орбиты: уран — нет, его только добывают (ResourceSpec.mined). */
 export const isOrbital = (resource: Resource) => !RESOURCE_SPECS[resource].mined
@@ -149,7 +149,7 @@ export function saleLimit(sim: GameView, port: Entity, resource: Resource, stock
  * Заявка на продажу до amount единиц ресурса. Товар остаётся в хранилищах, пока его не привезут: космопорт
  * заказывает его, и из своей сети он идёт по трубам (см. pipes.ts), а из других сетей его везут свободные
  * грузовики (см. logistics/dispatch.ts). Для заявки доступен свободный запас всех зон игрока. Когда привезено всё,
- * корабль улетает и через SELL_SECONDS приносит кредиты по цене ресурса. Продаётся целое число единиц и не больше,
+ * порт вызывает челнок. После окончания рейса игрок получает кредиты по цене ресурса. Продаётся целое число единиц и не больше,
  * чем помещается в трюм космопорта. Пока заявка не закрыта, новую космопорт не берёт.
  */
 export function sell(sim: Sim, player: number, port: Entity, resource: Resource, amount: number) {
@@ -167,7 +167,7 @@ function openSale(sim: Sim, port: Entity, resource: Resource, amount: number) {
 }
 
 /**
- * Закрывает заявку раньше срока: корабль улетает с тем, что уже привезли, а если не привезли ничего — заявка
+ * Закрывает заявку раньше срока. Челнок заберёт то, что уже привезли. Если груза нет, заявка
  * просто снимается. Улетевший корабль не вернуть.
  */
 export function closeSale(sim: Sim, player: number, port: Entity) {
@@ -242,7 +242,7 @@ function sellSurplus(sim: Sim) {
   }
 }
 
-/** Раз в тик: корабли с полным грузом улетают, а за долетевшие платят. */
+/** Раз в тик порт вызывает челнок к готовому грузу и завершает рейсы с истёкшим сроком. */
 export function trade(sim: Sim) {
   const { world } = sim
   const done: { port: Entity; player: number }[] = []

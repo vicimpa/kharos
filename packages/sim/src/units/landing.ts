@@ -6,7 +6,7 @@ import type { GameView, Sim } from '../state'
 import { UnitGrid } from './grid'
 import { isWalkable } from './passability'
 import { unitSpace } from './space'
-import { flies, MAX_UNIT_RADIUS, unitSpec } from './unitTypes'
+import { servicing, flies, MAX_UNIT_RADIUS, unitSpec } from './unitTypes'
 
 const SEARCH_RADIUS = 5
 const LAND_SECONDS = 1
@@ -26,7 +26,7 @@ export function landingMode(sim: GameView, player: number, entity: Entity) {
   const unit = world.get(entity, Unit)
   if (!unit || !flies(unit.type) || !isOwn(sim, player, entity) || world.has(entity, Airlift) || world.has(entity, Doomed)) return
   const state = world.get(entity, Landing)
-  if (!state) return 'air'
+  if (!state) return servicing(sim, entity) ? undefined : 'air'
   if (state.rising) return 'rising'
   return state.height === 1 ? 'approach' : state.height === 0 ? 'landed' : 'descending'
 }

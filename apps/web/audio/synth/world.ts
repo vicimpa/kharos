@@ -153,35 +153,68 @@ function zap(rate: number, variant: number) {
   })
 }
 
-/** Корабль космопорта взлетает: прогрев, рёв двигателей нарастает и уходит вверх, светлея и стихая. */
-function shipLaunch(rate: number, variant: number) {
-  let t = 0
-  const roar = lowpass(rate, () => 300 + 2500 * Math.min(1, t / 1.2))
-  const deep = lowpass(rate, 90)
+/** На входе в систему слышен нисходящий свист и раскрытие перехода, при уходе — короткое схлопывание. */
+function warp(rate: number, variant: number, arriving: boolean) {
+  const peak = arriving ? 0.43 : 0.19
+  const tuning = 0.96 + random(variant + 3101)() * 0.08
+  const air = bandpass(rate, 1800 * tuning, 1.4)
+  const rumble = lowpass(rate, 170)
   let phase = 0
-  return render(rate, 3.5, variant, (time, noise) => {
-    t = time
+  return render(rate, arriving ? 1.25 : 1, variant, (t, noise) => {
     const n = noise()
-    phase += (2 * Math.PI * (300 + 900 * Math.min(1, time / 1.5))) / rate
-    const swell = attack(time, 1) * decay(Math.max(0, time - 1.3), 0.9)
-    return (roar(n) * 2 + deep(n) * 2.5 + Math.sin(phase) * 0.12) * swell
+    const offset = t - peak
+    const sweep = Math.min(1, t / (peak + 0.21))
+    phase += 2 * Math.PI * tuning * (100 + 940 * (arriving ? 1 - sweep : sweep) ** 2) / rate
+    const swell = offset < 0 ? (t / peak) ** 2 : decay(offset, arriving ? 0.16 : 0.055)
+    const snap = offset < 0 ? 0 : decay(offset, 0.035)
+    const tail = offset < 0 ? 0 : decay(offset, 0.23)
+    const bass = Math.sin(2 * Math.PI * (58 * offset + 5 * (1 - decay(Math.max(0, offset), 0.05))))
+    return (Math.sin(phase) * 0.25 + air(n) * 0.85) * swell + n * snap * 0.85 + (bass * 0.55 + rumble(n) * 2.8) * tail
   })
 }
 
-/** Корабль садится: рёв спускается сверху и тяжелеет, касание — глухой удар, шипит сброс давления. */
-function shipLand(rate: number, variant: number) {
-  let t = 0
-  const roar = lowpass(rate, () => 2500 - 2100 * Math.min(1, t / 2))
-  const deep = lowpass(rate, 90)
-  const hiss = highpass(rate, 2500)
-  const touch = lowpass(rate, 150)
-  return render(rate, 3.5, variant, (time, noise) => {
-    t = time
+/** Шум потока и две турбины с небольшой расстройкой. На посадке слышно включение тормозных двигателей. */
+function engines(rate: number, variant: number, phase: 'brake' | 'lift' | 'boost') {
+  const duration = phase === 'brake' ? 2.4 : phase === 'lift' ? 1.08 : 1.52
+  const tuning = 0.96 + random(variant + 3150)() * 0.08
+  let power = 0
+  const roar = lowpass(rate, () => 270 + 1850 * power)
+  const deep = lowpass(rate, 110)
+  const vent = bandpass(rate, 1300, 1.6)
+  let angle = 0
+  return render(rate, duration, variant, (t, noise) => {
     const n = noise()
-    const engine = (roar(n) * 2 + deep(n) * 2) * attack(time, 0.8) * (time < 2.2 ? 1 : decay(time - 2.2, 0.15))
-    const thump = time > 2.2 ? touch(n) * decay(time - 2.2, 0.08) * 6 : touch(0)
-    const vent = time > 2.4 ? hiss(n) * attack(time - 2.4, 0.03) * decay(time - 2.4, 0.35) * 0.8 : 0
-    return engine + thump + vent
+    const u = t / duration
+    power = phase === 'brake' ? (1 - u) ** 2 : phase === 'lift' ? 0.4 * u : 0.4 + 0.6 * u ** 2
+    angle += 2 * Math.PI * tuning * (78 + 228 * power) / rate
+    const turbines = Math.sin(angle) + 0.55 * Math.sin(angle * 2.016)
+    const thrust = roar(n) * 1.8 + deep(n) * 2.8 + turbines * 0.12
+    const brake = phase === 'brake' ? Math.exp(-(((t - 1.45) / 0.27) ** 2)) : 0
+    const envelope = attack(t, phase === 'lift' ? 0.38 : 0.1) * attack(duration - t, 0.2)
+    return (thrust * (0.45 + power) + vent(n) * brake * 0.65) * envelope
+  })
+}
+
+/** Шасси касается платформы, амортизаторы сбрасывают давление. */
+function shipLand(rate: number, variant: number) {
+  const touch = clangAt(rate, 0.005, 96, 0.85, variant + 3160)
+  const hiss = highpass(rate, 2600)
+  return render(rate, 0.74, variant, (t, noise) => {
+    const n = noise()
+    const vent = Math.max(0, t - 0.075)
+    return touch(t, n) + hiss(n) * attack(vent, 0.03) * decay(vent, 0.18) * 0.55
+  })
+}
+
+/** Замки трюма срабатывают по очереди вместе с огнями на крышке. */
+function shipLoad(rate: number, variant: number) {
+  const locks = [0.02, 0.25, 0.48].map((at, i) => clangAt(rate, at, 255 - 36 * i, 0.55, variant + 3170 + i))
+  const servo = bandpass(rate, 690, 3)
+  return render(rate, 0.88, variant, (t, noise) => {
+    const n = noise()
+    let output = servo(n) * attack(t, 0.04) * Math.max(0, 1 - t / 0.55)
+    for (const lock of locks) output += lock(t, n)
+    return output
   })
 }
 
@@ -276,8 +309,13 @@ export const WORLD_SOUNDS = {
   sizzle,
   burn,
   zap,
-  shipLaunch,
+  warpIn: (rate: number, variant: number) => warp(rate, variant, true),
+  shipBrake: (rate: number, variant: number) => engines(rate, variant, 'brake'),
   shipLand,
+  shipLoad,
+  shipLaunch: (rate: number, variant: number) => engines(rate, variant, 'lift'),
+  shipBoost: (rate: number, variant: number) => engines(rate, variant, 'boost'),
+  warpOut: (rate: number, variant: number) => warp(rate, variant, false),
   coins,
   gift,
   defeat,

@@ -19,6 +19,7 @@
     "gunship": "Gunship",
     "bomber": "Bomber",
     "carrier": "Carrier",
+    "airTender": "Air service truck",
     "supplier": "Supply Rig"
   },
   "buildings": {
@@ -70,12 +71,17 @@
     "cannonTurret": "Cannon Turret",
     "laserTurret": "Laser Turret",
     "arcTurret": "Arc Turret",
-    "shieldGenerator": "Shield Generator"
+    "shieldGenerator": "Shield Generator",
+    "batteryPlant": "Battery plant",
+    "kerosenePlant": "Fuel purifier",
+    "keroseneTank": "Jet fuel tank",
+    "charger": "Charging station",
+    "fuelPad": "Refueling pad"
   },
   "buildingInfo": {
     "command": "The heart of the base: gives a build zone and a little income, and produces builders and trucks. The roof laser hits enemies anywhere in the zone. Builders cannot raise it — an MCV deploys into it",
     "generator": "Produces power for the zone. Without power, buildings work slower or stop",
-    "accumulator": "Stores surplus zone power and releases it when generation falls short: the base survives a destroyed power plant while the charge lasts. Built from lithium",
+    "accumulator": "Stores surplus power and releases it during shortages. Requires lithium and batteries",
     "reactor": "Gives 60 power while a rod burns: one per minute, trucks bring the rods. Switched off, it saves rods. Destroyed with fuel inside, it explodes and hits everyone around — keep it behind a wall and out of the way",
     "silo": "Assembles a nuclear warhead from 20 rods and 10 parts and launches it at any point on the map. Everyone learns of the launch in chat and sees the missile in flight, players with a radar get the launch site marked. The blast of radius 12 hits everyone alike, shields do not stop it. Destroyed with a warhead inside, it explodes",
     "interceptor": "Assembles interceptor missiles by itself, one at a time for 600 credits, 4 parts and 10 fuel from the network, and holds up to 4. Each shoots down one enemy nuclear missile aimed inside its radius of 80 as soon as that missile enters it. Assembles slower without power; switched off, it neither assembles nor fires",
@@ -108,7 +114,7 @@
     "windtrap": "Catches moisture from the wind",
     "barracks": "Trains infantry",
     "factory": "Builds ground vehicles and MCVs for new bases",
-    "airfield": "Builds aircraft. Aircraft over it rearm from its network's storage",
+    "airfield": "Builds aircraft, rearms them from network stores and charges light aircraft",
     "lab": "Several laboratories research one topic together, faster",
     "repairStation": "Repairs nearby vehicles and buildings for credits, but not under fire; infantry nearby heals faster. Needs power",
     "supplyDepot": "Holds ammo for supply rigs and loads them with its beam four times faster than storage. Trucks and pipes keep it full; it does not give ammo to other requests",
@@ -121,7 +127,12 @@
     "cannonTurret": "A splash cannon against ground vehicles; cannot hit aircraft. Fires ammo from its own store",
     "laserTurret": "A laser that needs no ammo and runs on zone power. Especially strong against heavy vehicles; hits aircraft too",
     "arcTurret": "An arc that needs no ammo and runs on zone power. Short range, but it jumps to neighbours: made for infantry crowds; four times weaker against aircraft",
-    "shieldGenerator": "A dome of radius 7 absorbs damage to you and your allies beneath it from shooters outside and from the air; anyone who gets inside hits past the shield. Goes down without power"
+    "shieldGenerator": "A dome of radius 7 absorbs damage to you and your allies beneath it from shooters outside and from the air; anyone who gets inside hits past the shield. Goes down without power",
+    "batteryPlant": "Assembles batteries from metal and silicon",
+    "kerosenePlant": "Refines fuel into jet fuel",
+    "keroseneTank": "Stores jet fuel for network orders",
+    "charger": "Stores batteries and charges aircraft three times faster than an airfield. Aircraft share the power",
+    "fuelPad": "Refuels aircraft within three tiles. Pipes and trucks restock it automatically"
   },
   "rewards": {
     "deploy": "Command Center deployed",
@@ -148,7 +159,9 @@
     "fuelOre": "Oil",
     "khariteOre": "Kharite ore",
     "lithiumOre": "Lithium ore",
-    "uraniumOre": "Uranium ore"
+    "uraniumOre": "Uranium ore",
+    "batteries": "Batteries",
+    "kerosene": "Jet fuel"
   },
   "common": {
     "back": "Back",
@@ -396,7 +409,7 @@
     "filterTip": "Which goods the truck takes in Auto and Route; nothing marked — any",
     "serve": "Serve",
     "serveCount": "Serve: {count}",
-    "serveTip": "Carry only for chosen buildings: click them — trucks bring them what they lack from any of your stores. Right button or Enter — done, Esc — cancel",
+    "serveTip": "Supply only the selected buildings and vehicles. Right-click or press Enter to confirm, Esc to cancel.",
     "carryOrNot": "Carry it or not",
     "ore": "Ore",
     "oreTip": "Carry ore or not",
@@ -431,19 +444,19 @@
     "keepStock": "Keep {amount}",
     "stopAutoSale": "Stop future sales. The current order stays active.",
     "sellingTip": "A sale is in progress: open the order",
-    "sellTip": "Sell resources to orbit",
+    "sellTip": "A shuttle collects the assembled cargo. Payment arrives {seconds} s after the call",
     "buy": "Buy",
     "buyBusyTip": "The spaceport is busy selling",
     "buyTip": "Order resources from orbit at three times the selling price",
     "noRoom": "Does not fit in the spaceport store",
-    "buyPrice": "{price} per unit; the ship arrives in 20 s",
+    "buyPrice": "{price} per unit, delivery in {seconds} s",
     "sellPrice": "{price} per unit",
     "sellFar": "{price} per unit. {here} in the spaceport's network, trucks bring the rest from other networks",
     "send": "Send",
-    "sendTip": "The ship leaves with what has been delivered so far",
+    "sendTip": "Call a shuttle for the cargo already on the pad",
     "dropSale": "Cancel order",
     "give": "To ally",
-    "giveTip": "Money and cargo to an ally: the ship flies for 20 s",
+    "giveTip": "Deliver credits and cargo to an ally in {seconds} s",
     "giveBusyTip": "The spaceport is busy: a ship is already under way",
     "noAllies": "No allies: offer an alliance in the Tab list",
     "gift": "Give to ally",
@@ -676,8 +689,24 @@
       "serve": "Job: carries only for: {list}",
       "mine": "Job: hauls ore from the mine to refining",
       "supply": "Job: supplying {name} — brings what it lacks",
+      "salvage": "Collecting cargo in the area",
       "pickup": "Job: clearing goods off the ground",
       "mixed": "The selected trucks have different jobs"
+    },
+    "flight": {
+      "manual": " · manual",
+      "pause": "Pause new deliveries. Trucks in transit will finish. Active on {count}/{total}.",
+      "resume": "Enable automatic deliveries. Active on {count}/{total}.",
+      "tenderTip": "Services aircraft while parked, even off grid. Trucks deliver supplies automatically.",
+      "parked": "Parked {parked}/{total} · Radius {radius}",
+      "delivery": " — awaiting delivery",
+      "recall": "Resupply",
+      "recallTip": "Return to a nearby working service point and resume the mission. Available after one second of flight.",
+      "flying": "In flight",
+      "returning": "Returning",
+      "servicing": "Servicing",
+      "waiting": "No supply",
+      "tip": "{seconds} s of flight. Returns for service automatically when low"
     }
   },
   "landing": {
@@ -693,6 +722,9 @@
   "freight": {
     "detach": "Unassign",
     "deliverOre": "Deliver to",
+    "salvage": "Salvage",
+    "piles": "Visible piles · {count}.",
+    "decay": "First scrap expires in {seconds} s.",
     "gather": "Collect",
     "assignLine": "Vehicles",
     "supplyTo": "Supply line",
@@ -716,6 +748,7 @@
     "manifest": "On board {aboard} · waiting {waiting}",
     "tips": {
       "deliverOre": "Choose your station for all mined ore",
+      "salvage": "Pick a center. Trucks collect visible cargo within {radius} tiles using their filters.",
       "gather": "Box-select mines or pick them individually. Select again to remove",
       "assignLine": "Box-select vehicles or pick them individually. Leave empty to use idle vehicles",
       "supplyTo": "Choose another station to receive supplies",
@@ -743,7 +776,7 @@
     "place": "Place",
     "placing": "Building: {name}",
     "routing": "Truck route",
-    "serving": "Serving buildings",
+    "serving": "Supply duty",
     "patrolling": "Patrol",
     "aiming": "Nuclear strike",
     "deploying": "Deploying the MCV",
@@ -761,7 +794,7 @@
       "pavingShort": "; not enough credits for {short} tiles — they are yellow",
       "remove": "Drag a box over what to take apart",
       "routing": "Click your buildings with a store in order; stops: {stops}",
-      "serving": "Click your buildings, click again to remove; marked: {count}",
+      "serving": "Select your buildings and vehicles. Click again to remove. Selected {count}",
       "patrolling": "Click how far to patrol; with Shift — another point",
       "aiming": "Click on the map — the strike lands there",
       "deploying": "Click where to deploy: green means yes, the MCV drives there itself",
@@ -878,7 +911,9 @@
     "wells": "Wells",
     "bridges": "Bridges",
     "foundation": "Foundation",
-    "earthworks": "Earthworks"
+    "earthworks": "Earthworks",
+    "batteries": "Batteries",
+    "kerosene": "Jet fuel"
   },
   "researchInfo": {
     "science": "The first laboratory: all research starts with it",
@@ -928,7 +963,9 @@
     "wells": "Wells run a pipe underground: you can drive and build over it",
     "bridges": "A bridge is a road across a swamp",
     "foundation": "Foundation makes sand fit for any building and speeds construction",
-    "earthworks": "Builders level mountains and smooth cliffs"
+    "earthworks": "Builders level mountains and smooth cliffs",
+    "batteries": "Assembles batteries from metal and silicon",
+    "kerosene": "Refines fuel into jet fuel"
   },
   "tech": {
     "title": "Research",

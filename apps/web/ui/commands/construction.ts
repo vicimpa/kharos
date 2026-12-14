@@ -13,8 +13,8 @@ const sections: { page: Section; icon: BuildingType; buildings: BuildingType[] }
   { page: 'economy', icon: 'generator', buildings: [] },
   { page: 'storage', icon: 'metalYard', buildings: ['metalYard', 'siliconStore', 'fuelTank', 'khariteVault', 'lithiumStore', 'uraniumCask', 'blockYard', 'ammoBunker', 'partsLocker', 'rodRack', 'requestStation'] },
   { page: 'industry', icon: 'smelter', buildings: ['smelter', 'siliconWorks', 'distillery', 'enricher', 'evaporator', 'uraniumMill'] },
-  { page: 'production', icon: 'blockPlant', buildings: ['blockPlant', 'ammoPlant', 'partsPlant', 'rodPlant'] },
-  { page: 'military', icon: 'factory', buildings: ['barracks', 'factory', 'airfield', 'repairStation', 'supplyDepot', 'silo'] },
+  { page: 'production', icon: 'blockPlant', buildings: ['blockPlant', 'ammoPlant', 'partsPlant', 'rodPlant', 'batteryPlant', 'kerosenePlant', 'keroseneTank'] },
+  { page: 'military', icon: 'factory', buildings: ['barracks', 'factory', 'airfield', 'repairStation', 'supplyDepot', 'silo', 'charger', 'fuelPad'] },
   { page: 'defense', icon: 'wall', buildings: ['wall', 'gate', 'turret', 'rocketTurret', 'cannonTurret', 'laserTurret', 'arcTurret', 'shieldGenerator', 'interceptor', 'radar'] },
 ]
 const sectionByBuilding = new Map<BuildingType, Section>()

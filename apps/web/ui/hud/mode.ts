@@ -1,5 +1,5 @@
 import { t, type Key } from '@kharos/i18n'
-import { ROUTE_LIMIT, SERVE_LIMIT } from '@kharos/sim/logistics'
+import { ROUTE_LIMIT, SALVAGE_RADIUS, SERVE_LIMIT } from '@kharos/sim/logistics'
 import type { ModeState } from '../../game/hud/read'
 import type { PaveTool } from '../../game/scene'
 import type { Ui } from '../frame'
@@ -16,6 +16,12 @@ function toolName(tool: PaveTool) {
 function modeTip(mode: NonNullable<ModeState>) {
   switch (mode.kind) {
     case 'freight': {
+      if (mode.action === 'salvage') {
+        const hint = t('freight.tips.salvage', { radius: SALVAGE_RADIUS })
+        const count = mode.piles === undefined ? '' : ' ' + t('freight.piles', { count: mode.piles })
+        const timer = mode.decay === undefined ? '' : ' ' + t('freight.decay', { seconds: mode.decay })
+        return hint + count + timer
+      }
       const extra = mode.count !== undefined ? ' ×' + mode.count : mode.cargo ? ' ×' + mode.cargo : ''
       return t(`freight.tips.${mode.action}`) + extra
     }

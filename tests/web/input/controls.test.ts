@@ -322,10 +322,14 @@ test('остановки грузовика набираются по поряд
   expect(send).toHaveBeenLastCalledWith(1, { type: 'route', units: [truck], stops: [left, right, left] })
 
   scene.targeting = { type: 'serve', buildings: [] }
+  addCredits(sim, 1, 2000)
+  grantResearch(sim, 1, ['batteries', 'aviation'])
+  const tender = spawnUnit(sim, 'airTender', 1, 0, 0)
   for (const tileX of [-4, 2, -4]) click(tileX, -2, { pointerType: 'touch' })
-  expect(readHud(scene).mode).toEqual({ kind: 'serving', count: 1 })
+  click(0, 0)
+  expect(readHud(scene).mode).toEqual({ kind: 'serving', count: 2 })
   controls.finishMode()
-  expect(send).toHaveBeenLastCalledWith(1, { type: 'serve', units: [truck], buildings: [right] })
+  expect(send).toHaveBeenLastCalledWith(1, { type: 'serve', units: [truck], buildings: [right, tender] })
 
   scene.targeting = { type: 'route', buildings: [] }
   click(-4, -2)

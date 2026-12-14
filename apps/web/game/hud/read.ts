@@ -3,11 +3,12 @@ import { buildingsHud, gridState } from './buildings'
 import { techOf } from './research'
 import { type GameView, isOwn } from '@kharos/sim'
 import { BUILDABLE, BUILDINGS, CORE, buildingSpec, freeCredits, isPipe, isUnlocked } from '@kharos/sim/base'
-import { Building, Owner, Player, Position, Site } from '@kharos/sim/components'
+import { Building, Drop, Owner, Player, Position, Site } from '@kharos/sim/components'
 import {
   type Economy, PAVE_RESEARCH, RELIEF_BELOW, creditsOf, economyOf, gridOf, gridsOf, hasResearch, idlePowerOf,
   networkOf, overloadOf, powerOf, rewardsOf, stockOf, stockOfZone, zoneEconomies,
 } from '@kharos/sim/economy'
+import { salvagePlan } from '@kharos/sim/logistics'
 import { allyHeadIn, giftable, isDefeated, protectionLeft } from '@kharos/sim/players'
 import { DEPOSIT_SIZE, DIG_RESEARCH, depositNear, seesDeposit } from '@kharos/sim/terrain'
 import { knownReserve } from '@kharos/sim/vision'
@@ -174,6 +175,18 @@ function modeOf(scene: Scene, paving: NonNullable<HudState['construction']>['pav
   switch (targeting.type) {
     case 'freight': {
       const { pick } = targeting
+      const tile = scene.camera.pointerTile
+      if (pick.kind === 'salvage' && tile) {
+        const { sim, player } = scene
+        const { piles } = salvagePlan(sim, player, pick.units, Math.floor(tile.x), Math.floor(tile.y))
+        let first = Infinity
+        for (const id of piles) {
+          const until = sim.world.get(id, Drop)!.expires
+          if (until) first = Math.min(first, until)
+        }
+        const decay = Number.isFinite(first) ? Math.max(0, Math.ceil((first - sim.time.tick) * sim.time.step)) : undefined
+        return { kind: 'freight', action: pick.kind, piles: piles.length, decay }
+      }
       return { kind: 'freight', action: pick.kind, count: 'picked' in pick ? pick.picked.length : undefined, cargo: 'cargo' in pick ? pick.cargo?.amount : undefined }
     }
     case 'carry':

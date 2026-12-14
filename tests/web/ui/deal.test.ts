@@ -5,7 +5,7 @@ import { createScene, type Scene } from '@kharos/web/game/scene'
 import { readHud, type HudState } from '@kharos/web/game/hud/read'
 import { createSim } from '@kharos/sim'
 import { placeBuilding } from '@kharos/sim/base'
-import { Inventory } from '@kharos/sim/components'
+import { Building, Inventory } from '@kharos/sim/components'
 import { WARES, addCredits, canSell, sell, sendFerry } from '@kharos/sim/economy'
 import type { Command } from '@kharos/sim/orders'
 import { offerAlliance } from '@kharos/sim/players'
@@ -15,6 +15,7 @@ import { commandsOf, dealOf, type Deal, type Page } from '@kharos/web/ui/command
 test('сделка космопорта: ресурс, потом количество шагами в пределах запаса, кредитов и трюма', () => {
   const trade: HudState['trade'] = {
     port: 7,
+    flightSeconds: 20,
     autoSale: { lack: 'missingExchange', rule: null },
     order: null,
     transfer: null,
@@ -70,6 +71,20 @@ function portControls(scene: Scene) {
   const grid = () => commandsOf(readHud(scene), page, actions, deal)
   return { grid, sent, actions }
 }
+
+test('подсказки космопорта показывают срок рейса текущего уровня без обещания посадки при закупке', () => {
+  const { sim, port, grid, actions } = portScene()
+  try {
+    addCredits(sim, 1, 2000)
+    for (const [level, seconds] of [[1, 20], [2, 13.35], [3, 10]]) {
+      sim.world.get(port, Building)!.level = level
+      actions.open('root')
+      expect(grid().find(slot => slot?.label === 'Продажа')?.title).toContain(`${seconds} с`)
+      actions.open('buy')
+      expect(grid().find(slot => slot?.good === 'metal')?.title).toContain(`доставка через ${seconds} с`)
+    }
+  } finally { sim.destroy() }
+})
 
 test('порог автопродажи задаётся заранее, ноль и отключение — разные приказы', () => {
   const { sim, scene, port, grid, sent } = portScene()

@@ -53,7 +53,7 @@ type Trade = NonNullable<HudState['trade']>
 type Market = Extract<Page, 'sell' | 'buy' | 'autoSale'>
 
 function marketCommands(slots: Slots, trade: Trade, credits: number, page: Market, deal: Deal | null, { send, pick, open }: Actions) {
-  const { port } = trade
+  const { port, flightSeconds: seconds } = trade
   const buying = page === 'buy'
   const picked = deal && dealOf(trade, credits, page, deal)
   if (!picked && page === 'autoSale') {
@@ -85,7 +85,7 @@ function marketCommands(slots: Slots, trade: Trade, credits: number, page: Marke
           good: resource,
           disabled: limit.max < 1,
           title: limit.max >= 1
-            ? buying ? t('grid.buyPrice', { price })
+            ? buying ? t('grid.buyPrice', { price, seconds })
               : 'here' in item && item.here < limit.max ? t('grid.sellFar', { price, here: item.here }) : t('grid.sellPrice', { price })
             : limit.room === 0 ? t('grid.noRoom') : t('grid.noCredits'),
           run: () => pick({ resource, amount: limit.amount }),
@@ -121,7 +121,7 @@ function marketCommands(slots: Slots, trade: Trade, credits: number, page: Marke
       cost: amount * price,
       gain: !buying,
       disabled: amount < 1,
-      title: t(buying ? 'grid.buyPrice' : 'grid.sellPrice', { price }),
+      title: t(buying ? 'grid.buyPrice' : 'grid.sellPrice', { price, seconds }),
       run: () => {
         send({ type: buying ? 'buy' : 'sell', port, resource, amount })
         pick(null)
@@ -166,7 +166,8 @@ function ferryAmount(slots: Slots, state: HudState, ferry: FerryDraft, editing: 
   }
 }
 
-function ferryCommands(slots: Slots, state: HudState, page: Page, ferry: FerryDraft | null, port: number, blocked: string | undefined, actions: Actions) {
+function ferryCommands(slots: Slots, state: HudState, page: Page, ferry: FerryDraft | null, trade: Trade, blocked: string | undefined, actions: Actions) {
+  const { port } = trade
   const { send, draft, open } = actions
   if (page === 'ally') {
     // Кому корабль: союзник на ячейку, клик — набор подарка ему.
@@ -213,7 +214,7 @@ function ferryCommands(slots: Slots, state: HudState, page: Page, ferry: FerryDr
     label: `${t('grid.ferrySend')}: ${ferry.name}`,
     building: 'spaceport',
     disabled: empty || !!blocked,
-    title: blocked ?? (empty ? t('grid.ferryEmpty') : t('grid.giveTip')),
+    title: blocked ?? (empty ? t('grid.ferryEmpty') : t('grid.giveTip', { seconds: trade.flightSeconds })),
     run: () => {
       send({ type: 'ferry', port, to: ferry.to, credits: ferry.credits, goods: ferry.goods })
       draft(null)
@@ -255,7 +256,7 @@ export function portCommands(slots: Slots, state: HudState, page: Page, deal: De
       active: !!order,
       hint: sellHint && available,
       disabled: !available && !order,
-      title: order ? t('grid.sellingTip') : blocked ?? t('grid.sellTip'),
+      title: order ? t('grid.sellingTip') : blocked ?? t('grid.sellTip', { seconds: trade.flightSeconds }),
       run: () => open('sell'),
     }
     slots[TRADE + 1] = {
@@ -272,11 +273,11 @@ export function portCommands(slots: Slots, state: HudState, page: Page, deal: De
       building: 'spaceport',
       active: !!ferry,
       disabled: !available || allies < 1,
-      title: ferryBlocked ?? (allies ? t('grid.giveTip') : t('grid.noAllies')),
+      title: ferryBlocked ?? (allies ? t('grid.giveTip', { seconds: trade.flightSeconds }) : t('grid.noAllies')),
       run: () => open(ferry ? 'ferryGoods' : 'ally'),
     }
   } else if (page === 'ally' || page === 'ferryGoods' || (page === 'ferryMore' && ferry)) {
-    ferryCommands(slots, state, page, ferry, port, ferryBlocked, actions)
+    ferryCommands(slots, state, page, ferry, trade, ferryBlocked, actions)
   } else if (page === 'buy' || page === 'sell' || page === 'autoSale') {
     if (available || page === 'autoSale') return marketCommands(slots, trade, state.credits, page, deal, actions)
     if (order?.flight === null) {

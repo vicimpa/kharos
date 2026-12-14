@@ -3,6 +3,15 @@ import { type Good, ORES, WARES } from '@kharos/sim/economy'
 import type { HudState } from '../../game/hud/read'
 import { BACK, CANCEL, type Actions, type Deal, type Page, type Slots } from './grid'
 
+// Десять прежних грузов сохраняют клавиши. Внизу остаются переход и возврат.
+export function warePage(slots: Slots, goods: readonly Good[], page: Page, first: Page, more: Page, open: Actions['open']) {
+  const size = BACK - 1
+  const rest = WARES.slice(size)
+  const extra = rest.some(good => goods.includes(good))
+  if (extra) slots[size] = { label: t(page === first ? 'grid.more' : 'freight.goods'), run: () => open(page === first ? more : first) }
+  return (page === more ? rest : WARES.slice(0, size)).map(good => goods.includes(good) ? good : null)
+}
+
 export function haulerCommands(slots: Slots, haul: NonNullable<HudState['haul']>, mode: HudState['mode'], page: Page, { send, route, serve, carry, open }: Actions) {
   const { units, filter, job } = haul
   if (page === 'root') {
@@ -39,18 +48,19 @@ export function haulerCommands(slots: Slots, haul: NonNullable<HudState['haul']>
       run: () => open('filter'),
     }
     if (filter.length) slots[5] = { label: t('grid.all'), title: t('grid.allTip'), run: () => send({ type: 'filter', units, goods: [] }) }
-  } else if (page === 'filter') {
+  } else if (page === 'filter' || page === 'filterMore') {
     /** Руда в фильтре — вся сразу: по видам её различает месторождение, а не игрок. */
     const has = (goods: readonly Good[]) => goods.every((good) => filter.includes(good))
     const toggle = (goods: readonly Good[]) => {
       const next = has(goods) ? filter.filter((good) => !goods.includes(good)) : [...filter, ...goods.filter((good) => !filter.includes(good))]
       send({ type: 'filter', units, goods: next })
     }
-    WARES.forEach((ware, i) => {
+    const goods = warePage(slots, haul.goods, page, 'filter', 'filterMore', open)
+    goods.forEach((ware, i) => {
+      if (!ware) return
       slots[i] = { label: t(`goods.${ware}`), good: ware, active: has([ware]), title: t('grid.carryOrNot'), run: () => toggle([ware]) }
     })
-    // Готового десять видов: руда — сразу за ними, «Всё» — в корне грузовика.
-    slots[WARES.length] = { label: t('grid.ore'), good: ORES[0], active: has(ORES), title: t('grid.oreTip'), run: () => toggle(ORES) }
+    if (page === 'filterMore' || !slots[BACK - 1]) slots[goods.length] = { label: t('grid.ore'), good: ORES[0], active: has(ORES), title: t('grid.oreTip'), run: () => toggle(ORES) }
     slots[BACK] = { label: t('common.back'), run: () => open('root') }
   }
 }
@@ -87,10 +97,10 @@ export function requestCommands(slots: Slots, request: NonNullable<HudState['req
       title: t('grid.requestTip'),
       run: () => open('request'),
     }
-  } else if (page === 'request' && !deal) {
+  } else if ((page === 'request' || page === 'requestMore') && !deal) {
     // Сначала — какой груз: ячейка на каждый, с заказанным количеством. Количество — на следующем шаге.
-    WARES.forEach((ware, i) => {
-      if (request.goods && !request.goods.includes(ware)) return
+    warePage(slots, request.goods, page, 'request', 'requestMore', open).forEach((ware, i) => {
+      if (!ware) return
       const amount = wanted[ware] ?? 0
       slots[i] = {
         label: amount ? `${t(`goods.${ware}`)} ×${amount}` : t(`goods.${ware}`),
@@ -101,7 +111,7 @@ export function requestCommands(slots: Slots, request: NonNullable<HudState['req
       }
     })
     slots[BACK] = { label: t('common.back'), run: () => open('root') }
-  } else if (page === 'request' && deal) {
+  } else if ((page === 'request' || page === 'requestMore') && deal) {
     // Верхний ряд — прибавить, второй — убавить; «Всё» — сколько осталось места на складе за вычетом других заказов.
     const { resource } = deal
     const amount = wanted[resource] ?? 0

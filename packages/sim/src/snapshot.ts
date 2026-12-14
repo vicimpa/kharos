@@ -2,8 +2,9 @@ import { saveLand } from '@kharos/engine/terrain'
 import type { Entity, WorldSnapshot } from '@kharos/engine/ecs'
 import { materializeAlliances } from './players/allies'
 import { applyLevel, buildingSpec } from './base/buildings'
-import { Building, Carrier, Inventory, Pave, Position, SAVED, Site, Unit } from './components'
+import { Building, Carrier, Flight, Inventory, Pave, Player, Position, Producer, SAVED, Site, Unit } from './components'
 import { adoptLegacyDeposits, saveDeposits, type DepositsSave } from './terrain/deposits'
+import { isTopic, pathTo, topicsBefore } from './economy/topics'
 import { equipStorage } from './economy/inventory'
 import { loadPaving, savePaving, settlePave } from './terrain/paved'
 import { copyOptions, type Sim, type SimOptions } from './state'
@@ -67,6 +68,38 @@ export function restoreWorld(sim: Sim, save: SimSave) {
   sim.world.restore(save.world, SAVED)
   settlePaving(sim)
   materializeAlliances(sim)
+  // Старые борта начинают с полным запасом. Сохраняем доступ к производству уже изученных видов.
+  for (const [entity, unit] of sim.world.query(Unit)) {
+    const flight = unitSpec(unit.type).flight
+    if (flight && !sim.world.has(entity, Flight)) sim.world.add(entity, Flight({ seconds: flight.seconds }))
+  }
+  // Старая сборка уже списала обычное топливо. При отмене возвращаем ровно то, что было на входе.
+  for (const [, producer] of sim.world.query(Producer)) {
+    if (producer.progress <= 0 || !producer.queue.length || producer.paid) continue
+    switch (producer.queue[0]) {
+      case 'airTruck': producer.paid = { fuel: 4 }; break
+      case 'drone': producer.paid = { silicon: 3, fuel: 4 }; break
+      case 'gunship': producer.paid = { metal: 12, silicon: 4, fuel: 8 }; break
+      case 'bomber': producer.paid = { metal: 10, fuel: 12, parts: 2 }; break
+      case 'airTransport': producer.paid = { metal: 15, parts: 4, fuel: 8 }; break
+    }
+  }
+  for (const [entity, player] of sim.world.query(Player)) {
+    const research = [...player.research]
+    const plan = [...player.plan]
+    for (const topic of ['batteries', 'kerosene'] as const) {
+      if (research.includes(topic)) continue
+      const needs = (name: string) => isTopic(name) && topicsBefore(name).includes(topic)
+      if (research.some(needs)) research.push(topic)
+      else if (!plan.includes(topic)) {
+        const index = plan.findIndex(needs)
+        if (index >= 0) plan.splice(index, 0, ...pathTo(topic, [...research, ...plan.slice(0, index)]))
+      }
+    }
+    if (research.length !== player.research.length || plan.length !== player.plan.length) {
+      sim.world.set(entity, Player, { research, plan, lab: undefined })
+    }
+  }
   refreshStorage(sim)
   remount(sim)
   adoptLegacyDeposits(sim)

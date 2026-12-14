@@ -20,6 +20,8 @@ const definitions = {
     recipe: { uranium: 2, metal: 1 },
     yield: 1,
   },
+  batteries: { recipe: { metal: 2, silicon: 2 }, yield: 2 },
+  kerosene: { recipe: { fuel: 3 }, yield: 2 },
 } satisfies Record<string, ProductSpec>
 
 export type Product = keyof typeof definitions

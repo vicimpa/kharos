@@ -45,6 +45,14 @@ function drawPile(good: Good, count: number) {
 /** Кучки ящиков каждого груза. */
 export function dropsSprites(): Sprite[] {
   const images = GOODS.flatMap((good) => Array.from({ length: CRATES }, (_, i) => drawPile(good, i + 1)))
+  // Над остовом видна связка стальных профилей с яркой перевязью.
+  const metal = new Pixmap(TEXELS_PER_TILE, TEXELS_PER_TILE)
+  for (const [x, y] of [[2, 9], [5, 6], [3, 3]]) {
+    metal.rect(x, y, 10, 5, INK).rect(x + 1, y + 1, 8, 3, 0x566879)
+    metal.rect(x + 1, y + 1, 8, 1, 0xd9f4f3).rect(x + 1, y + 3, 8, 1, 0x8397aa)
+    metal.rect(x + 3, y, 2, 5, 0xffb534).rect(x + 3, y, 2, 1, 0xffec8e)
+  }
+  images.push(metal)
   return images.map(ready)
 }
 
@@ -63,13 +71,13 @@ export function createDropsPass(gl: WebGL2RenderingContext, scene: Scene, art: P
       const halfWidth = width / 2 / camera.zoom + 1
       const halfHeight = height / 2 / camera.zoom + 1
       sprites.clear()
-      for (const [, position, , inventory] of scene.sim.world.query(Position, Drop, Inventory)) {
+      for (const [, position, pile, inventory] of scene.sim.world.query(Position, Drop, Inventory)) {
         if (Math.abs(position.x - camera.x) > halfWidth || Math.abs(position.y - camera.y) > halfHeight) continue
         const load = loadOf(inventory)
         if (load <= 0) continue
         const main = GOODS.reduce((best, good) => (amountOf(inventory, good) > amountOf(inventory, best) ? good : best), GOODS[0])
         const count = Math.min(CRATES, Math.max(1, Math.ceil(load / PER_CRATE)))
-        const frame = frameOf(main, count)
+        const frame = pile.expires && main === 'metal' ? atlas.frames[GOODS.length * CRATES] : frameOf(main, count)
         sprites.push(position.x - camera.x, position.y - camera.y, 1, 1, frame.u, frame.v, frame.width, frame.height, 1, 1, 1, 1)
       }
       setBlend(gl, 'alpha')

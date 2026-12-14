@@ -1,7 +1,7 @@
 import type { Entity } from '@kharos/engine/ecs'
 import { BUILDINGS } from '../base/buildings'
 import { Building, Drop, Inventory, Position, Site, Unit } from '../components'
-import { amountOf, loadOf, put } from '../economy/inventory'
+import { amountOf, loadOf, put, take } from '../economy/inventory'
 import { GOODS, entriesOf, type Amounts } from '../economy/resources'
 import type { GameView, Sim } from '../state'
 
@@ -13,6 +13,7 @@ import type { GameView, Sim } from '../state'
  */
 
 const EPSILON = 1e-9
+export const SCRAP_SECONDS = 180
 
 /** Дроп на тайле или undefined. Дропов немного, поэтому простой перебор. */
 export function dropAt(sim: GameView, x: number, y: number): Entity | undefined {
@@ -22,6 +23,16 @@ export function dropAt(sim: GameView, x: number, y: number): Entity | undefined 
 
 /** Бросает груз на тайл (x, y): к дропу, который уже там лежит, или новым дропом. Пустое не бросают. */
 export function dropItems(sim: Sim, x: number, y: number, items: Amounts) {
+  return addPile(sim, x, y, items, false)
+}
+
+/** Четверть металла корпуса можно вывезти до выветривания. На одном тайле действует общий срок. */
+export function dropScrap(sim: Sim, x: number, y: number, metal: number) {
+  const scrap = Math.floor(metal / 4)
+  if (scrap >= 1) addPile(sim, x, y, { metal: scrap }, true)
+}
+
+function addPile(sim: Sim, x: number, y: number, items: Amounts, scrap: boolean) {
   const goods = GOODS.filter((good) => (items[good] ?? 0) > EPSILON)
   if (!goods.length) return undefined
   const { world } = sim
@@ -29,6 +40,16 @@ export function dropItems(sim: Sim, x: number, y: number, items: Amounts) {
   const tileY = Math.floor(y)
   const drop = dropAt(sim, tileX, tileY) ?? world.spawn(Position({ x: tileX, y: tileY }), Drop, Inventory())
   const inventory = world.get(drop, Inventory)!
+  const pile = world.get(drop, Drop)!
+  // Сначала увозят обломки. Если до нового пополнения успели забрать и обычный металл,
+  // постоянный остаток не может быть больше того, что ещё лежит на земле.
+  const metal = amountOf(inventory, 'metal')
+  if (scrap) {
+    pile.kept = pile.expires ? Math.min(pile.kept, metal) : metal
+    pile.expires = sim.time.tick + Math.round(SCRAP_SECONDS / sim.time.step)
+  } else if (pile.expires) {
+    pile.kept = Math.min(pile.kept, metal) + Math.max(0, items.metal ?? 0)
+  }
   for (const good of goods) inventory.items[good] = amountOf(inventory, good) + items[good]!
   // Дроп принимает только то, что на него бросили: места ровно под груз.
   inventory.capacity = loadOf(inventory)
@@ -74,6 +95,16 @@ export function clearDrops(sim: Sim, x: number, y: number, width: number, height
 /** Раз в тик: пустые дропы исчезают. */
 export function sweepDrops(sim: Sim) {
   const gone: Entity[] = []
-  for (const [entity, , , inventory] of sim.world.query(Position, Drop, Inventory)) if (loadOf(inventory) <= EPSILON) gone.push(entity)
+  for (const [entity, pile, inventory] of sim.world.query(Drop, Inventory)) {
+    if (pile.expires) {
+      const scrap = amountOf(inventory, 'metal') - pile.kept
+      if (sim.time.tick >= pile.expires || scrap <= EPSILON) {
+        if (scrap > 0) take(inventory, 'metal', scrap)
+        pile.kept = pile.expires = 0
+        inventory.capacity = loadOf(inventory)
+      }
+    }
+    if (loadOf(inventory) <= EPSILON) gone.push(entity)
+  }
   for (const entity of gone) sim.world.destroy(entity)
 }

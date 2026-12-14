@@ -28,7 +28,8 @@ export function producibleBy(sim: GameView, entity: Entity): readonly UnitType[]
   const { world } = sim
   if (!world.has(entity, Producer) || world.has(entity, Site)) return NOTHING
   const type = world.get(entity, Building)?.type
-  return (type && buildingSpec(type).produces) || NOTHING
+  const options = (type && buildingSpec(type).produces) || NOTHING
+  return sim.rules.unitAmmo ? options : options.filter(unit => !unitSpec(unit).fieldService)
 }
 
 /** Свёрнутая ли это база: машина с очередью главного здания. Очередь у неё стоит, отменить заказ можно. */
@@ -90,7 +91,10 @@ export function cancelUnit(sim: Sim, player: number, entity: Entity) {
   if (!producer.queue.length) producer.progress = 0
   addCredits(sim, player, UNITS[unit].cost)
   // Начатый заказ уже забрал материалы: они возвращаются на склад производителя.
-  if (started) unloadCargo(sim, entity, unitSpec(unit).materials ?? {})
+  if (started) {
+    unloadCargo(sim, entity, producer.paid ?? unitSpec(unit).materials ?? {})
+    producer.paid = undefined
+  }
   return true
 }
 
@@ -101,7 +105,8 @@ export function cancelUnit(sim: Sim, player: number, entity: Entity) {
 export function refundQueue(sim: Sim, player: number, entity: Entity) {
   const producer = sim.world.get(entity, Producer)
   if (!producer?.queue.length) return
-  if (producer.progress > 0) unloadCargo(sim, entity, unitSpec(producer.queue[0]).materials ?? {})
+  if (producer.progress > 0) unloadCargo(sim, entity, producer.paid ?? unitSpec(producer.queue[0]).materials ?? {})
+  producer.paid = undefined
   for (const unit of producer.queue) addCredits(sim, player, UNITS[unit].cost)
   producer.queue.length = 0
   producer.progress = 0
@@ -193,6 +198,7 @@ function releaseUnits(sim: Sim, ready: Entity[]) {
     if (producer.rally.length) orderGroupMove(sim, [unit], producer.rally[0], producer.rally[1])
     reward(sim, player, 'unit')
     producer.progress = 0
+    producer.paid = undefined
   }
 }
 
@@ -216,7 +222,8 @@ export function produceUnits(sim: Sim, time: Time) {
     if (producer.progress <= 0) {
       // Заказ начинается, когда его материалы на месте, и сразу их тратит.
       if (Object.keys(missingFor(sim, entity)).length) return
-      const materials = entriesOf(unitSpec(producer.queue[0]).materials ?? {})
+      producer.paid = unitSpec(producer.queue[0]).materials
+      const materials = entriesOf(producer.paid ?? {})
       const inventory = world.get(entity, Inventory)
       if (inventory) for (const [resource, amount] of materials) take(inventory, resource, amount)
       // Материалы потрачены — заказ начат, даже если энергии сейчас нет.

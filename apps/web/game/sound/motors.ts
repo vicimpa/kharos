@@ -14,7 +14,7 @@ import type { Scene } from '../scene'
 const UNIT_MOTORS: Record<UnitType, MotorName | null> = {
   infantry: null, rocketeer: null, flamer: null,
   builder: 'petrol', buggy: 'petrol', flak: 'petrol', lancer: 'petrol',
-  truck: 'diesel', heavyTruck: 'diesel', artillery: 'diesel', carrier: 'diesel', supplier: 'diesel',
+  truck: 'diesel', heavyTruck: 'diesel', artillery: 'diesel', carrier: 'diesel', supplier: 'diesel', airTender: 'diesel',
   mcv: 'heavy', tank: 'heavy', tesla: 'heavy',
   drone: 'props', airTruck: 'rotor', airTransport: 'props', gunship: 'rotor', bomber: 'jet',
 }

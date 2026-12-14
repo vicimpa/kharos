@@ -6,7 +6,7 @@ import type { Pass } from '../renderer'
 import { createSpriteProgram, createSprites } from '../sprites'
 import { BUILDINGS } from '@kharos/sim/base'
 import { ammoOf, isEmpty, magazineOf } from '@kharos/sim/combat'
-import { Building, Ghost, Hauler, Magazine, Owner, Position, Site, Unit } from '@kharos/sim/components'
+import { Building, Flight, Ghost, Hauler, Magazine, Owner, Position, Site, Unit } from '@kharos/sim/components'
 import { GOODS, type Good, type PowerState, powerStates, shutDown } from '@kharos/sim/economy'
 import { AMMO_REORDER, unreachable } from '@kharos/sim/logistics'
 import { UNITS } from '@kharos/sim/units'
@@ -284,6 +284,20 @@ export function createPowerPass(gl: WebGL2RenderingContext, scene: Scene, art: P
         if (x < -halfWidth || x > halfWidth || y < -halfHeight || y > halfHeight) continue
         const alpha = empty ? 1 : LOW_ALPHA
         sprites.push(x - ICON_TILES / 2, y - ICON_TILES / 2, ICON_TILES, ICON_TILES, ammoFrame.u, ammoFrame.v, ammoFrame.width, ammoFrame.height, alpha, alpha, alpha, alpha)
+      }
+
+      // Место рядом с магазином оставляем свободным, чтобы при возврате видеть обе причины простоя.
+      if (sim.rules.unitAmmo) for (const [entity, flight, unit, position, owner] of world.query(Flight, Unit, Position, Owner)) {
+        if (owner.player !== scene.player || flight.phase === 'flying' || flight.phase === 'servicing') continue
+        const waiting = flight.phase === 'waiting'
+        if (waiting && !iconOn) continue
+        const spec = UNITS[unit.type]
+        const x = position.x - camera.x + (world.has(entity, Magazine) ? ICON_TILES : 0)
+        const y = position.y - camera.y - spec.radius - UNIT_ICON_GAP
+        if (x < -halfWidth || x > halfWidth || y < -halfHeight || y > halfHeight) continue
+        const frame = lackFrames.get(spec.flight!.good)!
+        const alpha = waiting ? 1 : LOW_ALPHA
+        sprites.push(x - ICON_TILES / 2, y - ICON_TILES / 2, ICON_TILES, ICON_TILES, frame.u, frame.v, frame.width, frame.height, alpha, alpha, alpha, alpha)
       }
 
       // Площадки, к которым строитель ещё не приступил: здания на них нет, а материалов они уже ждут.

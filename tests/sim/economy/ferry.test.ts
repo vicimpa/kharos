@@ -295,7 +295,7 @@ function panel(trade: HudState['trade'], players: unknown[]) {
 }
 
 test('панель космопорта: подарок союзнику набирается грузом и деньгами и уходит кораблём', () => {
-  const { sent, grid, press, ferry, page } = panel({ port: 7, autoSale: null, order: null, offers: [], purchases: [], transfer: null }, [
+  const { sent, grid, press, ferry, page } = panel({ port: 7, flightSeconds: 20, autoSale: null, order: null, offers: [], purchases: [], transfer: null }, [
     { player: 1, name: 'Вася', own: true, relation: null },
     { player: 2, name: 'Петя', own: false, relation: 'ally' },
     // Тот, кто союз только предложил, ещё не союзник: в списке получателей его нет.
@@ -347,9 +347,9 @@ test('космопорт занят или союзников нет: подар
     { player: 2, name: 'Петя', own: false, relation: 'ally' },
   ]
   const transfer: NonNullable<HudState['trade']>['transfer'] = { to: 2, credits: 100, goods: [{ resource: 'metal', amount: 50 }], flight: 0.5 }
-  const busy = panel({ port: 7, autoSale: null, order: null, offers: [], purchases: [], transfer }, players)
+  const busy = panel({ port: 7, flightSeconds: 20, autoSale: null, order: null, offers: [], purchases: [], transfer }, players)
   expect(busy.grid('root')[0]).toMatchObject({ label: 'Союзнику', disabled: true, title: 'Космопорт занят: корабль уже в пути' })
-  const lone = panel({ port: 7, autoSale: null, order: null, offers: [], purchases: [], transfer: null }, players.slice(0, 1))
+  const lone = panel({ port: 7, flightSeconds: 20, autoSale: null, order: null, offers: [], purchases: [], transfer: null }, players.slice(0, 1))
   expect(lone.grid('root')[0]).toMatchObject({ label: 'Союзнику', disabled: true, title: 'Союзников нет: предложите союз в списке по Tab' })
 })
 
@@ -358,7 +358,7 @@ test('панель подарка не обещает взять больше в
     { player: 1, name: 'Вася', own: true, relation: null },
     { player: 2, name: 'Петя', own: false, relation: 'ally' },
   ]
-  const view = panel({ port: 7, autoSale: null, order: null, offers: [], purchases: [], transfer: null }, players)
+  const view = panel({ port: 7, flightSeconds: 20, autoSale: null, order: null, offers: [], purchases: [], transfer: null }, players)
   view.state.stock!.items[0].amount = 700
   view.press('root', 'Союзнику')
   view.press('ally', 'Петя')

@@ -4,14 +4,14 @@ import { inputsOf, recipeOf } from '../economy/assembly'
 import { isStore, buildingSpec, feedOf, isReady, type BuildingSpec } from '../base/buildings'
 import { availableIn, flowsOf, spareOf, type Flows } from './flows'
 import { isOwn } from '../common'
-import { Assembly, Building, Converting, Drop, Inventory, Off, Owner, Position, Producer, Site, SupplyLine, Trade, Unit, Wanted } from '../components'
+import { Assembly, Building, Converting, Drop, Inventory, ManualSupply, Off, Owner, Position, Producer, Site, SupplyLine, Trade, Unit, Wanted } from '../components'
 import { lineBetween, mineOre, permitsRoute, ships, stationIntakes, type Intake } from './distribution'
 import { SALE_EPSILON, centerOf, deliveredTo } from '../economy/inventory'
 import { entriesOf, GOODS, isOre, isProduct, WARES, type Amounts, type Good, type Resource, type Ware } from '../economy/resources'
 import type { GameView, Sim } from '../state'
 import { amountOf, roomFor } from '../economy/storage'
 import { researchNeeds } from '../economy/topics'
-import { unitSpec } from '../units/unitTypes'
+import { fieldGoods, unitSpec } from '../units/unitTypes'
 import { inCircles, networkOf, zonesOf, type Zone } from '../economy/zones'
 
 /**
@@ -71,6 +71,24 @@ export function minimumLoad(request: Pick<Request, 'materials' | 'sale'>, regula
 const isRequester = (sim: GameView, entity: Entity) => {
   const type = sim.world.get(entity, Building)?.type
   return type !== undefined && !!buildingSpec(type).requester
+}
+
+// Настройка отсека не отменяет уже назначенные рейсы и не меняет путь машины.
+export function setAutoSupply(sim: Sim, player: number, units: Entity[], resource: Good, on: boolean) {
+  if (typeof on !== 'boolean') return false
+  const { world } = sim
+  let changed = false
+  for (const id of new Set(units)) {
+    const unit = world.get(id, Unit)
+    if (!unit || !isOwn(sim, player, id) || !fieldGoods(sim, player, unit.type).some(good => good === resource)) continue
+    const manual = world.get(id, ManualSupply)?.goods ?? []
+    if (manual.includes(resource) !== on) continue
+    const goods = on ? manual.filter(good => good !== resource) : [...manual, resource]
+    if (goods.length) world.set(id, ManualSupply, { goods })
+    else world.remove(id, ManualSupply)
+    changed = true
+  }
+  return changed
 }
 
 /** Сколько этого груза станция запроса держит по заказу игрока; у остальных — ноль. */
@@ -163,6 +181,8 @@ export function offersOf(sim: GameView, entity: Entity): readonly Good[] {
   if (type === undefined || sim.world.has(entity, Site)) return NOTHING_OFFERED
   const spec = buildingSpec(type)
   if (spec.stores || spec.refines) return WARES
+  // Выключенная заправка отдаёт остаток другим площадкам и производству.
+  if (spec.service?.good === 'kerosene' && sim.world.has(entity, Off)) return ['kerosene']
   // Космопорт отдаёт то, что привезла закупка или осталось после продажи, — кроме товара открытой продажи.
   // Не отдаёт и материалы своего производства, которые ждут остальных.
   if (spec.trades) {
@@ -186,7 +206,7 @@ export function offersOf(sim: GameView, entity: Entity): readonly Good[] {
 }
 
 /** Здания, из которых свободный транспорт развозит готовое и остатки в хранилища. */
-export const isOutlet = (spec: BuildingSpec) => spec.refines || spec.assembles || spec.trades || spec.researches || spec.requester
+export const isOutlet = (spec: BuildingSpec) => spec.refines || spec.assembles || spec.trades || spec.researches || spec.requester || spec.service?.good === 'kerosene'
 
 /** До перестройки сети постоянны только роли зданий. Товары и резервы меняются даже за один тик. */
 const cargoNodes = new WeakMap<Zone, { sources: Entity[]; stores: Entity[]; outlets: Entity[] }>()
@@ -237,7 +257,7 @@ export function outletCargo(sim: Sim, flows: Flows, source: Entity, resource: Go
   const spec = type === undefined ? undefined : buildingSpec(type)
   const ore = spec?.refines
   const drained = ore && amountOf(world.get(source, Inventory)!, ore) <= 1e-9 && !(transport === 'truck' && flows.incoming.get(source)?.[ore])
-  const remainder = !!(drained || spec?.trades || spec?.researches || spec?.requester || world.has(source, Drop) || (world.has(source, Assembly) && !isProduct(resource)))
+  const remainder = !!(drained || spec?.service?.good === 'kerosene' || spec?.trades || spec?.researches || spec?.requester || world.has(source, Drop) || (world.has(source, Assembly) && !isProduct(resource)))
   const available = availableIn(sim, flows, source, resource)
   if (!spec?.requester) return { available, remainder }
   // Станция не выталкивает транзитный груз на склад раньше назначенного рейса.
@@ -271,6 +291,7 @@ interface Requesters {
   workshops: Entity[]
   feeds: Entity[]
   suppliers: Entity[]
+  tenders: Entity[]
   stations: Entity[]
   sales: Entity[]
 }
@@ -279,7 +300,7 @@ export function indexRequests(sim: GameView, players: Iterable<number>) {
   const { world } = sim
   const byPlayer = new Map<number, Requesters>()
   for (const player of players) byPlayer.set(player, {
-    materials: [], refineries: [], labs: [], workshops: [], feeds: [], suppliers: [], stations: [], sales: [],
+    materials: [], refineries: [], labs: [], workshops: [], feeds: [], suppliers: [], tenders: [], stations: [], sales: [],
   })
   // Каждый обход сохраняет прежний порядок равнозначных заявок внутри одного владельца.
   world.batch([Owner, Inventory], (entity, owner) => {
@@ -299,7 +320,9 @@ export function indexRequests(sim: GameView, players: Iterable<number>) {
     if (feedOf(buildingSpec(building.type))) byPlayer.get(owner.player)?.feeds.push(entity)
   })
   world.batch([Unit, Inventory, Owner, Position], (entity, unit, _, owner) => {
-    if (unitSpec(unit.type).supplies) byPlayer.get(owner.player)?.suppliers.push(entity)
+    const spec = unitSpec(unit.type)
+    if (spec.supplies) byPlayer.get(owner.player)?.suppliers.push(entity)
+    if (spec.fieldService) byPlayer.get(owner.player)?.tenders.push(entity)
   })
   for (const [entity] of world.query(Wanted, Inventory)) {
     const owner = world.get(entity, Owner)
@@ -397,14 +420,19 @@ function collectRequests(sim: GameView, player: number, flows: Flows, list: Requ
       need(entity, resource, STOCK_CYCLES * amount - amountOf(inventory, resource), PRIORITY.production)
     }
   }
-  // Турели и реакторы: патроны и стержни, когда израсходована четверть запаса. Оборону ставят и вне зон — её кормит
+  // Турели, реакторы и заправки заказывают подвоз, когда израсходована четверть запаса. Оборону ставят и вне зон — её кормит
   // ближайшая зона.
   for (const entity of list.feeds) {
     if (!isReady(sim, player, entity)) continue
     const inventory = world.get(entity, Inventory)!
     const feed = feedOf(buildingSpec(world.get(entity, Building)!.type))!
+    if (feed === 'kerosene' && world.has(entity, Off)) continue
     const room = roomFor(inventory, feed)
-    if (room >= inventory.capacity * AMMO_REORDER) need(entity, feed, room, PRIORITY.ammo, { anywhere: true })
+    if (room >= inventory.capacity * AMMO_REORDER) {
+      // Не вытягивать первый бак из очереди производства ради большого запаса на пустой площадке.
+      const priority = feed === 'kerosene' ? PRIORITY.production : PRIORITY.ammo
+      need(entity, feed, room, priority, { anywhere: true })
+    }
   }
   // Машины снабжения: патроны, когда израсходована четверть склада, — грузовики везут их в поле. Стоящая в сети, где
   // патроны есть, грузится из хранилищ сама (см. supply.ts), и грузовик к ней не гонят.
@@ -416,6 +444,16 @@ function collectRequests(sim: GameView, player: number, flows: Flows, list: Requ
     const zone = zones.find((one) => inCircles(one.circles, position.x, position.y))
     if (zone && offering(zone, 'ammo').some((source) => availableIn(sim, flows, source, 'ammo') >= MIN_JOB)) continue
     need(entity, 'ammo', room, PRIORITY.ammo, { anywhere: true })
+  }
+  // Машина сама запрашивает груз с ближайшей базы. Один полный отсек не мешает другому.
+  if (sim.rules.unitAmmo) for (const entity of list.tenders) {
+    const inventory = world.get(entity, Inventory)!
+    const manual = world.get(entity, ManualSupply)
+    for (const good of fieldGoods(sim, player, world.get(entity, Unit)!.type)) {
+      if (manual?.goods.includes(good)) continue
+      const room = roomFor(inventory, good)
+      if (room >= inventory.limits[good]! * AMMO_REORDER) need(entity, good, room, PRIORITY.production, { anywhere: true })
+    }
   }
   // Станции запроса: недостающее до заказа игрока.
   for (const entity of list.stations) {
@@ -454,7 +492,7 @@ export function acceptsDelivery(sim: Sim, player: number, to: Entity, resource: 
   if (world.has(to, Site)) return !!materialsFor(sim, to)?.[resource]
   // Машина снабжения принимает груз своих отсеков где угодно: к ней едут в поле.
   const unit = world.get(to, Unit)
-  if (unit) return !!unitSpec(unit.type).supplies
+  if (unit) return !!unitSpec(unit.type).supplies || fieldGoods(sim, player, unit.type).some(good => good === resource)
   if (!isReady(sim, player, to) || world.has(to, Converting)) return false
   if (isStore(sim, to)) return true
   if (isRequester(sim, to)) return isOre(resource) || amountOf(inventory, resource) < wantedOf(sim, to, resource) - 1e-9

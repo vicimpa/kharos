@@ -49,7 +49,7 @@ export type UnitArt = (g: Pixmap, angle: number, team: TeamColors, phase: number
 type Gait = 'tracks' | 'wheels' | 'legs' | 'air'
 export const UNIT_GAITS: Record<UnitType, Gait> = {
   mcv: 'tracks', builder: 'wheels', infantry: 'legs', truck: 'wheels', heavyTruck: 'wheels', rocketeer: 'legs', flamer: 'legs', buggy: 'wheels', flak: 'wheels',
-  lancer: 'wheels', tank: 'tracks', artillery: 'wheels', tesla: 'tracks', carrier: 'wheels', supplier: 'wheels', drone: 'air', airTruck: 'air', airTransport: 'air', gunship: 'air', bomber: 'air',
+  lancer: 'wheels', tank: 'tracks', artillery: 'wheels', tesla: 'tracks', carrier: 'wheels', supplier: 'wheels', airTender: 'wheels', drone: 'air', airTruck: 'air', airTransport: 'air', gunship: 'air', bomber: 'air',
 }
 /**
  * Кадров анимации хода у наземного юнита; у летающего кадр один. Протектор и звенья гусениц повторяются
@@ -78,7 +78,7 @@ const heavyTracks = track(7.5, 4)
 const groundTracks = {
   mcv: track(8, 5), builder: track(4, 3), infantry: footsteps, truck: lightWheels, heavyTruck: track(6.6, 3.2), rocketeer: footsteps,
   buggy: lightWheels, flamer: footsteps, flak: lightWheels, lancer: lightWheels, tank: heavyTracks,
-  artillery: track(6, 3), tesla: heavyTracks, carrier: track(9, 3.2), supplier: track(7, 3.4),
+  artillery: track(6, 3), tesla: heavyTracks, carrier: track(9, 3.2), supplier: track(7, 3.4), airTender: track(6.6, 3.2),
 }
 export const UNIT_TRACES: Partial<Record<UnitType, Track>> = groundTracks
 
@@ -205,6 +205,32 @@ const truck: UnitArt = (g, angle, team, phase) => {
   p.dot(2, 0, 1.8, INK)
   p.dot(2, 0, 1.2, 0x5ff2d0)
   p.dot(1.6, -0.4, 0.5, 0xd8fff6)
+}
+
+/** Авиамастерская. На шасси два продольных отсека и выдвижная мачта между ними. */
+const airTender: UnitArt = (g, angle, team, phase) => {
+  const p = pen(g, angle)
+  const wheels = groundTracks.airTender
+  for (const side of wheels.sides) {
+    for (const axle of [-8, -3, 6]) tire(p, axle, side, 2, wheels.width, phase)
+  }
+  p.bar(-11, 10, 0, 11, INK)
+  p.bar(-10, 9, 0, 9, STEEL[1])
+  p.bar(3, 10, 0, 10, team[0])
+  p.bar(4, 9, 0, 8, team[1])
+  p.bar(7, 9, 0, 6, INK)
+  p.bar(7, 8, 0, 5, team[2])
+  p.bar(-10, 2, 0, 1, INK)
+  for (const x of [-8, -5, -2]) {
+    p.bar(x - 1, x + 1, -2.7, 3.5, 0x20667e)
+    p.bar(x - 1, x + 1, -3.2, 1.4, 0x7afbf1)
+  }
+  p.bar(-9, 1, 2.5, 3.5, 0xc65329)
+  p.bar(-9, 1, 2, 1.5, 0xffb24f)
+  for (const x of [-7, -2]) p.bar(x, x + 1, 2.5, 4, IRON[1])
+  p.dot(1, 0, 2.5, INK)
+  p.dot(1, 0, 1.5, 0xeeffff)
+  for (const side of [-3.5, 3.5]) p.dot(10, side, 0.9, HAZARD[2])
 }
 
 /** Большой грузовик с тремя секциями под груз и четырьмя осями. */
@@ -498,6 +524,31 @@ const airTransport: UnitArt = (g, angle, team) => {
   p.bar(-11, -8, 0, 2, team[2])
 }
 
+// Орбитальный челнок. Две мотогондолы, плоское треугольное крыло и грузовой отсек с золотыми замками.
+export function drawShuttle(g: Pixmap, angle: number) {
+  const p = pen(g, angle)
+  for (const side of [-1, 1]) {
+    const wing = side * 9
+    p.line(5, 0, -7, wing, 6, INK)
+    p.line(5, 0, -7, wing, 4, IRON[4])
+    p.line(-3, 0, -7, wing, 3, STEEL[2])
+    p.bar(-10, 0, side * 7, 5, INK)
+    p.bar(-8, 0, side * 7, 3, STEEL[3])
+    p.bar(-6, -2, side * 7, 1.5, IRON[4])
+    p.dot(-10, side * 7, 1.5, ENERGY[1])
+    p.dot(-7, wing, 1, HAZARD[2])
+  }
+  p.bar(-9, 7, 0, 10, INK)
+  p.bar(-9, 7, 0, 8, IRON[4])
+  p.bar(-10, -1, 0, 6, STEEL[1])
+  for (let x = -8; x < 0; x += 3) p.beam(x, -2, 2, 1, HAZARD[1])
+  p.bar(5, 12, 0, 6, INK)
+  p.bar(5, 12, 0, 4, IRON[4])
+  p.beam(6, -2.5, 2.5, 4, STEEL[0])
+  p.beam(7, -2, 2, 1.5, ENERGY[1])
+  p.dot(12, 0, 1, ENERGY[2])
+}
+
 /** Штурмовик: фюзеляж, крылья с ракетными блоками и хвост. */
 const gunship: UnitArt = (g, angle, team) => {
   const p = pen(g, angle)
@@ -617,6 +668,10 @@ export const UNIT_LIGHTS: Record<UnitType, UnitLights> = {
     lamps: [{ along: 12, across: -4.5, glow: 2.5 }, { along: 12, across: 4.5, glow: 2.5 }],
     beam: { along: 15, length: 60, near: 6, spread: 0.3, level: 1 },
   },
+  airTender: {
+    lamps: [{ along: 10, across: -3.5, glow: 2 }, { along: 10, across: 3.5, glow: 2 }],
+    beam: { along: 13, length: 54, near: 5, spread: 0.3, level: 1 },
+  },
   supplier: {
     lamps: [{ along: 10, across: -3.5, glow: 2.5 }, { along: 10, across: 3.5, glow: 2.5 }],
     beam: { along: 13, length: 60, near: 5, spread: 0.3, level: 1 },
@@ -643,7 +698,7 @@ export const UNIT_LIGHTS: Record<UnitType, UnitLights> = {
   },
 }
 
-export const UNIT_ART = { mcv, builder, infantry, truck, heavyTruck, rocketeer, flamer, buggy, flak, lancer, tank, artillery, tesla, carrier, supplier, drone, airTruck, airTransport, gunship, bomber } satisfies Record<UnitType, UnitArt>
+export const UNIT_ART = { mcv, builder, infantry, truck, heavyTruck, rocketeer, flamer, buggy, flak, lancer, tank, artillery, tesla, carrier, supplier, airTender, drone, airTruck, airTransport, gunship, bomber } satisfies Record<UnitType, UnitArt>
 
 /** Сторона кадра турели в пикселях: два тайла, чтобы влез длинный ствол. */
 export const TURRET_FRAME = 32

@@ -7,7 +7,7 @@ import { stopUnit } from '../orders/assignments'
 import type { PlayerCommand } from '../orders/command'
 import type { GameView, Sim } from '../state'
 import { orderMove } from '../units/destination'
-import { unitSpec } from '../units/unitTypes'
+import { servicing, unitSpec } from '../units/unitTypes'
 import { dropItems } from './drops'
 import { availableIn, flowsOf, givenBy } from './flows'
 import { board, land } from './passengers'
@@ -214,7 +214,7 @@ export function airlifts(sim: Sim) {
   if (!world.count(Airlift)) return
   const planes = Array.from(world.query(Airlift), ([plane]) => plane)
   for (const plane of planes) {
-    if (world.has(plane, Doomed) || world.has(plane, Landing)) continue
+    if (world.has(plane, Doomed) || servicing(sim, plane) || world.has(plane, Landing)) continue
     const flight = world.get(plane, Airlift)!
     const player = ownerOf(sim, plane)
     if (flight.phase === 'return') {

@@ -19,6 +19,7 @@
     "gunship": "Kampfhubschrauber",
     "bomber": "Bomber",
     "carrier": "Trägerschiff",
+    "airTender": "Flugservicewagen",
     "supplier": "Versorgungsfahrzeug"
   },
   "buildings": {
@@ -70,12 +71,17 @@
     "cannonTurret": "Kanonenturm",
     "laserTurret": "Laserturm",
     "arcTurret": "Blitzturm",
-    "shieldGenerator": "Schildgenerator"
+    "shieldGenerator": "Schildgenerator",
+    "batteryPlant": "Akkufabrik",
+    "kerosenePlant": "Kerosinraffinerie",
+    "keroseneTank": "Kerosintank",
+    "charger": "Ladestation",
+    "fuelPad": "Flugtankstelle"
   },
   "buildingInfo": {
     "command": "Das Herz der Basis: gibt eine Bauzone und etwas Einkommen und produziert Baufahrzeuge und Lastwagen. Der Laser auf dem Dach trifft Feinde in der ganzen Zone. Baufahrzeuge errichten sie nicht — ein MCV fährt sich zu ihr aus",
     "generator": "Erzeugt Energie für die Zone. Ohne Energie arbeiten Gebäude langsamer oder stehen still",
-    "accumulator": "Speichert überschüssige Zonenenergie und gibt sie ab, wenn die Erzeugung nicht reicht: Die Basis übersteht ein zerstörtes Kraftwerk, solange die Ladung reicht. Wird aus Lithium gebaut",
+    "accumulator": "Speichert überschüssige Energie für Engpässe. Benötigt Lithium und Akkus",
     "reactor": "Liefert 60 Energie, solange ein Stab brennt: einer pro Minute, Lastwagen bringen die Stäbe. Ausgeschaltet spart er Stäbe. Mit Brennstoff zerstört, explodiert er und trifft alle in der Nähe — hinter eine Mauer und abseits stellen",
     "silo": "Baut aus 20 Brennstäben und 10 Teilen einen Atomsprengkopf und startet ihn auf jeden Punkt der Karte. Vom Start erfahren alle im Chat, die Rakete im Flug sehen alle, Spielern mit Radar wird der Startort markiert. Die Explosion mit Radius 12 trifft alle ohne Unterschied, Schilde halten sie nicht auf. Wird es mit Sprengkopf zerstört, explodiert es",
     "interceptor": "Baut selbst Abfangraketen, eine nach der anderen für je 600 Credits, 4 Teile und 10 Treibstoff aus dem Netz, und hält bis zu 4 bereit. Jede schießt eine feindliche Atomrakete ab, die in den Kreis mit Radius 80 zielt, sobald sie ihn erreicht. Ohne Energie baut sie langsamer, ausgeschaltet baut und feuert sie nicht",
@@ -108,7 +114,7 @@
     "windtrap": "Fängt Feuchtigkeit aus dem Wind",
     "barracks": "Bildet Infanterie aus",
     "factory": "Baut Bodenfahrzeuge und MCVs für neue Basen",
-    "airfield": "Baut Fluggeräte. Darüber füllen Fluggeräte Munition aus den Lagern seines Netzes auf",
+    "airfield": "Baut Fluggeräte, versorgt sie aus dem Netz mit Munition und lädt leichte Fluggeräte",
     "lab": "Mehrere Labore erforschen ein Thema gemeinsam schneller",
     "repairStation": "Repariert Fahrzeuge und Gebäude in der Nähe gegen Credits, aber nicht unter Beschuss; Infanterie in der Nähe heilt schneller. Braucht Energie",
     "supplyDepot": "Hält Munition für Versorgungsfahrzeuge bereit und belädt sie mit seinem Strahl viermal schneller als Lager. Lastwagen und Rohre halten es voll; an andere Anforderungen gibt es nichts ab",
@@ -121,7 +127,12 @@
     "cannonTurret": "Eine Kanone mit Flächenwirkung gegen Bodenfahrzeuge; trifft keine Fluggeräte. Verschießt Munition aus dem eigenen Lager",
     "laserTurret": "Ein Laser ohne Munition, mit Energie der Zone. Besonders stark gegen schwere Fahrzeuge; trifft auch Fluggeräte",
     "arcTurret": "Ein Blitz ohne Munition, mit Energie der Zone. Reicht nicht weit, springt aber auf Nachbarn über: gegen Infanteriegruppen; gegen Fluggeräte viermal schwächer",
-    "shieldGenerator": "Eine Kuppel mit Radius 7 fängt Schaden an eigenen und verbündeten Einheiten darunter ab, wenn er von außen oder aus der Luft kommt; wer hineinkommt, trifft am Schild vorbei. Erlischt ohne Energie"
+    "shieldGenerator": "Eine Kuppel mit Radius 7 fängt Schaden an eigenen und verbündeten Einheiten darunter ab, wenn er von außen oder aus der Luft kommt; wer hineinkommt, trifft am Schild vorbei. Erlischt ohne Energie",
+    "batteryPlant": "Fertigt Akkus aus Metall und Silizium",
+    "kerosenePlant": "Veredelt Treibstoff zu Kerosin",
+    "keroseneTank": "Lagert Kerosin für das Netz",
+    "charger": "Lagert Akkus und lädt dreimal so schnell wie das Flugfeld. Fluggeräte teilen sich die Leistung",
+    "fuelPad": "Betankt Fluggeräte im Umkreis von drei Feldern. Rohre und Lastwagen liefern automatisch nach"
   },
   "rewards": {
     "deploy": "Kommandozentrale ausgefahren",
@@ -148,7 +159,9 @@
     "fuelOre": "Erdöl",
     "khariteOre": "Kharit-Erz",
     "lithiumOre": "Lithiumerz",
-    "uraniumOre": "Uranerz"
+    "uraniumOre": "Uranerz",
+    "batteries": "Akkus",
+    "kerosene": "Kerosin"
   },
   "common": {
     "back": "Zurück",
@@ -396,7 +409,7 @@
     "filterTip": "Welche Fracht der Lastwagen in „Automatik“ und „Route“ nimmt; nichts markiert — jede",
     "serve": "Bedienen",
     "serveCount": "Bedienen: {count}",
-    "serveTip": "Nur für gewählte Gebäude fahren: anklicken — Lastwagen bringen ihnen, was fehlt, aus jedem deiner Lager. Rechte Taste oder Enter — fertig, Esc — abbrechen",
+    "serveTip": "Nur ausgewählte Gebäude und Fahrzeuge beliefern. Rechtsklick oder Eingabe bestätigt, Esc bricht ab.",
     "carryOrNot": "Fahren oder nicht",
     "ore": "Erz",
     "oreTip": "Erz fahren oder nicht",
@@ -431,19 +444,19 @@
     "keepStock": "Behalten {amount}",
     "stopAutoSale": "Künftige Verkäufe stoppen. Der laufende Auftrag bleibt bestehen.",
     "sellingTip": "Ein Verkauf läuft: Auftrag öffnen",
-    "sellTip": "Rohstoffe in den Orbit verkaufen",
+    "sellTip": "Ein Shuttle holt die bereitgestellte Fracht ab. Zahlung {seconds} s nach dem Ruf",
     "buy": "Einkauf",
     "buyBusyTip": "Der Raumhafen ist mit einem Verkauf beschäftigt",
     "buyTip": "Rohstoffe aus dem Orbit bestellen, zum dreifachen Verkaufspreis",
     "noRoom": "Passt nicht ins Lager des Raumhafens",
-    "buyPrice": "{price} pro Einheit; das Schiff kommt in 20 s",
+    "buyPrice": "{price} pro Einheit, Lieferung in {seconds} s",
     "sellPrice": "{price} pro Einheit",
     "sellFar": "{price} pro Einheit. Im Netz des Raumhafens {here}, den Rest bringen Lastwagen aus anderen Netzen",
     "send": "Abschicken",
-    "sendTip": "Das Schiff fliegt mit dem ab, was schon geliefert wurde",
+    "sendTip": "Shuttle für die bereits eingetroffene Fracht rufen",
     "dropSale": "Auftrag aufheben",
     "give": "An Verbündete",
-    "giveTip": "Geld und Fracht an einen Verbündeten: Das Schiff fliegt 20 s",
+    "giveTip": "Geld und Fracht in {seconds} s an einen Verbündeten liefern",
     "giveBusyTip": "Der Raumhafen ist besetzt: Ein Schiff ist bereits unterwegs",
     "noAllies": "Keine Verbündeten: Biete in der Liste (Tab) ein Bündnis an",
     "gift": "An Verbündete übergeben",
@@ -676,8 +689,24 @@
       "serve": "Arbeit: fährt nur für: {list}",
       "mine": "Arbeit: fährt Erz aus der Mine zur Verarbeitung",
       "supply": "Arbeit: versorgt „{name}“ — bringt, was fehlt",
+      "salvage": "Birgt Fracht im Gebiet",
       "pickup": "Arbeit: räumt Fracht vom Boden",
       "mixed": "Die gewählten Lastwagen haben verschiedene Arbeit"
+    },
+    "flight": {
+      "manual": " · manuell",
+      "pause": "Nachschub pausieren. Laufende Lieferungen kommen an. Aktiv bei {count}/{total}.",
+      "resume": "Automatischen Nachschub aktivieren. Aktiv bei {count}/{total}.",
+      "tenderTip": "Versorgt Flugzeuge im Stand auch ohne Stromnetz. Lkw liefern automatisch Nachschub.",
+      "parked": "Geparkt {parked}/{total} · Radius {radius}",
+      "delivery": " – wartet auf Nachschub",
+      "recall": "Versorgen",
+      "recallTip": "Vorrat an einer nahen aktiven Station auffüllen und Auftrag fortsetzen. Nach einer Flugsekunde verfügbar.",
+      "flying": "Im Flug",
+      "returning": "Rückkehr",
+      "servicing": "Wartung",
+      "waiting": "Unversorgt",
+      "tip": "{seconds} s Flugzeit. Kehrt bei geringem Vorrat automatisch zurück"
     }
   },
   "landing": {
@@ -693,6 +722,9 @@
   "freight": {
     "detach": "Zuweisung lösen",
     "deliverOre": "Liefern an",
+    "salvage": "Bergen",
+    "piles": "Sichtbare Stapel · {count}.",
+    "decay": "Erster Schrott verfällt in {seconds} s.",
     "gather": "Sammeln",
     "assignLine": "Fahrzeuge",
     "supplyTo": "Lieferlinie",
@@ -716,6 +748,7 @@
     "manifest": "An Bord {aboard} · wartend {waiting}",
     "tips": {
       "deliverOre": "Eigene Station für alle abgebauten Erze wählen",
+      "salvage": "Mittelpunkt wählen. Lkw bergen sichtbare Fracht im Umkreis von {radius} Feldern gemäß Filter.",
       "gather": "Minen einzeln oder mit Rahmen markieren. Erneut wählen zum Entfernen",
       "assignLine": "Fahrzeuge einzeln oder mit Rahmen wählen. Ohne Auswahl fahren freie Fahrzeuge",
       "supplyTo": "Andere Station als Lieferziel wählen",
@@ -743,7 +776,7 @@
     "place": "Setzen",
     "placing": "Bau: {name}",
     "routing": "Lkw-Route",
-    "serving": "Gebäude bedienen",
+    "serving": "Versorgung",
     "patrolling": "Patrouille",
     "aiming": "Atomschlag",
     "deploying": "MCV aufbauen",
@@ -761,7 +794,7 @@
       "pavingShort": "; für {short} Felder fehlen Credits — sie sind gelb",
       "remove": "Ziehe einen Rahmen über das, was abgebaut werden soll",
       "routing": "Klicke der Reihe nach auf deine Gebäude mit Lager; Halte: {stops}",
-      "serving": "Klicke auf deine Gebäude, erneuter Klick entfernt; markiert: {count}",
+      "serving": "Eigene Gebäude und Fahrzeuge markieren. Erneut klicken zum Entfernen. Auswahl von {count}",
       "patrolling": "Klicke, bis wohin patrouilliert wird; mit Shift — ein weiterer Punkt",
       "aiming": "Klicke auf die Karte — dort schlägt es ein",
       "deploying": "Klicke, wo aufgebaut wird: grün heißt ja, das MCV fährt selbst hin",
@@ -878,7 +911,9 @@
     "wells": "Schächte",
     "bridges": "Brücken",
     "foundation": "Fundament",
-    "earthworks": "Erdarbeiten"
+    "earthworks": "Erdarbeiten",
+    "batteries": "Akkus",
+    "kerosene": "Kerosin"
   },
   "researchInfo": {
     "science": "Das erste Labor: mit ihm beginnt alle Forschung",
@@ -928,7 +963,9 @@
     "wells": "Schächte führen das Rohr unterirdisch: darüber fährt und baut man",
     "bridges": "Eine Brücke ist eine Straße über den Sumpf",
     "foundation": "Fundament macht Sand für jedes Gebäude tauglich und beschleunigt den Bau",
-    "earthworks": "Bauer tragen Berge ab und glätten Steilhänge"
+    "earthworks": "Bauer tragen Berge ab und glätten Steilhänge",
+    "batteries": "Fertigt Akkus aus Metall und Silizium",
+    "kerosene": "Veredelt Treibstoff zu Kerosin"
   },
   "tech": {
     "title": "Forschung",

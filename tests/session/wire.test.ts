@@ -3,7 +3,7 @@ import { DEFAULT_CONFIG } from '@kharos/engine/terrain'
 import { createSim } from '@kharos/sim'
 import { placeBuilding } from '@kharos/sim/base'
 import {
-  Armed, Beam, Building, Burst, Carrier, Converting, Deploys, Drop, Health, Inventory, Landing, Magazine, Owner, Path, Player, Position, Producer,
+  Armed, Beam, Building, Burst, Carrier, Converting, Deploys, Drop, Flight, Health, Inventory, Landing, Magazine, Owner, Path, Player, Position, Producer,
   SAVED, Unit,
 } from '@kharos/sim/components'
 import { createBuildMemory } from '@kharos/sim/vision'
@@ -321,4 +321,15 @@ test('склад, очередь производства и цель стрел
   const armedFor = (player: number) => JSON.parse(wireOf(host.sim.world, soldier, player, 0).parts.get(Armed.key)!)
   expect(armedFor(1).target).toBe(enemy)
   expect(armedFor(2)).not.toHaveProperty('target')
+})
+
+test('полётный запас получает своя сторона без адреса станции, чужой наблюдатель его не видит', () => {
+  const world = new World()
+  const id = world.spawn(Owner({ player: 1 }), Flight({ seconds: 5.2, station: 500, phase: 'returning', destination: { x: 7, y: 1 } }))
+  const read = createWireFrame(world, 7)
+  const expected = { seconds: 6, phase: 'returning' }
+  expect(JSON.parse(read(id, 1, [], false).parts.get(Flight.key)!)).toEqual(expected)
+  expect(JSON.parse(read(id, 2, [1], false).parts.get(Flight.key)!)).toEqual(expected)
+  expect(read(id, 2, [], false).parts.has(Flight.key)).toBe(false)
+  expect(read(id, 0, [], false).parts.has(Flight.key)).toBe(false)
 })

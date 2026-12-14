@@ -1,5 +1,5 @@
 import type { Sim } from '@kharos/sim'
-import { BUILDINGS, type BuildingType, STORES, canPlace, placeBuilding, storeFor } from '@kharos/sim/base'
+import { BUILDINGS, type BuildingType, canPlace, placeBuilding, storeFor } from '@kharos/sim/base'
 import { Inventory, Position } from '@kharos/sim/components'
 import { type Amounts, type Ware, addCredits } from '@kharos/sim/economy'
 
@@ -28,15 +28,20 @@ export function row(sim: Sim, layout: BuildingType[], at?: { x: number; y: numbe
   return null
 }
 
-/** Добавляет к заданным зданиям склад каждого вида и даёт игроку средства на заказы. */
+// Размер и нагрузка контрольной базы не должны зависеть от новых складов и станций обслуживания.
+const shelvesOfBase: BuildingType[] = [
+  'metalYard', 'siliconStore', 'fuelTank', 'khariteVault', 'lithiumStore', 'uraniumCask', 'blockYard', 'ammoBunker', 'partsLocker', 'rodRack',
+]
+
+/** Добавляет к заданным зданиям склады контрольной базы и даёт игроку средства на заказы. */
 export function baseWithStores(sim: Sim, layout: BuildingType[], yard = false) {
   addCredits(sim, 1, 10000)
-  const all = row(sim, [...layout, ...STORES], undefined, yard)
+  const all = row(sim, [...layout, ...shelvesOfBase], undefined, yard)
   if (!all) throw new Error('Не нашлось места под базу')
   const { x, y } = sim.world.get(all[0], Position)!
   const buildings = all.slice(0, layout.length)
   const shelves = all.slice(layout.length)
-  const store = (item: Ware) => shelves[STORES.indexOf(storeFor(item)!)]
+  const store = (item: Ware) => shelves[shelvesOfBase.indexOf(storeFor(item)!)]
   const inventory = (item: Ware) => sim.world.get(store(item), Inventory)!.items
   const stock = (item: Ware) => inventory(item)[item] ?? 0
   function stash(items: Amounts) {

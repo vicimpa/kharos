@@ -22,6 +22,11 @@ export function mineOre(sim: GameView, mine: Entity): Ore | undefined {
 const stationOf = (sim: GameView, player: number, entity: Entity) =>
   isReady(sim, player, entity) && sim.world.has(entity, Wanted) && sim.world.has(entity, Inventory)
 
+export function knownGood(sim: GameView, player: number, good: Good) {
+  if (isOre(good)) return hasResearch(sim, player, good) || hasResearch(sim, player, `${resourceOf(good)}Found`)
+  return hasResearch(sim, player, isProduct(good) ? good : ORE_OF[good])
+}
+
 export function stationGoods(sim: GameView, player: number, entity: Entity) {
   if (!stationOf(sim, player, entity)) return []
   const inventory = sim.world.get(entity, Inventory)!
@@ -29,8 +34,7 @@ export function stationGoods(sim: GameView, player: number, entity: Entity) {
   const filter = sim.world.get(entity, SupplyLine)?.resource
   return GOODS.filter(good => {
     if (good === filter || amountOf(inventory, good) > 0 || wanted[good]) return true
-    if (isOre(good)) return hasResearch(sim, player, good) || hasResearch(sim, player, `${resourceOf(good)}Found`)
-    return hasResearch(sim, player, isProduct(good) ? good : ORE_OF[good])
+    return knownGood(sim, player, good)
   })
 }
 
@@ -110,6 +114,7 @@ export function linkSupply(sim: Sim, player: number, command: Extract<PlayerComm
     // Новое закрепление заменяет постоянный маршрут. Начатую доставку завершаем с грузом.
     if (!job.route.length && job.to !== NONE && carriedBy(sim, truck)) {
       job.mine = job.pickup = job.supply = NONE
+      job.salvage = undefined
       job.serve = []
       job.full = true
     } else releaseHauler(sim, truck)

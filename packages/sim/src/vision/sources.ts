@@ -1,6 +1,6 @@
 import type { World } from '@kharos/engine/ecs'
 import { BUILDINGS, buildingSpec } from '../base/buildingTypes'
-import { Attached, Building, Glare, Off, Owner, Position, Scan, Site, Unit } from '../components'
+import { Attached, Building, Flight, Glare, Off, Owner, Position, Scan, Site, Unit } from '../components'
 import { TURRETS } from '../combat/turrets'
 import { unitSpec, type UnitType } from '../units/unitTypes'
 import { WEAPONS, type UnitClass } from '../combat/weapons'
@@ -73,6 +73,7 @@ export function collectLight(world: World, now: number, players?: ReadonlySet<nu
     lights.push({ x, y, radius, order: order++ })
   }
   world.batch([Unit, Owner, Position], (entity, unit, owner, position) => {
+    if (unitSpec(unit.type).flight && world.get(entity, Flight)?.seconds === 0) return
     if ((!players || players.has(owner.player)) && !world.has(entity, Attached)) add(owner.player, position.x, position.y, unitSight(unit.type))
   })
   world.batch([Building, Owner, Position], (entity, building, owner, position) => {

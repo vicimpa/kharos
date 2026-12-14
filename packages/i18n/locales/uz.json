@@ -19,6 +19,7 @@
     "gunship": "Shturmovik",
     "bomber": "Bombardimonchi",
     "carrier": "Tashuvchi",
+    "airTender": "Aviaustaxona",
     "supplier": "Taʼminot mashinasi"
   },
   "buildings": {
@@ -70,12 +71,17 @@
     "cannonTurret": "Zambarak minorasi",
     "laserTurret": "Lazer minorasi",
     "arcTurret": "Razryad minorasi",
-    "shieldGenerator": "Qalqon generatori"
+    "shieldGenerator": "Qalqon generatori",
+    "batteryPlant": "Akkumulyator zavodi",
+    "kerosenePlant": "Tozalash sexi",
+    "keroseneTank": "Kerosin baki",
+    "charger": "Quvvatlash stansiyasi",
+    "fuelPad": "Yonilg‘i quyish maydoni"
   },
   "buildingInfo": {
     "command": "Baza yuragi: qurilish zonasini beradi, ozroq daromad keltiradi hamda quruvchilar va yuk mashinalarini ishlab chiqaradi. Tomidagi lazer butun zona bo‘ylab dushmanlarga zarba beradi. Quruvchilar uni qura olmaydi — uni MCV ochib joylashtiradi",
     "generator": "Zona uchun energiya ishlab chiqaradi. Energiyasiz binolar sekinroq ishlaydi yoki to‘xtab qoladi",
-    "accumulator": "Zonaning ortiqcha energiyasini to‘playdi va ishlab chiqarish yetmaganda beradi: zaryad yetguncha baza buzilgan elektr stansiyasiga bardosh beradi. Litiydan quriladi",
+    "accumulator": "Ortiqcha energiyani saqlaydi va tanqislikda beradi. Litiy va akkumulyatorlar kerak",
     "reactor": "Sterjen yonayotganda 60 energiya beradi: daqiqasiga bittadan, sterjenlarni yuk mashinalari olib keladi. O‘chirilsa, sterjenlarni tejaydi. Ichida yoqilg‘i bilan vayron bo‘lsa, portlaydi va atrofdagilarning hammasiga zarar yetkazadi — devor ortiga va chetroqqa qo‘ying",
     "silo": "20 ta sterjen va 10 ta komponentdan yadro jangovar kallagini yig‘adi va uni xaritaning istalgan nuqtasiga uchiradi. Uchirish haqida hamma chatda biladi, uchayotgan raketani hamma ko‘radi, radari bor o‘yinchilarga uchirish joyi belgilanadi. Radiusi 12 bo‘lgan portlash hammaga farqsiz zarar yetkazadi, qalqon uni ushlab qololmaydi. Ichida jangovar kallak bilan vayron bo‘lsa, portlaydi",
     "interceptor": "Tarmoqdan har biriga 600 kredit, 4 ta komponent va 10 yoqilg‘i olib, tutib oluvchi raketalarni birma-bir o‘zi yig‘adi va 4 tagacha saqlaydi. Har biri radiusi 80 bo‘lgan doiraga mo‘ljallangan bitta dushman yadro raketasini doiraga kirishi bilan urib tushiradi. Energiyasiz sekinroq yig‘adi, o‘chirilgani yig‘maydi va o‘q uzmaydi",
@@ -108,7 +114,7 @@
     "windtrap": "Shamoldan namlikni tutib oladi",
     "barracks": "Piyodalarni tayyorlaydi",
     "factory": "Quruqlik texnikasi va yangi bazalar uchun MCV ishlab chiqaradi",
-    "airfield": "Aviatsiyani ishlab chiqaradi. Uning ustida aviatsiya o‘q-dorini tarmog‘idagi omborlardan to‘ldiradi",
+    "airfield": "Samolyot ishlab chiqaradi, tarmoqdan o‘q-dori beradi va yengil bortlarni quvvatlaydi",
     "lab": "Bir nechta laboratoriya bitta mavzuni birga, tezroq o‘rganadi",
     "repairStation": "Yaqindagi texnika va binolarni kredit evaziga ta’mirlaydi, lekin o‘q ostida emas; yaqindagi piyoda tezroq tiklanadi. Energiya talab qiladi",
     "supplyDepot": "Taʼminot mashinalari uchun o‘q-dori zaxirasini saqlaydi va ularni o‘z nuri bilan omborlardan to‘rt barobar tezroq yuklaydi. Yuk mashinalari va quvurlar uni to‘la tutadi; umumiy buyurtmalarga bermaydi",
@@ -121,7 +127,12 @@
     "cannonTurret": "Quruqlik texnikasiga qarshi zarbali zambarak, havoga otmaydi. O‘z omboridagi o‘q-dorilar bilan otadi",
     "laserTurret": "O‘q-dorisiz, zona energiyasi hisobiga ishlovchi lazer. Ayniqsa og‘ir texnikaga qarshi kuchli, havoga ham zarba beradi",
     "arcTurret": "O‘q-dorisiz, zona energiyasi hisobiga ishlovchi razryad. Masofasi qisqa, lekin qo‘shnilarga sakraydi: piyodalar to‘dasi uchun; havodagi nishonlarga to‘rt baravar kuchsiz zarba beradi",
-    "shieldGenerator": "Radiusi 7 bo‘lgan gumbaz ostidagi o‘zingiz va ittifoqchilarga tashqaridan va havodan keladigan zararni yutadi; ichkariga kirgan qalqonni chetlab uradi. Energiyasiz o‘chadi"
+    "shieldGenerator": "Radiusi 7 bo‘lgan gumbaz ostidagi o‘zingiz va ittifoqchilarga tashqaridan va havodan keladigan zararni yutadi; ichkariga kirgan qalqonni chetlab uradi. Energiyasiz o‘chadi",
+    "batteryPlant": "Metall va kremniydan akkumulyator yig‘adi",
+    "kerosenePlant": "Yoqilg‘ini tozalab aviakerosin oladi",
+    "keroseneTank": "Tarmoq uchun kerosin saqlaydi",
+    "charger": "Akkumulyator saqlaydi va aerodromdan uch baravar tez quvvatlaydi. Quvvat bortlar orasida bo‘linadi",
+    "fuelPad": "Uch katak radiusda yonilg‘i quyadi. Quvurlar va yuk mashinalari zaxirani avtomatik to‘ldiradi"
   },
   "rewards": {
     "deploy": "Bosh bino joylashtirildi",
@@ -148,7 +159,9 @@
     "fuelOre": "Neft",
     "khariteOre": "Xarit rudasi",
     "lithiumOre": "Litiy rudasi",
-    "uraniumOre": "Uran rudasi"
+    "uraniumOre": "Uran rudasi",
+    "batteries": "Akkumulyatorlar",
+    "kerosene": "Aviakerosin"
   },
   "common": {
     "back": "Orqaga",
@@ -396,7 +409,7 @@
     "filterTip": "«Avto» va «Marshrut» rejimlarida yuk mashinasi qaysi yuklarni oladi; hech narsa belgilanmagan — istalgani",
     "serve": "Xizmat ko‘rsatish",
     "serveCount": "Xizmat ko‘rsatish: {count}",
-    "serveTip": "Faqat tanlangan binolar uchun tashish: ularga bosing — yuk mashinalari yetishmaganini istalgan omboringizdan olib keladi. O‘ng tugma yoki Enter — tayyor, Esc — bekor",
+    "serveTip": "Faqat belgilangan bino va mashinalarga yuk tashish. O‘ng tugma yoki Enter bilan tasdiqlang, Esc bilan bekor qiling.",
     "carryOrNot": "Tashilsinmi yoki yo‘qmi",
     "ore": "Ruda",
     "oreTip": "Ruda tashilsinmi yoki yo‘qmi",
@@ -431,19 +444,19 @@
     "keepStock": "Qoldirish {amount}",
     "stopAutoSale": "Yangi savdolarni toʻxtatish. Joriy buyurtma saqlanadi.",
     "sellingTip": "Sotuv davom etmoqda: buyurtmani ochish",
-    "sellTip": "Orbitaga resurslarni sotish",
+    "sellTip": "Kema yig‘ilgan yukni olib ketadi. To‘lov chaqiruvdan {seconds} soniya keyin keladi",
     "buy": "Sotib olish",
     "buyBusyTip": "Kosmodrom sotuv bilan band",
     "buyTip": "Orbitadan sotish narxidan uch baravar qimmatga resurslar buyurtma qilish",
     "noRoom": "Kosmodrom omboriga sig‘maydi",
-    "buyPrice": "Birligi {price} dan, kema 20 soniyada yetib keladi",
+    "buyPrice": "Birligi {price} dan, yetkazish muddati {seconds} soniya",
     "sellPrice": "Birligi {price} dan",
     "sellFar": "Birligi {price} dan. Kosmodrom tarmog‘ida {here}, qolganini yuk mashinalari boshqa tarmoqlardan olib keladi",
     "send": "Jo‘natish",
-    "sendTip": "Kema hozirgacha yetkazilgan yuk bilan uchib ketadi",
+    "sendTip": "Yig‘ilgan yukni olish uchun kemani chaqirish",
     "dropSale": "Buyurtmani bekor qilish",
     "give": "Ittifoqchiga",
-    "giveTip": "Ittifoqchiga kredit va yuk: kema 20 soniya uchadi",
+    "giveTip": "Ittifoqchiga pul va yukni {seconds} soniyada yetkazish",
     "giveBusyTip": "Kosmodrom band: kema allaqachon yo‘lda",
     "noAllies": "Ittifoqchilar yo‘q: ittifoqni Tab ro‘yxatida taklif qiling",
     "gift": "Ittifoqchiga berish",
@@ -676,8 +689,24 @@
       "serve": "Ish: faqat ular uchun tashiydi: {list}",
       "mine": "Ish: rudani shaxtadan qayta ishlashga tashiydi",
       "supply": "Ish: «{name}»ni ta’minlaydi — yetishmaganini olib keladi",
+      "salvage": "Hududdan yuk yig‘moqda",
       "pickup": "Ish: yerdagi yukni olib ketmoqda",
       "mixed": "Tanlangan yuk mashinalarining ishi har xil"
+    },
+    "flight": {
+      "manual": " · qo‘lda",
+      "pause": "Avtomatik yetkazishni to‘xtatish. Yo‘ldagi yuklar yetib keladi. Faol {count}/{total}.",
+      "resume": "Avtomatik yetkazishni yoqish. Faol {count}/{total}.",
+      "tenderTip": "To‘xtaganda samolyotlarga elektr tarmog‘isiz xizmat ko‘rsatadi. Yuk mashinalari zaxirani avtomatik yetkazadi.",
+      "parked": "To‘xtagan {parked}/{total} · Radius {radius}",
+      "delivery": " — yetkazilmoqda",
+      "recall": "Bazaga",
+      "recallTip": "Yaqindagi faol punktda zaxirani to‘ldirib, vazifani davom ettirish. Bir soniya parvozdan so‘ng mavjud.",
+      "flying": "Parvozda",
+      "returning": "Qaytish",
+      "servicing": "Xizmat",
+      "waiting": "Ta’minot yo‘q",
+      "tip": "{seconds} s parvoz. Zaxira kamayganda avtomatik ravishda qaytadi"
     }
   },
   "landing": {
@@ -693,6 +722,9 @@
   "freight": {
     "detach": "Qatnovdan olish",
     "deliverOre": "Yetkazish",
+    "salvage": "Yuk yig‘ish",
+    "piles": "Ko‘rinadigan uyumlar · {count}.",
+    "decay": "Birinchi metall parchalari {seconds} soniyada yo‘qoladi.",
     "gather": "Yigʻish",
     "assignLine": "Mashinalar",
     "supplyTo": "Taʼminot",
@@ -716,6 +748,7 @@
     "manifest": "Bortda {aboard} · kutmoqda {waiting}",
     "tips": {
       "deliverOre": "Barcha ruda uchun oʻz stansiyangizni tanlang",
+      "salvage": "Markazni tanlang. Mashinalar {radius} katak ichida ko‘rinadigan yukni filtr bo‘yicha yig‘adi.",
       "gather": "Konlarni ramka bilan yoki alohida belgilang. Qayta tanlash belgini olib tashlaydi",
       "assignLine": "Mashinalarni ramka bilan yoki alohida belgilang. Belgilanmasa, boʻsh mashinalar ishlaydi",
       "supplyTo": "Yuk boradigan boshqa stansiyani tanlang",
@@ -743,7 +776,7 @@
     "place": "Joylashtirish",
     "placing": "Qurilish: {name}",
     "routing": "Yuk mashinalari yo‘nalishi",
-    "serving": "Binolarga xizmat",
+    "serving": "Ta’minot",
     "patrolling": "Patrul",
     "aiming": "Yadro zarbasi",
     "deploying": "MCV ni yoyish",
@@ -761,7 +794,7 @@
       "pavingShort": "; {short} katakka kredit yetmaydi — ular sariq",
       "remove": "Nimani buzish kerak bo‘lsa, ustidan ramka torting",
       "routing": "Ombori bor binolaringizni tartib bilan bosing; bekatlar: {stops}",
-      "serving": "Binolaringizni bosing, qayta bosish olib tashlaydi; belgilangan: {count}",
+      "serving": "Bino va mashinalaringizni belgilang. Qayta bosish belgini olib tashlaydi. Tanlanganlar soni {count}",
       "patrolling": "Qayergacha patrul qilishni bosing; Shift bilan — yana bir nuqta",
       "aiming": "Xaritani bosing — zarba o‘sha yerga tushadi",
       "deploying": "Qayerda yoyishni bosing: yashil — mumkin, MCV o‘zi boradi",
@@ -878,7 +911,9 @@
     "wells": "Quduqlar",
     "bridges": "Ko‘priklar",
     "foundation": "Poydevor",
-    "earthworks": "Yer ishlari"
+    "earthworks": "Yer ishlari",
+    "batteries": "Akkumulyatorlar",
+    "kerosene": "Aviakerosin"
   },
   "researchInfo": {
     "science": "Birinchi laboratoriya: barcha tadqiqotlar undan boshlanadi",
@@ -928,7 +963,9 @@
     "wells": "Quduqlar quvurni yer ostidan o‘tkazadi: ustidan yurish va qurish mumkin",
     "bridges": "Ko‘prik — botqoq ustidagi yo‘l",
     "foundation": "Poydevor qumni har qanday bino uchun yaroqli qiladi va qurilishni tezlashtiradi",
-    "earthworks": "Quruvchilar tog‘larni tekislaydi va jarliklarni silliqlaydi"
+    "earthworks": "Quruvchilar tog‘larni tekislaydi va jarliklarni silliqlaydi",
+    "batteries": "Metall va kremniydan akkumulyator yig‘adi",
+    "kerosene": "Yoqilg‘ini tozalab aviakerosin oladi"
   },
   "tech": {
     "title": "Tadqiqotlar",

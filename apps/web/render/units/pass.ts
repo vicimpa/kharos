@@ -1,3 +1,4 @@
+import { shuttlePass } from './shuttle'
 import { setBlend } from '../../gl'
 import { uploadAtlas } from '../art/atlas'
 import type { Pass } from '../renderer'
@@ -97,9 +98,11 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
     const shadows = createSprites(gl, program, true)
     const sprites = createSprites(gl, program, true)
     const neutral = createSprites(gl, greyProgram, true)
+    const port = air ? shuttlePass(gl, scene, angle => atlas.frames[art.sheets.shuttle + directionOf(angle)], sprites, shadows) : undefined
 
     return {
-      draw({ camera, width, height, view, lights }) {
+      draw(drawFrame) {
+        const { camera, width, height, view, lights } = drawFrame
         const { world, time } = scene.sim
         // Союзники — зелёные, см. allies.ts: своих от союзников на карте видно с одного взгляда.
         const friends = alliesOf(scene.sim, scene.player)
@@ -110,6 +113,7 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
         shadows.clear()
         sprites.clear()
         neutral.clear()
+        port?.collect(drawFrame)
         if (kind === 'ground') frame++
         if (!emplacements) {
           for (const [entity, position, unit, owner] of world.query(Position, Unit, Owner)) {
@@ -181,7 +185,7 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
         if (kind === 'ground' && frame % FORGET_FRAMES === 0) {
           for (const [entity, track] of walked) if (frame - track.seen > FORGET_FRAMES) walked.delete(entity)
         }
-        if (!sprites.count && !neutral.count) return
+        if (!sprites.count && !neutral.count && !port?.visible()) return
 
         setBlend(gl, 'alpha')
         program.use(view, uniforms)
@@ -191,6 +195,7 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
           greyProgram.use(view, uniforms)
           neutral.draw()
         }
+        port?.glow(view)
       },
       // Летающие лучам фар не мешают: они выше.
       drawOccluders: air
@@ -202,6 +207,7 @@ export function createUnitsPasses(gl: WebGL2RenderingContext, scene: Scene, art:
             neutral.draw()
           },
       destroy() {
+        port?.destroy()
         shadows.destroy()
         sprites.destroy()
         neutral.destroy()

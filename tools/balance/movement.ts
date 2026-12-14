@@ -5,6 +5,7 @@
  *   formation — марш строем, встречный обмен двух групп и атака толпой на ровном сухом поле. Меряется, сколько юнит
  *               стоит с приказом, крутится на месте и дёргается из стороны в сторону: по прямой в чистом поле
  *               поворачиваться почти незачем, и всё сверх нуля — вихляние;
+ *   convoys   — встречные колонны у узкого проезда с объездом. Считаем остановки только при активном пути;
  *   surround  — отряд атакует одну цель: сколько нападающих стреляют, как скоро стреляет весь отряд и какой дугой
  *               он обступает цель;
  *   builders  — строители едут на стройку: когда начинают работать, сколько проехали сверх нужного и где встали;
@@ -15,7 +16,7 @@
 import type { Entity } from '@kharos/engine/ecs'
 import { DEFAULT_CONFIG, Terrain, isCliffFoot, terrainAt } from '@kharos/engine/terrain'
 import { type Sim, createSim } from '@kharos/sim'
-import { BUILDINGS, type BuildingType, orderBuild } from '@kharos/sim/base'
+import { BUILDINGS, type BuildingType, placeBuilding, orderBuild } from '@kharos/sim/base'
 import { TRAINING_PLAYER, orderAttack } from '@kharos/sim/combat'
 import { Health, Path, Position, Repair, Shot, Unit } from '@kharos/sim/components'
 import { driveBattle, spawnBattle } from '@kharos/sim/scenarios'
@@ -426,9 +427,67 @@ export function printCrossing() {
   console.log('  «последний» — когда доехал последний, с; «дольше всех стоял» — подряд с приказом, с; «худший» — тик, мс')
 }
 
+/** Две встречные колонны с отдельной целью для каждой машины. Снаружи стен есть объезд. */
+function convoy(type: UnitType, n: number, length: number, offset: boolean) {
+  const sim = createSim({ size: 96, fog: false, generator: { ...DEFAULT_CONFIG, blank: true } })
+  try {
+    const { world, time } = sim
+    for (let x = -length; x <= length; x++) {
+      for (const y of [-1, 1]) placeBuilding(world, 'wall', x, y, 1)
+    }
+    const units = Array.from({ length: n * 2 }, (_, i) => {
+      const side = i % 2 ? 1 : -1
+      const gap = Math.floor(i / 2) * 2
+      const start = (offset ? 17 + i % 2 : 16) + gap
+      const id = spawnUnit(sim, type, 1, side * start, 0)
+      const goal = -side * (34 - gap)
+      return { id, goal, at: world.get(id, Position)!, x: side * start + 0.5, y: 0.5, wait: 0 }
+    })
+    for (const { id, goal } of units) sim.send(1, { type: 'move', units: [id], x: goal, y: 0 })
+    let longest = 0
+    let stalls = 0
+    do {
+      sim.advance(time.step)
+      for (const unit of units) {
+        const { id, at, x, y } = unit
+        if (!world.has(id, Path) || Math.hypot(at.x - x, at.y - y) >= 0.3) {
+          unit.wait = 0
+          unit.x = at.x
+          unit.y = at.y
+        } else {
+          longest = Math.max(longest, ++unit.wait)
+          if (unit.wait === Math.ceil(5 / time.step)) stalls++
+        }
+      }
+    } while (time.tick * time.step < 65 && units.some(unit => world.has(unit.id, Path)))
+    const distant = units.filter(unit => Math.abs(unit.at.x - unit.goal - 0.5) > 4).length
+    return { seconds: time.tick * time.step, wait: longest * time.step, stalls, distant }
+  } finally { sim.destroy() }
+}
+
+export function printConvoys() {
+  const rows = []
+  for (const offset of [false, true]) {
+    const runs = []
+    const types: UnitType[] = offset ? ['heavyTruck', 'truck', 'mcv'] : ['heavyTruck']
+    for (const type of types) {
+      for (const n of offset ? [5, 7, 9, 11] : [4, 6, 8, 10]) {
+        for (let length = 1; length <= 12; length++) runs.push(convoy(type, n, length, offset))
+      }
+    }
+    rows.push([offset ? 'со сдвигом' : 'встречные', runs.length,
+      round(runs.reduce((sum, r) => sum + r.seconds, 0) / runs.length, 2),
+      round(Math.max(...runs.map(r => r.wait)), 2),
+      runs.reduce((sum, r) => sum + r.stalls, 0), runs.reduce((sum, r) => sum + r.distant, 0)])
+  }
+  console.log('Встречные колонны. Простой с приказом, отклонение от цели по оси движения')
+  printTable(['старт', 'сцен', 'среднее, с', 'простой, с', 'пауз ≥5 с', 'дальше 4'], rows, 13, 12)
+}
+
 /** Все замеры движения, кроме долгого перехода. */
 export function runMovement() {
   printFormation()
+  printConvoys()
   printSurround()
   printBuilders()
   printLoad()

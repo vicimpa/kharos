@@ -1,3 +1,4 @@
+import { serviceFlights } from './units/flight'
 import { updateLandings } from './units/landing'
 import type { RowExecution, RowPlan, System } from '@kharos/engine/ecs'
 import { updateLandMemory } from './vision/landMemory'
@@ -94,6 +95,8 @@ export function tickSystems(sim: Sim, commands: System, hooks: SimHooks, plan?: 
     ['scan', (_, time) => scan(sim, time)],
     // До движения: закрывшиеся ворота уже не пропустят.
     ['gates', (_, time) => gates(sim, time)],
+    // Аварийный возврат перехватывает путь до движения и остальных приказов юнита.
+    ['serviceFlights', () => serviceFlights(sim)],
     // До движения: едущие к цели напрямую получают пути, сколько успеет поиск за тик.
     ['planPaths', () => withUnitSpace(sim, () => planPaths(sim))],
     ['moveUnits', (_, time) => moveUnits(sim, time, hooks.movementPhase)],

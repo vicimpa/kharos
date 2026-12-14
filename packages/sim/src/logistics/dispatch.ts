@@ -1,3 +1,5 @@
+import { canServe } from './routes'
+import { servicing } from '../units/unitTypes'
 import type { Entity } from '@kharos/engine/ecs'
 import { UNDERGROUND_REACH, buildingSpec, isReady, isStore } from '../base/buildings'
 import { addCargo, emptyFlows, flowsOf, spaceFor, type Flows } from './flows'
@@ -90,10 +92,10 @@ export const deliveryFor = (sim: Sim, truck: Entity, resource: Good, except: Ent
   isOre(resource) ? refineryFor(sim, truck, resource, except, undefined, flows) : storeFor(sim, truck, resource, except, flows)
 
 /** Дропы, лежащие в зоне: груз с них берут так же, как со складов зоны. */
-function dropsIn(sim: Sim, zone: Zone): Entity[] {
+function dropsIn(sim: Sim, player: number, zone: Zone): Entity[] {
   const found: Entity[] = []
   for (const [entity, , , position] of sim.world.query(Drop, Inventory, Position)) {
-    if (inCircles(zone.circles, position.x + 0.5, position.y + 0.5)) found.push(entity)
+    if (inCircles(zone.circles, position.x + 0.5, position.y + 0.5) && sim.vision.seesEntity(player, entity)) found.push(entity)
   }
   return found
 }
@@ -111,8 +113,8 @@ function idleFleets(sim: Sim, staggered: boolean) {
   const phase = sim.time.tick % DISPATCH_TICKS
   world.batch([Hauler, Owner, Unit], (truck, hauler, owner) => {
     if (staggered && (Math.max(0, owner.player - 1) * DISPATCH_STRIDE) % DISPATCH_TICKS !== phase) return
-    if (world.has(truck, Landing) || world.has(truck, Airlift) || world.has(truck, Boarding)) return
-    if (hauler.route.length || hauler.order || hauler.mine !== NONE || hauler.pickup !== NONE || hauler.from !== NONE || hauler.to !== NONE) return
+    if (servicing(sim, truck) || world.has(truck, Landing) || world.has(truck, Airlift) || world.has(truck, Boarding)) return
+    if (hauler.route.length || hauler.order || hauler.mine !== NONE || hauler.pickup !== NONE || hauler.salvage || hauler.from !== NONE || hauler.to !== NONE) return
     const cargo = world.get(truck, Inventory)
     if ((cargo && loadOf(cargo) > 1e-9) || world.has(truck, Path) || world.has(truck, Converting)) return
     if (hauler.trapped && (hauler.trapped = walledIn(sim, truck))) return
@@ -136,7 +138,7 @@ function dispatchSources(sim: Sim, player: number, fleet: Fleet, bound: Readonly
   const zones = zonesOf(sim, player)
   const offeringIn = offerIndex(sim)
   const zoneDrops = new Map<Zone, Entity[]>()
-  if (sim.world.count(Drop)) for (const zone of zones) zoneDrops.set(zone, dropsIn(sim, zone))
+  if (sim.world.count(Drop)) for (const zone of zones) zoneDrops.set(zone, dropsIn(sim, player, zone))
   const drops = [...new Set([...zoneDrops.values()].flat())]
   const outlets = [...fleet.outlets, ...drops]
   const mines = new Map<Good, Entity[]>()
@@ -165,7 +167,7 @@ function dispatchSources(sim: Sim, player: number, fleet: Fleet, bound: Readonly
     return localDrops?.length ? [...buildings, ...offeredDrops(localDrops, good)] : buildings
   }
   const storesIn = (zone: Zone) => cargoIn(sim, zone).stores
-  return { outlets, mines, offeringIn, allOffering, localOffering, storesIn }
+  return { outlets, mines, offeringIn, allOffering, localOffering, storesIn, hasDrops: drops.length > 0 }
 }
 
 type Sources = ReturnType<typeof dispatchSources>
@@ -358,7 +360,7 @@ export function dispatch(sim: Sim, requests?: () => RequestIndex) {
       const truck = id as Entity
       const job = world.get(truck, Hauler)
       // Погибшую машину или переведённую на другую постоянную работу заменяет свободный парк.
-      if (!job || world.get(truck, Owner)?.player !== owner.player || job.mine !== NONE || job.serve.length || job.route.length) continue
+      if (!job || world.get(truck, Owner)?.player !== owner.player || job.mine !== NONE || job.salvage || job.serve.length || job.route.length) continue
       assigned.set(truck, source)
     }
     if (line.trucks.some(id => assigned.get(id as Entity) !== source)) {
@@ -372,7 +374,7 @@ export function dispatch(sim: Sim, requests?: () => RequestIndex) {
   }
   const fleets = idleFleets(sim, staggered)
   if (!fleets.size) return
-  const flows = flowsOf(sim)
+  let shared: Flows | undefined
   const requestsFor = (requests?.() ?? indexRequests(sim, fleets.keys()))()
   // Свободные грузовики оставляют привязанные шахты их собственным возчикам.
   const bound = new Set<Entity>()
@@ -381,6 +383,7 @@ export function dispatch(sim: Sim, requests?: () => RequestIndex) {
   })
   for (const [player, fleet] of fleets) {
     const sources = dispatchSources(sim, player, fleet, bound)
+    const flows = sources.hasDrops ? flowsOf(sim, undefined, player) : (shared ??= flowsOf(sim))
     const requests = requestsFor(player, flows)
     const plan = planRequests(sim, flows, sources)
     // На постоянных линиях сначала даём свободным большим машинам шанс взять полную партию.
@@ -395,7 +398,7 @@ export function dispatch(sim: Sim, requests?: () => RequestIndex) {
       const room = world.get(truck, Inventory)?.capacity ?? 0
       if (!room) return
       const hauler = world.get(truck, Hauler)!
-      if (hauler.serve.length) hauler.serve = hauler.serve.filter((building) => isReady(sim, player, building as Entity) && world.has(building as Entity, Inventory))
+      if (hauler.serve.length) hauler.serve = hauler.serve.filter(target => canServe(sim, player, target as Entity))
       // Цель освобождает грузовик после получения всего заказа. Обещанного в рейсах пока недостаточно.
       if (hauler.supply !== NONE && !(needs ??= requestsFor(player, emptyFlows())).some((request) => request.to === hauler.supply)) hauler.supply = NONE
       const serving = hauler.supply !== NONE ? new Set([hauler.supply]) : hauler.serve.length ? new Set(hauler.serve) : undefined

@@ -29,8 +29,11 @@ const topic = oneOf(TOPICS)
 /** Поля JSON до постановки в очередь. Механики остаются в симуляции. */
 const fields: Fields = {
   order: { units: ids, ...point },
+  salvage: { units: ids, ...point },
   move: { units: ids, ...point },
   stop: { units: ids },
+  recall: { units: ids },
+  autoSupply: { units: ids, resource: good, on: value => typeof value === 'boolean' },
   land: { units: ids, landed: value => typeof value === 'boolean' },
   airlift: { plane: id, units: ids, ...point, repeat: flag, from: value => value === undefined || id(value),
     resource: value => value === undefined || good(value), amount: value => value === undefined || number(value) },

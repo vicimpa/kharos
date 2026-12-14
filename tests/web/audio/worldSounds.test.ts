@@ -84,7 +84,7 @@ test('ядерный взрыв слышен, вспыхнув', () => {
   expect(played).toEqual(['nukeBlast'])
 })
 
-test('рубильник, корабль с покупкой, подарок', () => {
+test('рубильник, покупка без вызова челнока, подарок', () => {
   const { sim, played, update } = setup()
   const port = placeBuilding(sim.world, 'spaceport', 3, 3, 1)
   const factory = placeBuilding(sim.world, 'generator', -3, 3, 2)
@@ -95,7 +95,27 @@ test('рубильник, корабль с покупкой, подарок', (
   sim.world.remove(port, Trade)
   sim.world.get(factory, Owner)!.player = 1
   update()
-  expect(played).toEqual(['powerOff', 'shipLand', 'delivered', 'gift'])
+  expect(played).toEqual(['powerOff', 'delivered', 'gift'])
+})
+
+test('каждая фаза забора груза звучит один раз, при выплате слышны только монеты', () => {
+  const { sim, played, update } = setup()
+  const port = placeBuilding(sim.world, 'spaceport', 3, 3, 1)
+  sim.world.add(port, Trade({ resource: 'metal', wanted: 10 }))
+  update()
+  expect(played).toEqual([])
+  const order = sim.world.get(port, Trade)!
+  order.total = 400
+  for (let tick = 0; tick < order.total; tick++) {
+    order.left = order.total - tick
+    sim.time.tick = tick
+    update(0.05)
+    update(0)
+  }
+  expect(played).toEqual(['warpIn', 'shipBrake', 'shipLand', 'shipLoad', 'shipLaunch', 'shipBoost', 'warpOut'])
+  sim.world.remove(port, Trade)
+  update()
+  expect(played.slice(7)).toEqual(['coins'])
 })
 
 test('замена мира на том же тике начинает новую историю звука', () => {

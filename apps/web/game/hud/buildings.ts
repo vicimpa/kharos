@@ -12,8 +12,8 @@ import {
 } from '@kharos/sim/components'
 import {
   type Amounts, type Economy, type ExchangeLack, type Good, type LabLack, type Ore, PRODUCT_SPECS, type Product, REFINE_RATE,
-  RESOURCES, RESOURCE_SPECS, type Resource, type Topic, amountOf, buyPrice, buyResearch, coreless, currentTopic,
-  cycleSeconds, deliveredTo, entriesOf, exchangeLack, gridOf, gridsOf, hasResearch, hasRoom, isBurning, isOrbital, loadOf, networkOf,
+  RESOURCES, RESOURCE_SPECS, type Resource, SELL_SECONDS, type Topic, amountOf, buyPrice, buyResearch, coreless, currentTopic,
+  cycleSeconds, deliveredTo, entriesOf, exchangeLack, flightTicks, gridOf, gridsOf, hasResearch, hasRoom, isBurning, isOrbital, loadOf, networkOf,
   overloadOf, powerStates, productStock, progressOf, roomFor, saleLimit, saleStockOf, stockOfZone,
 } from '@kharos/sim/economy'
 import { flowsOf, stationGoods } from '@kharos/sim/logistics'
@@ -104,10 +104,11 @@ export interface BuildingHud {
    * Продажа, если выбран свой готовый космопорт. offers — что лежит во всех хранилищах игрока и почём; here — сколько
    * из этого в сети самого космопорта: остальное к нему везут грузовики.
    * order — открытая заявка: что и сколько продаётся, сколько уже привезли; flight — готовность полёта от 0 до 1,
-   * null — корабль ещё грузится.
+   * null — груз ещё собирают.
    */
   trade: {
     port: number
+    flightSeconds: number
     /** До открытия биржи в меню космопорта есть только ручные сделки. */
     autoSale: {
       lack: Exclude<ExchangeLack, 'exchangeResearch'> | null
@@ -444,6 +445,7 @@ function tradeAt(sim: GameView, player: number, entity: Entity, items: Amounts):
   const inventory = world.get(entity, Inventory)!
   return {
     port: entity,
+    flightSeconds: round(flightTicks(sim, entity, SELL_SECONDS) * sim.time.step),
     autoSale: lack === 'exchangeResearch' ? null : { lack, rule: world.get(entity, AutoSale) ?? null },
     off: world.has(entity, Off),
     offers: resourceStacksOf(available).map(({ resource, amount }) => ({

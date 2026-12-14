@@ -188,7 +188,7 @@ test('Переправа доступна пассажиру только при
     expect(world.get(builder, Boarding)?.plane).toBe(plane)
     select(plane)
     expect(readHud(scene).freight.plane?.flight).toMatchObject({ repeat: true, waiting: 1 })
-    expect(slots().flatMap(slot => slot?.label ?? [])).toEqual(['Завершить рейс'])
+    expect(slots().flatMap(slot => slot?.label ?? [])).toEqual(['Пополнить', 'Завершить рейс'])
     const escort = spawnUnit(sim, 'drone', 1, 2, 6)
     select(plane, escort)
     press('Приземлиться')

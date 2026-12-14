@@ -5,7 +5,7 @@ import { combatTargets, distanceTo, hostile, type CombatTargets, type Mark } fro
 import type { Entity, Row } from '@kharos/engine/ecs'
 import { Biome, Terrain, biomeAt, terrainAt } from '@kharos/engine/terrain'
 import { isPaved } from '../terrain/paved'
-import { dropCargo } from '../logistics/drops'
+import { dropCargo, dropScrap } from '../logistics/drops'
 import { buildingSpec } from '../base/buildings'
 import { NONE, isOwn, onTurn, ownerOf, turnToward, wrap } from '../common'
 import { Landing, Armed, Blast, Building, Burst, Converting, Doomed, Health, Inventory, Off, Path, Pave, Position, Site, Tactics, Unit } from '../components'
@@ -20,7 +20,7 @@ import { meltdown } from '../economy/reactors'
 import { protectionLeft, unprotect } from '../players/shelter'
 import type { GameView, Sim } from '../state'
 import { carrierOf, gunForLayer, turnerOf, turretsOf, weaponOf } from './turrets'
-import { airborne, unitSpec } from '../units/unitTypes'
+import { servicing, airborne, unitSpec } from '../units/unitTypes'
 import { orderMove } from '../units/destination'
 import { WEAPONS, type WeaponSpec } from './weapons'
 import { LEASH, clearTactics, leaveHome, stanceOf } from '../units/tactics'
@@ -220,7 +220,7 @@ function fireGunners(sim: Sim, targets: CombatTargets, shots: WeaponFire) {
     const position = world.get(entity, Position)
     const turner = turnerOf(sim, entity)
     const weaponType = weaponOf(sim, entity)
-    if (!body || !position || !turner || !weaponType || world.has(carrier, Landing) || world.has(carrier, Converting) || world.has(carrier, Site) || world.has(carrier, Off)) continue
+    if (!body || !position || !turner || !weaponType || servicing(sim, carrier) || world.has(carrier, Landing) || world.has(carrier, Converting) || world.has(carrier, Site) || world.has(carrier, Off)) continue
     const weapon: WeaponSpec = WEAPONS[weaponType]
     const range = weapon.range + (body.armor === 'building' ? TOWER_RANGE : 0)
 
@@ -423,6 +423,11 @@ function resolveDestruction(sim: Sim, targets: CombatTargets, blasts: Explosion[
     const unit = world.get(entity, Unit)
     if (unit && !mark.air && unitSpec(unit.type).kind !== 'infantry') {
       sim.traces.add({ kind: 'wreck', type: unit.type, facing: unit.facing, x: mark.x, y: mark.y })
+      const spec = unitSpec(unit.type)
+      // Начальная база, авиация на стоянке, сдача и самоуничтожение не дают металла.
+      if (unit.type !== 'mcv' && spec.kind !== 'air' && !world.has(entity, Doomed)) {
+        dropScrap(sim, mark.x, mark.y, spec.materials?.metal ?? 0)
+      }
     }
     releaseHauler(sim, entity)
     // Реактор с топливом взрывается в следующем бою; топливо сгорает в аварии и на землю не падает.

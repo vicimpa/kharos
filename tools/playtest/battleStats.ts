@@ -1,7 +1,7 @@
 import type { Entity } from '@kharos/engine/ecs'
 import type { Sim } from '@kharos/sim'
 import { ammoOf, isEmpty } from '@kharos/sim/combat'
-import { Armed, Building, Health, Owner, Path, Position, Tactics, Unit } from '@kharos/sim/components'
+import { Armed, Building, Flight, Hauler, Health, Inventory, Owner, Path, Position, Tactics, Unit } from '@kharos/sim/components'
 import { isDefeated } from '@kharos/sim/players'
 import type { network } from './network'
 
@@ -12,10 +12,20 @@ export function battleStats(sim: Sim, match: ReturnType<typeof network>, names: 
   const production = names.map((): Record<string, number> => ({}))
   const registered = new Map<Entity, { player: number; type: string }>()
   const movement = new Map<Entity, { x: number; y: number; goalX: number; goalY: number; since: number }>()
-  const stalls = new Map<Entity, { player: number; type: string; x: number; y: number; goalX: number; goalY: number; seconds: number }>()
+  const collectors = new Set<Entity>()
+  const loaded = new Set<Entity>()
+  const stalls = new Map<Entity, {
+    player: number; type: string; x: number; y: number; goalX: number; goalY: number
+    seconds: number; wait: number; tries: number; direct: boolean; stuck: boolean
+    interaction: boolean; salvage: boolean; phase?: string; atGoal: boolean; since: number
+  }>()
   const resupply = new Set<Entity>()
   const magazines = new Map<Entity, number>()
   const rearmed = new Set<Entity>()
+  const returning = new Set<Entity>()
+  const serviced = new Set<Entity>()
+  const field = new Set<Entity>()
+  const waiting = new Set<Entity>()
   const defeats: Record<string, number> = {}
   const timing: number[] = []
   let deaths = 0
@@ -44,6 +54,19 @@ export function battleStats(sim: Sim, match: ReturnType<typeof network>, names: 
       const ammo = ammoOf(sim, id)
       if (ammo > (magazines.get(id) ?? ammo) + 1e-6) rearmed.add(id)
       magazines.set(id, ammo)
+      const flight = world.get(id, Flight)
+      const phase = flight?.phase
+      if (phase === 'returning') returning.add(id)
+      if (flight?.phase === 'servicing') {
+        serviced.add(id)
+        if (world.get(flight.station as Entity, Unit)?.type === 'airTender') field.add(id)
+      }
+      if (phase === 'waiting') waiting.add(id)
+      const hauler = world.get(id, Hauler)
+      if (hauler?.salvage) {
+        collectors.add(id)
+        if ((world.get(id, Inventory)?.items.metal ?? 0) > 0) loaded.add(id)
+      }
       const path = world.get(id, Path)
       if (!path) {
         movement.delete(id)
@@ -58,7 +81,10 @@ export function battleStats(sim: Sim, match: ReturnType<typeof network>, names: 
       }
       const seconds = (time.tick - previous.since) * time.step
       if (seconds >= 5 && seconds > (stalls.get(id)?.seconds ?? 0)) {
-        stalls.set(id, { player: owner.player, type: body.type, x: at.x, y: at.y, goalX: path.goalX, goalY: path.goalY, seconds })
+        stalls.set(id, { player: owner.player, type: body.type, x: at.x, y: at.y, goalX: path.goalX, goalY: path.goalY,
+          seconds, wait: path.wait, tries: path.tries, direct: path.direct, stuck: path.stuck,
+          interaction: !!path.interaction, salvage: !!hauler?.salvage, phase, since: previous.since * time.step,
+          atGoal: Math.floor(at.x) === path.goalX && Math.floor(at.y) === path.goalY })
       }
     }
     for (const [id, b, owner] of world.query(Building, Owner)) registered.set(id, { player: owner.player, type: b.type })
@@ -122,6 +148,8 @@ export function battleStats(sim: Sim, match: ReturnType<typeof network>, names: 
       const quantile = (q: number) => Number(ms[Math.floor((ms.length - 1) * q)].toFixed(3))
       return {
         stalls: [...stalls], peakStuck, peakEmpty, rearmedUnits: rearmed.size, resupplyingUnits: resupply.size,
+        salvage: { trucks: collectors.size, withMetal: loaded.size },
+        aircraft: { returning: returning.size, servicing: serviced.size, field: field.size, waiting: waiting.size },
         longestFightWithoutDamageSeconds: quietTicks * time.step,
         server: {
           ticks: ms.length, p50ms: quantile(0.5), p95ms: quantile(0.95), p99ms: quantile(0.99), maxms: quantile(1),

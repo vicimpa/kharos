@@ -1,7 +1,7 @@
 import type { DataOf, Entity, Time } from '@kharos/engine/ecs'
 import { allied } from '../players/allies'
 import { onTurn, ownerOf, turnToward, wrap } from '../common'
-import { Landing, Converting, Path, Position, Unit } from '../components'
+import { Flight, Landing, Converting, Path, Position, Unit } from '../components'
 import { SEARCH_LIMIT, isClear, searchCut, searchedTiles, withSearchQuota } from './path'
 import type { Sim } from '../state'
 import { UnitGrid } from './grid'
@@ -21,6 +21,8 @@ const WAIT_TICKS = 30
  * до угла. Ждать WAIT_TICKS тут незачем — местность сама не разойдётся, в отличие от толпы.
  */
 const SLIDE_TICKS = 4
+/** После поворота у стены полсекунды без продвижения хватает, чтобы отличить упор от скольжения. */
+const CORNER_TICKS = 10
 /** На сколько тайлов надо подобраться к точке пути ближе прежнего, чтобы это считалось продвижением. */
 const PROGRESS = 0.05
 /** Сколько раз путь к одной точке прокладывается заново, прежде чем юнит сдастся и встанет. */
@@ -289,6 +291,24 @@ export function moveUnits(sim: Sim, time: Time, measured?: MeasureMovement) {
     return true
   }
 
+  // При подъезде к месту работы стоящий союзник может уступить вдоль стены до касания корпусов.
+  // Сначала пробуем ось с большей проекцией. Сдвиг ограничен двойной глубиной пересечения.
+  const alongWall = (body: Body, other: Body, nx: number, ny: number, overlap: number) => {
+    const { x, y } = other.position
+    const span = (body.radius + other.radius) ** 2
+    let horizontal = Math.abs(nx) >= Math.abs(ny)
+    for (let i = 0; i < 2; i++, horizontal = !horizontal) {
+      const normal = horizontal ? nx : ny
+      if (!normal) break
+      const across = horizontal ? y - body.position.y : x - body.position.x
+      const offset = Math.sign(normal) * Math.sqrt(span - across ** 2)
+      if (Math.abs(offset - (horizontal ? x - body.position.x : y - body.position.y)) > 2 * overlap) continue
+      const nextX = horizontal ? body.position.x + offset : x
+      const nextY = horizontal ? y : body.position.y + offset
+      if (open(other, nextX, nextY, false)) return { x: nextX, y: nextY }
+    }
+  }
+
   // Ход. Пути меняются после всех проходов: во время них состав мира трогать нельзя.
   /** Увидевшие дорогу на ходу: перестраивают путь с ней. */
   const roadward: { entity: Entity; x: number; y: number; near: number }[] = []
@@ -298,7 +318,10 @@ export function moveUnits(sim: Sim, time: Time, measured?: MeasureMovement) {
     const body = movingBody(entity)
     if (body.rooted && world.has(entity, Landing)) return
     const { points } = path
-    const { speed, turn, radius } = UNITS[unit.type]
+    const spec = UNITS[unit.type]
+    const { turn, radius } = spec
+    // Аварийный привод допускает лишь медленное возвращение к станции.
+    const speed = spec.flight && world.get(entity, Flight)?.seconds === 0 ? spec.speed * 0.3 : spec.speed
     // Рабочее задание заново выбирает место, если прежнюю точку перекрыло здание или изменился рельеф.
     if (path.interaction && !canStand(sim, body.air, Math.floor(points[0]), Math.floor(points[1]), body.foot)) {
       stopped.push(entity)
@@ -400,18 +423,31 @@ export function moveUnits(sim: Sim, time: Time, measured?: MeasureMovement) {
         let bodyShare = !bodyFree ? 0 : !otherFree ? 1 : other.mass / (body.mass + other.mass)
         if (bodyFree && otherFree && !!body.path !== !!other.path) bodyShare = body.path ? 0 : 1
         let otherShare = otherFree ? 1 - bodyShare : 0
-        const otherX = other.position.x + normalX * overlap * otherShare
-        const otherY = other.position.y + normalY * overlap * otherShare
+        let otherX = other.position.x + normalX * overlap * otherShare
+        let otherY = other.position.y + normalY * overlap * otherShare
         // Не пускает местность — сдвигается другой.
         if (otherShare && !open(other, otherX, otherY, false)) {
-          otherShare = 0
-          bodyShare = bodyFree ? 1 : 0
+          const slide = body.path?.interaction && !other.path ? alongWall(body, other, normalX, normalY, overlap) : undefined
+          if (slide) {
+            otherX = slide.x
+            otherY = slide.y
+          } else {
+            otherShare = 0
+            bodyShare = bodyFree ? 1 : 0
+          }
         }
         const bodyX = body.position.x - normalX * overlap * bodyShare
         const bodyY = body.position.y - normalY * overlap * bodyShare
         if (bodyShare && open(body, bodyX, bodyY, false)) {
           shift(body, bodyX, bodyY)
           moved = true
+        } else if (bodyShare && !otherShare && body.path?.interaction) {
+          // Чужой или неподвижный сосед не уступит. Отводим вдоль стены саму машину.
+          const back = alongWall(other, body, -normalX, -normalY, overlap)
+          if (back) {
+            shift(body, back.x, back.y)
+            moved = true
+          }
         }
         if (otherShare) {
           moved = true
@@ -518,7 +554,7 @@ export function moveUnits(sim: Sim, time: Time, measured?: MeasureMovement) {
     if (path.best < 0 || left < path.best - PROGRESS) {
       path.best = left
       path.wait = 0
-    } else if (++path.wait >= WAIT_TICKS) {
+    } else if (++path.wait >= (body.blocked && path.tries < MAX_TRIES && !path.interaction ? CORNER_TICKS : WAIT_TICKS)) {
       giveUp(entity, path)
       path.wait = 0
       path.best = -1

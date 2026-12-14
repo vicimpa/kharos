@@ -7,6 +7,7 @@ import type { PowerState } from '@kharos/sim/economy'
 import { isDefeated, protectionLeft } from '@kharos/sim/players'
 import { NO_PAVE } from '@kharos/sim/terrain'
 import { HEARING, NOTICE_VOLUME, soundCenter, type SoundOutput, type SoundScene } from './hearing'
+import { shuttlePose, type ShuttleOrder } from '../shuttle'
 import { SILO_DOORS_OPEN, launchProgress } from '../missiles'
 
 interface Point { x: number; y: number }
@@ -40,7 +41,8 @@ function snapshot() {
     levels: new Map<Entity, number>(),
     glares: new Set<Entity>(),
     chasers: new Set<Entity>(),
-    trades: new Map<Entity, { buy: boolean; flying: boolean; at: Point }>(),
+    trades: new Map<Entity, { buy: boolean; flying: boolean }>(),
+    shuttles: new Map<Entity, NonNullable<ReturnType<typeof shuttlePose>>['cue']>(),
     transfers: new Map<Entity, { x: number; y: number; to: number }>(),
     owners: new Map<Entity, number>(),
     spent: new Map<Entity, boolean>(),
@@ -197,36 +199,37 @@ export function createSoundEvents(scene: SoundScene, { play, notice }: SoundOutp
       for (const [entity, at] of past.removing) if (!current.removing.has(entity) && !paved(at)) play('paved', at.x, at.y, HEARING, QUIET)
     }
 
-    // Корабль космопорта: продажа улетает и приносит деньги, покупка садится с грузом.
-    for (const [entity, trade] of world.query(Trade, Position)) {
-      const flying = trade.buy || trade.total > 0
-      const at = centerOf(entity)
-      current.trades.set(entity, { buy: trade.buy, flying, at })
-      const before = past.trades.get(entity)
-      if (!fresh && flying && !trade.buy && !before?.flying) play('shipLaunch', at.x, at.y)
+    // Рейс может начинаться между кадрами. Озвучиваем лишь текущую фазу, один раз.
+    function shuttle(entity: Entity, at: Point, order: ShuttleOrder) {
+      if (world.has(entity, Ghost) || world.has(entity, Site)) return
+      const pose = shuttlePose(entity, at, order, sim.time)
+      if (!pose) return
+      const { cue } = pose
+      current.shuttles.set(entity, cue)
+      if (fresh || past.shuttles.get(entity) === cue) return
+      if (cue === 'warpIn' || cue === 'warpOut') play(cue, pose.gateX, pose.gateY)
+      else play(cue, pose.x, pose.y)
+    }
+
+    for (const [entity, trade, at] of world.query(Trade, Position)) {
+      current.trades.set(entity, { buy: trade.buy, flying: trade.total > 0 })
+      shuttle(entity, at, trade)
     }
     if (!fresh) {
       for (const [entity, before] of past.trades) {
-        if (current.trades.has(entity) || !before.flying || world.has(entity, Ghost)) continue
-        if (before.buy) {
-          play('shipLand', before.at.x, before.at.y)
-          notice('delivered')
-        } else notice('coins')
+        if (current.trades.get(entity)?.flying || !before.flying || !world.has(entity, Building) || world.has(entity, Ghost)) continue
+        notice(before.buy ? 'delivered' : 'coins')
       }
     }
 
-    // Корабль с подарком союзнику: взлетает из порта, садится у его главного здания.
-    for (const [entity, transfer] of world.query(Transfer, Position)) {
+    for (const [entity, transfer, at] of world.query(Transfer, Position)) {
       current.transfers.set(entity, { x: transfer.x, y: transfer.y, to: transfer.to })
-      if (!fresh && !past.transfers.has(entity)) {
-        const at = centerOf(entity)
-        play('shipLaunch', at.x, at.y)
-      }
+      shuttle(entity, at, transfer)
     }
     if (!fresh) {
       for (const [entity, before] of past.transfers) {
-        if (current.transfers.has(entity) || world.has(entity, Ghost)) continue
-        play('shipLand', before.x, before.y)
+        if (current.transfers.has(entity) || !world.has(entity, Building) || world.has(entity, Ghost)) continue
+        play('shipLand', before.x + 0.5, before.y + 0.5)
         if (before.to === player) notice('gift')
       }
     }

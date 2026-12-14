@@ -63,6 +63,7 @@ const ROD = 1
 function fed(sim: GameView, entity: Entity, type: BuildingType) {
   const spec = buildingSpec(type)
   const inventory = sim.world.get(entity, Inventory)!
+  if (spec.service?.good === 'kerosene') return amountOf(inventory, 'kerosene') > EPSILON
   if (!spec.ammo) return !spec.burns || amountOf(inventory, spec.burns.good) >= ROD - EPSILON
   return (spec.mounts ?? []).some(({ turret }) => {
     const weapon = (TURRETS[turret] as { weapon?: WeaponType }).weapon

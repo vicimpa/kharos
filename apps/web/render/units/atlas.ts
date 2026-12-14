@@ -3,10 +3,11 @@ import { TURRET_TYPES, type TurretType } from '@kharos/sim/combat'
 import { UNIT_TYPES, type UnitType } from '@kharos/sim/units'
 import type { PackedAtlas, Sprite } from '../art/atlas'
 import type { Pixmap } from '../art/pixmap'
-import { GAIT_PHASES, MASK_TEAM, TURRET_ART, TURRET_FRAME, UNIT_ART, UNIT_DIRECTIONS, UNIT_FRAME, UNIT_GAITS } from './art'
+import { drawShuttle, GAIT_PHASES, MASK_TEAM, TURRET_ART, TURRET_FRAME, UNIT_ART, UNIT_DIRECTIONS, UNIT_FRAME, UNIT_GAITS } from './art'
 
 /** Номера первых кадров. За каждым идут все направления, а у юнита затем и следующие фазы шага. */
 interface Sheets {
+  shuttle: number
   units: Record<UnitType, number>
   turrets: Record<TurretType, number>
 }
@@ -44,5 +45,7 @@ export function unitsSprites(): { sprites: Sprite[]; sheets: Sheets } {
     turrets[type] = sprites.length
     sheet(TURRET_FRAME, (image, angle) => TURRET_ART[type](image, angle, MASK_TEAM, 0))
   }
-  return { sprites, sheets: { units, turrets } }
+  const shuttle = sprites.length
+  sheet(UNIT_FRAME, drawShuttle)
+  return { sprites, sheets: { units, turrets, shuttle } }
 }

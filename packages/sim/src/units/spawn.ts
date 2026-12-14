@@ -2,7 +2,7 @@ import type { Entity } from '@kharos/engine/ecs'
 import { unitSpec, type UnitType } from './unitTypes'
 import { keyTile, tileKey } from '@kharos/engine/terrain'
 import { BUILDINGS, CORE } from '../base/buildings'
-import { Armed, Hauler, Health, Magazine, Owner, Repair, Position, Producer, Unit } from '../components'
+import { Armed, Flight, Hauler, Health, Magazine, Owner, Repair, Position, Producer, Unit } from '../components'
 import { STARTING_CREDITS, addCredits } from '../economy/credits'
 import { equipStorage } from '../economy/storage'
 import type { Sim } from '../state'
@@ -68,6 +68,7 @@ export function spawnUnit(sim: Sim, type: UnitType, player: number, x: number, y
   const infantry = spec.kind === 'infantry'
   const entity = world.spawn(Position(position), Unit({ type, prevX: position.x, prevY: position.y }), Owner({ player }), Health(infantry ? { repairable: false, regen: INFANTRY_REGEN } : {}))
   if (type === 'mcv') world.add(entity, Producer)
+  if (spec.flight) world.add(entity, Flight({ seconds: spec.flight.seconds }))
   if (spec.hauls) world.add(entity, Hauler)
   if (spec.weapon) world.add(entity, Armed)
   if (spec.ammo) world.add(entity, Magazine({ ammo: spec.ammo }))

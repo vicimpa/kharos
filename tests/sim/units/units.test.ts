@@ -499,3 +499,71 @@ test('норма поиска снимается и после исключен�
   withSearchQuota(0, () => orderMove(sim, unit, Math.floor(from.x), Math.floor(from.y) + 3))
   expect(sim.world.get(unit, Path)!.points).toEqual(before)
 })
+
+test('две встречные колонны проходят узкие ворота без долгого упора в угол стены', () => {
+  const sim = createSim({ size: 96, fog: false, generator: { ...DEFAULT_CONFIG, blank: true } })
+  try {
+    const { world } = sim
+    for (let x = -11; x <= 11; x++) {
+      for (const y of [-1, 1]) placeBuilding(world, 'wall', x, y, 1)
+    }
+    const trucks = Array.from({ length: 20 }, (_, i) => {
+      const side = i % 2 ? 1 : -1
+      const gap = Math.floor(i / 2) * 2
+      const id = spawnUnit(sim, 'heavyTruck', 1, side * (16 + gap), 0)
+      const goal = -side * (34 - gap)
+      sim.send(1, { type: 'move', units: [id], x: goal, y: 0 })
+      const at = world.get(id, Position)!
+      return { id, goal, at, x: at.x, y: at.y, since: 0 }
+    })
+    let longest = 0
+    for (let tick = 0; tick < 35 / TICK; tick++) {
+      sim.advance(TICK)
+      for (const truck of trucks) {
+        const { id, at, x, y } = truck
+        if (!world.has(id, Path) || Math.hypot(at.x - x, at.y - y) >= 0.3) {
+          truck.x = at.x
+          truck.y = at.y
+          truck.since = tick
+        } else longest = Math.max(longest, tick - truck.since)
+      }
+    }
+    expect(longest * TICK).toBeLessThan(5)
+    for (const { id, goal, at } of trucks) {
+      expect(world.has(id, Path)).toBe(false)
+      expect(Math.abs(at.x - goal - 0.5)).toBeLessThan(4)
+    }
+  } finally { sim.destroy() }
+})
+
+test('у стены сосед уступает вдоль проезда работающему грузовику, чужая машина остаётся на месте', () => {
+  for (const owner of [1, 2]) {
+    const sim = createSim({ size: 96, fog: false, generator: { ...DEFAULT_CONFIG, blank: true } })
+    try {
+      const { world } = sim
+      for (let x = -2; x <= 6; x++) {
+        for (const y of [-1, 1]) placeBuilding(world, 'wall', x, y, 1)
+      }
+      const truck = spawnUnit(sim, 'truck', 1, 0, 0)
+      const other = spawnUnit(sim, 'supplier', owner, 1, 0)
+      const at = world.get(truck, Position)!
+      const next = world.get(other, Position)!
+      Object.assign(at, { x: 0.3, y: 0.1 })
+      Object.assign(next, { x: 1.5, y: 0.001 })
+      world.get(truck, Unit)!.facing = 0
+      world.add(truck, Path({ interaction: true, goalX: 3, goalY: 0, points: [3.5, 0.5] }))
+      for (let i = 0; i < 3 / TICK; i++) {
+        sim.advance(TICK)
+        expect(Math.floor(next.y)).toBe(0)
+        expect(Math.hypot(next.x - at.x, next.y - at.y)).toBeGreaterThan(1.19)
+      }
+      if (owner === 1) {
+        expect(at.x).toBeCloseTo(3.5)
+        expect(next.x).toBeGreaterThan(4)
+      } else {
+        expect(next.x).toBe(1.5)
+        expect(at.x).toBeLessThan(1)
+      }
+    } finally { sim.destroy() }
+  }
+})

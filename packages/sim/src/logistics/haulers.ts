@@ -58,6 +58,7 @@ export function releaseHauler(sim: Sim, truck: Entity) {
   if (!hauler) return
   hauler.mine = NONE
   hauler.pickup = NONE
+  hauler.salvage = undefined
   hauler.serve = []
   hauler.supply = NONE
   hauler.route = []

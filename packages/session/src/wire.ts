@@ -1,8 +1,8 @@
 import type { Component, Entity, WorldView } from '@kharos/engine/ecs'
 import {
   Accumulator, Airlift, Boarding, Passenger, Armed, Assembly, Attached, AutoSale, Batch, Beam, Blast, Building, Builds, Busy, Carrier, Chaser,
-  Converting, Deploys, Deposit, Dig, Doomed, Drop, Fetch, Gate, Glare, Hauler, Health, Interceptor, Inventory, Landing,
-  Magazine, Mark, Missile, Off, Orders, Owner, Path, Pave, Player, Position, Producer, Reactor, Repair, Research,
+  Converting, Deploys, Deposit, Dig, Doomed, Drop, Fetch, Flight, Gate, Glare, Hauler, Health, Interceptor, Inventory, Landing,
+  Magazine, ManualSupply, Mark, Missile, Off, Orders, Owner, Path, Pave, Player, Position, Producer, Reactor, Repair, Research,
   Collection, SupplyLine, Scan, Shield, Shot, Silo, Site, Tactics, Trade, Transfer, Turret, Unit, Unreachable, Upgrade, Wanted,
 } from '@kharos/sim/components'
 import type { Remembered, Sighting } from '@kharos/sim/vision'
@@ -142,7 +142,7 @@ const transmitted: WirePart[] = [
   fields(Unit, 'type'),
   // Счёт игрока и груз в трубе (Batch) целиком доступны только своей стороне, см. shownBy в vision/entities.ts.
   fields(Player, 'id', 'credits', 'earned', 'rewards', 'away', 'camera', 'research', 'plan', 'progress', 'lab', 'safe', 'allies', 'head', 'offered', 'asked'),
-  side(Producer),
+  { ...fields(Producer, 'queue', 'progress', 'rally'), foreign: undefined },
   fields(Converting, 'left', 'total'),
   { ...fields(Deploys, 'x', 'y', 'misses'), foreign: (json, wired) => wired.parts.has(Converting.key) ? json : undefined },
   fields(Site, 'type', 'progress', 'demolish', 'undo'),
@@ -155,9 +155,12 @@ const transmitted: WirePart[] = [
     radius, rate, give, take, links: links?.map(({ target, pulling, resource }) => ({ target, pulling, resource })),
   }), true),
   side(Assembly),
-  side(Trade),
+  // Срок рейса постоянный. По нему реплика восстанавливает и часы, и курс челнока между пакетами.
+  project(Trade, ({ left, resource, wanted, total, buy }, tick) =>
+    ({ resource, wanted, total, buy, until: total ? tick + left : 0 }), undefined),
   side(AutoSale),
-  side(Transfer),
+  project(Transfer, ({ left, to, x, y, credits, goods, total, done }, tick) =>
+    ({ to, x, y, credits, goods, total, done, until: tick + left }), undefined),
   // Тики конца перезарядки и рождения эффекта постоянны при меняющемся таймере.
   {
     component: Armed,
@@ -171,7 +174,7 @@ const transmitted: WirePart[] = [
     ({ weapon, player, source, target, fromX, fromY, toX, toY, life, blocked, air, born: tick - age }), true),
   project(Blast, ({ size, life, lift, age }, tick) => ({ size, life, lift, born: tick - age }), true),
   fields(Pave, 'kind', 'work', 'done', 'remove'),
-  fields(Drop),
+  fields(Drop, 'kept', 'expires'),
   side(Tactics),
   fields(Doomed, 'left', 'scuttled'),
   side(Orders),
@@ -194,7 +197,9 @@ const transmitted: WirePart[] = [
   fields(Dig, 'kind', 'cost', 'work', 'peakX', 'peakY'),
   side(Unreachable),
   { ...fields(Magazine, 'ammo'), foreign: undefined },
+  project(Flight, ({ seconds, phase }) => ({ seconds: Math.ceil(seconds), phase }), undefined),
   side(Wanted),
+  side(ManualSupply),
   side(Airlift),
   project(Boarding, ({ plane }) => ({ plane }), undefined),
   project(Passenger, ({ plane, unit }) => ({ plane, unit: { type: unit.type } }), undefined),

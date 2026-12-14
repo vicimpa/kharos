@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import type { Entity } from '@kharos/engine/ecs'
 import { batchLand, DEFAULT_CONFIG, setTile, Terrain } from '@kharos/engine/terrain'
+import { ridgeTile } from './ridge'
 import { type GameView, createSim } from '@kharos/sim'
 import { BUILDINGS, type BuildingType, placeBuilding } from '@kharos/sim/base'
 import { ammoOf, isEmpty } from '@kharos/sim/combat'
@@ -24,7 +25,8 @@ const report = (event: string, data: object) => console.log(JSON.stringify({ eve
 batchLand(sim.land, () => {
   for (let y = -64; y < 64; y++) for (let x = -64; x < 64; x++) {
     const ridge = y >= -3 && y < 3 && Math.abs(x) > 5 && Math.abs(x) < 23
-    setTile(sim.land, x, y, { terrain: ridge ? Terrain.Mountain : Terrain.Rock, tier: 0, cliff: false, biome: 0 })
+    if (ridge) ridgeTile(sim.land, x, y)
+    else setTile(sim.land, x, y, { terrain: Terrain.Rock, tier: 0, cliff: false, biome: 0 })
   }
 })
 
@@ -42,7 +44,7 @@ function prepare(player: number, x: number, y: number, front: number) {
   building('generator', -5, -4)
   building('generator', 4, -4)
   const factory = building('factory', -9, -1, { metal: 65, silicon: 16, parts: 6, blocks: 8 })
-  const airfield = building('airfield', 5, -1, { metal: 38, silicon: 8, fuel: 42, parts: 4 })
+  const airfield = building('airfield', 5, -1, { metal: 38, silicon: 8, kerosene: 28, parts: 4 })
   const barracks = building('barracks', -1, -6)
   building('supplyDepot', 3, 3, { ammo: 300 })
   building('ammoBunker', 6, 3, { ammo: 300 })

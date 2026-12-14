@@ -22,5 +22,5 @@ export const INTERFACE_SOUNDS = new Set<SoundName>([
 export const WORLD_SOUND_NAMES = new Set<SoundName>([
   ...(Object.keys(MOTOR_SOUNDS) as SoundName[]),
   'doorsLocked', 'liftoff', 'gate', 'built', 'deploy', 'rollout', 'crates', 'paved', 'radar', 'shieldDown', 'shieldUp',
-  'shipLaunch', 'shipLand', 'depleted', 'powerOn', 'powerOff', 'cargo',
+  'warpIn', 'shipBrake', 'shipLand', 'shipLoad', 'shipLaunch', 'shipBoost', 'warpOut', 'depleted', 'powerOn', 'powerOff', 'cargo',
 ])

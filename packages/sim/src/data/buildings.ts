@@ -75,6 +75,8 @@ export interface BuildingSpec<RequiredBuilding extends string = BuildingType> {
    * не пополниться — пустая летит сюда или к машине снабжения. См. supply.ts.
    */
   rearms?: boolean
+  /** Полных зарядов или баков в секунду на всех клиентов при полном питании. */
+  service?: { good: 'batteries' | 'kerosene'; rate: number }
   /**
    * Станция запроса держит запас для потребителей. Другим станциям и складам отдаёт только излишек
    * сверх заказа игрока (Wanted). См. logistics/requests.ts.
@@ -305,6 +307,35 @@ const definitions = {
     research: 'rods',
     menu: 13,
   },
+  batteryPlant: {
+    width: 2, height: 2, cost: 280, power: -3,
+    ...assemblyPlant('batteries'),
+    requires: ['siliconWorks'], research: 'batteries', menu: 46,
+  },
+  kerosenePlant: {
+    width: 2, height: 2, cost: 320, power: -4,
+    ...assemblyPlant('kerosene'),
+    requires: ['distillery'], research: 'kerosene', menu: 47,
+  },
+  keroseneTank: {
+    width: 2, height: 2, cost: 160,
+    ...warehouse('kerosene', 120),
+    requires: ['kerosenePlant'], research: 'kerosene', menu: 48,
+  },
+  charger: {
+    width: 2, height: 2, cost: 220, power: -5,
+    ...warehouse('batteries', 60),
+    service: { good: 'batteries', rate: 1 / 6 },
+    materials: { metal: 4, batteries: 2 },
+    requires: ['generator'], research: 'batteries', menu: 49,
+  },
+  fuelPad: {
+    width: 2, height: 2, cost: 250, power: -2,
+    inventory: 24, accepts: ['kerosene'],
+    service: { good: 'kerosene', rate: 1 / 8 },
+    materials: { metal: 6 },
+    requires: ['generator'], research: 'kerosene', menu: 50,
+  },
   factory: {
     about: 'Машинный завод: машинки и тяжёлая техника. Строится из стройблоков: военная промышленность требует цеха.',
     width: 3,
@@ -312,7 +343,7 @@ const definitions = {
     cost: 450,
     power: -5,
     materials: { blocks: 10 },
-    produces: ['buggy', 'flak', 'lancer', 'supplier', 'tank', 'artillery', 'tesla', 'carrier', 'mcv', 'heavyTruck'],
+    produces: ['buggy', 'flak', 'lancer', 'supplier', 'tank', 'artillery', 'tesla', 'carrier', 'mcv', 'heavyTruck', 'airTender'],
     requires: ['radar'],
     research: 'vehicles',
     menu: 30,
@@ -355,7 +386,7 @@ const definitions = {
     menu: 34,
   },
   airfield: {
-    about: 'Аэродром выпускает летающих: им нужно топливо, бомбардировщику ещё и техцентр.',
+    about: 'Аэродром пополняет боезапас авиации и медленно заряжает лёгкие борта.',
     width: 4,
     height: 3,
     cost: 500,
@@ -363,6 +394,7 @@ const definitions = {
     materials: { metal: 15, blocks: 5 },
     produces: ['airTruck', 'drone', 'gunship', 'bomber', 'airTransport'],
     rearms: true,
+    service: { good: 'batteries', rate: 1 / 18 },
     requires: ['radar'],
     research: 'aviation',
     menu: 31,
@@ -381,7 +413,7 @@ const definitions = {
     width: 2,
     height: 2,
     cost: 400,
-    materials: { lithium: 20 },
+    materials: { lithium: 12, batteries: 4 },
     battery: { capacity: 600, rate: 10 },
     requires: ['generator'],
     research: 'accumulators',
@@ -599,6 +631,8 @@ const definitions = {
       'ammo',
       'parts',
       'rods',
+      'batteries',
+      'kerosene',
     ],
     requires: ['generator'],
     research: 'trade',

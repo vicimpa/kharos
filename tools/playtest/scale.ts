@@ -1,6 +1,7 @@
 /** Сотня независимых баз с туманом войны, трубами, рейсами и одновременными приказами. */
 import { configuredWorkers } from '@kharos/server/workers'
 import { DEFAULT_CONFIG, Terrain, batchLand, setTile } from '@kharos/engine/terrain'
+import { ridgeTile } from './ridge'
 import type { Entity } from '@kharos/engine/ecs'
 import { createListener } from '@kharos/server/listener'
 import { LAND } from '@kharos/session/codec'
@@ -71,7 +72,8 @@ const sites = Array.from({ length: players * districts }, (_, i) => ({ player: r
 batchLand(sim.land, () => {
   for (const { x, y } of sites) for (let dy = -9; dy <= 30; dy++) for (let dx = -28; dx <= 28; dx++) {
     const barrier = dx === 0 && dy >= 10 && dy < 29
-    setTile(sim.land, x + dx, y + dy, { terrain: barrier ? Terrain.Mountain : Terrain.Rock, tier: 0, cliff: false, biome: 0 })
+    if (barrier) ridgeTile(sim.land, x + dx, y + dy)
+    else setTile(sim.land, x + dx, y + dy, { terrain: Terrain.Rock, tier: 0, cliff: false, biome: 0 })
   }
 })
 const bases = sites.map(({ player, x, y }, at) => {

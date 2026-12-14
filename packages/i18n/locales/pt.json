@@ -19,6 +19,7 @@
     "gunship": "Helicóptero de ataque",
     "bomber": "Bombardeiro",
     "carrier": "Porta-drones",
+    "airTender": "Caminhão de pista",
     "supplier": "Veículo de suprimento"
   },
   "buildings": {
@@ -70,12 +71,17 @@
     "cannonTurret": "Torre de canhão",
     "laserTurret": "Torre laser",
     "arcTurret": "Torre de arco",
-    "shieldGenerator": "Gerador de escudo"
+    "shieldGenerator": "Gerador de escudo",
+    "batteryPlant": "Fábrica de baterias",
+    "kerosenePlant": "Unidade de refino",
+    "keroseneTank": "Tanque de querosene",
+    "charger": "Estação de carga",
+    "fuelPad": "Posto de abastecimento"
   },
   "buildingInfo": {
     "command": "O coração da base: dá uma zona de construção e um pouco de renda, e produz construtores e caminhões. O laser no teto atinge inimigos em toda a zona. Os construtores não o erguem: é um MCV que se implanta",
     "generator": "Gera energia para a zona. Sem energia, os edifícios trabalham mais devagar ou param",
-    "accumulator": "Acumula o excedente de energia da zona e o devolve quando falta geração: a base aguenta uma usina destruída enquanto durar a carga. Construído com lítio",
+    "accumulator": "Armazena a energia excedente para períodos de escassez. Requer lítio e baterias",
     "reactor": "Gera 60 de energia enquanto uma barra queima: uma por minuto, os caminhões trazem as barras. Desligado, poupa barras. Destruído com combustível, explode e atinge todos ao redor — ponha atrás de um muro e afastado",
     "silo": "Monta uma ogiva nuclear com 20 barras e 10 componentes e a lança em qualquer ponto do mapa. Todos ficam sabendo do lançamento pelo chat e veem o míssil em voo, e quem tem radar tem o local de lançamento marcado. A explosão de raio 12 atinge todos sem distinção, escudos não a detêm. Destruído com uma ogiva dentro, ele explode",
     "interceptor": "Monta sozinho mísseis interceptadores, um de cada vez por 600 créditos, 4 componentes e 10 de combustível da rede, e guarda até 4. Cada um derruba um míssil nuclear inimigo que mire dentro do seu raio de 80 assim que ele entra. Sem energia monta mais devagar; desligado, não monta nem dispara",
@@ -108,7 +114,7 @@
     "windtrap": "Capta a umidade do vento",
     "barracks": "Treina infantaria",
     "factory": "Produz veículos terrestres e MCVs para novas bases",
-    "airfield": "Produz aviação. Sobre ele a aviação repõe munição dos depósitos da sua rede",
+    "airfield": "Produz aeronaves, rearma pela rede e carrega aeronaves leves",
     "lab": "Vários laboratórios pesquisam um tema juntos, mais rápido",
     "repairStation": "Repara veículos e edifícios próximos por créditos, mas não sob fogo; a infantaria próxima se recupera mais rápido. Precisa de energia",
     "supplyDepot": "Guarda munição para os veículos de suprimento e os carrega com seu raio quatro vezes mais rápido que os armazéns. Caminhões e canos o mantêm cheio; não entrega munição a outros pedidos",
@@ -121,7 +127,12 @@
     "cannonTurret": "Canhão de área contra veículos terrestres; não atinge o ar. Usa munição do próprio estoque",
     "laserTurret": "Laser sem munição, com a energia da zona. Muito forte contra veículos pesados; atinge também o ar",
     "arcTurret": "Arco sem munição, com a energia da zona. Alcança pouco, mas salta para os vizinhos: contra grupos de infantaria; quatro vezes mais fraco contra unidades aéreas",
-    "shieldGenerator": "Uma cúpula de raio 7 absorve o dano a você e aos aliados sob ela vindo de fora e do ar; quem entra acerta sem passar pelo escudo. Apaga sem energia"
+    "shieldGenerator": "Uma cúpula de raio 7 absorve o dano a você e aos aliados sob ela vindo de fora e do ar; quem entra acerta sem passar pelo escudo. Apaga sem energia",
+    "batteryPlant": "Fabrica baterias com metal e silício",
+    "kerosenePlant": "Refina combustível para produzir querosene",
+    "keroseneTank": "Armazena querosene para a rede",
+    "charger": "Armazena baterias e carrega três vezes mais rápido que o aeródromo. As aeronaves dividem a potência",
+    "fuelPad": "Abastece aeronaves num raio de três casas. Tubos e caminhões repõem o estoque automaticamente"
   },
   "rewards": {
     "deploy": "Centro de comando implantado",
@@ -148,7 +159,9 @@
     "fuelOre": "Petróleo",
     "khariteOre": "Minério de kharita",
     "lithiumOre": "Minério de lítio",
-    "uraniumOre": "Minério de urânio"
+    "uraniumOre": "Minério de urânio",
+    "batteries": "Baterias",
+    "kerosene": "Querosene"
   },
   "common": {
     "back": "Voltar",
@@ -396,7 +409,7 @@
     "filterTip": "Que cargas o caminhão pega em “Auto” e “Rota”; nada marcado — qualquer uma",
     "serve": "Atender",
     "serveCount": "Atender: {count}",
-    "serveTip": "Levar só para os edifícios escolhidos: clique neles — os caminhões trazem o que falta de qualquer armazém seu. Botão direito ou Enter — pronto, Esc — cancelar",
+    "serveTip": "Abastecer apenas os edifícios e veículos selecionados. Clique direito ou Enter para confirmar, Esc para cancelar.",
     "carryOrNot": "Levar ou não",
     "ore": "Minério",
     "oreTip": "Levar minério ou não",
@@ -431,19 +444,19 @@
     "keepStock": "Guardar {amount}",
     "stopAutoSale": "Parar vendas futuras. O pedido atual continua ativo.",
     "sellingTip": "Há uma venda em andamento: abrir o pedido",
-    "sellTip": "Vender recursos para a órbita",
+    "sellTip": "A nave recolhe a carga reunida. O pagamento chega {seconds} s após a chamada",
     "buy": "Compra",
     "buyBusyTip": "O espaçoporto está ocupado com uma venda",
     "buyTip": "Pedir recursos da órbita pelo triplo do preço de venda",
     "noRoom": "Não cabe no estoque do espaçoporto",
-    "buyPrice": "{price} por unidade; a nave chega em 20 s",
+    "buyPrice": "{price} por unidade, entrega em {seconds} s",
     "sellPrice": "{price} por unidade",
     "sellFar": "{price} por unidade. Na rede do espaçoporto há {here}; o resto os caminhões trazem de outras redes",
     "send": "Enviar",
-    "sendTip": "A nave parte com o que já foi entregue",
+    "sendTip": "Chamar a nave para recolher a carga já reunida",
     "dropSale": "Cancelar pedido",
     "give": "A um aliado",
-    "giveTip": "Dinheiro e carga a um aliado: a nave leva 20 s",
+    "giveTip": "Entregar dinheiro e carga a um aliado em {seconds} s",
     "giveBusyTip": "O espaçoporto está ocupado: a nave já está a caminho",
     "noAllies": "Não há aliados: proponha uma aliança na lista com Tab",
     "gift": "Dar a um aliado",
@@ -676,8 +689,24 @@
       "serve": "Trabalho: leva só para: {list}",
       "mine": "Trabalho: leva minério da mina para o refino",
       "supply": "Trabalho: abastece “{name}” — leva o que falta",
+      "salvage": "Recolhendo carga na área",
       "pickup": "Trabalho: recolhe carga do chão",
       "mixed": "Os caminhões escolhidos têm trabalhos diferentes"
+    },
+    "flight": {
+      "manual": " · manual",
+      "pause": "Pausar o abastecimento. As entregas a caminho serão concluídas. Ativo em {count}/{total}.",
+      "resume": "Ativar o abastecimento automático. Ativo em {count}/{total}.",
+      "tenderTip": "Abastece aeronaves quando parado, mesmo sem rede elétrica. Os caminhões fazem a reposição automática.",
+      "parked": "Parados {parked}/{total} · Raio {radius}",
+      "delivery": " — aguardando entrega",
+      "recall": "Reabastecer",
+      "recallTip": "Reabastecer em um ponto próximo em operação e retomar a missão. Disponível após um segundo de voo.",
+      "flying": "Em voo",
+      "returning": "Retorno",
+      "servicing": "Manutenção",
+      "waiting": "Sem suprimento",
+      "tip": "{seconds} s de voo. Retorna automaticamente quando a reserva está baixa"
     }
   },
   "landing": {
@@ -693,6 +722,9 @@
   "freight": {
     "detach": "Desvincular",
     "deliverOre": "Enviar para",
+    "salvage": "Recolher",
+    "piles": "Pilhas visíveis · {count}.",
+    "decay": "A primeira sucata some em {seconds} s.",
     "gather": "Coleta",
     "assignLine": "Veículos",
     "supplyTo": "Entrega",
@@ -716,6 +748,7 @@
     "manifest": "A bordo {aboard} · esperando {waiting}",
     "tips": {
       "deliverOre": "Escolha sua estação para todo o minério extraído",
+      "salvage": "Escolha o centro. Os caminhões recolhem a carga visível em um raio de {radius} casas conforme os filtros.",
       "gather": "Marque as minas em grupo ou uma a uma. Repita para remover",
       "assignLine": "Marque veículos em grupo ou um a um. Sem seleção, os veículos livres fazem a entrega",
       "supplyTo": "Escolha outra estação de destino",
@@ -743,7 +776,7 @@
     "place": "Colocar",
     "placing": "Construção: {name}",
     "routing": "Rota dos caminhões",
-    "serving": "Atendimento de prédios",
+    "serving": "Abastecimento",
     "patrolling": "Patrulha",
     "aiming": "Ataque nuclear",
     "deploying": "Implantar o MCV",
@@ -761,7 +794,7 @@
       "pavingShort": "; faltam créditos para {short} blocos — estão em amarelo",
       "remove": "Arraste um quadro sobre o que desmontar",
       "routing": "Clique em ordem nos seus prédios com armazém; paradas: {stops}",
-      "serving": "Clique nos seus prédios, outro clique remove; marcados: {count}",
+      "serving": "Marque seus edifícios e veículos. Clique outra vez para remover. Seleção de {count}",
       "patrolling": "Clique até onde patrulhar; com Shift — mais um ponto",
       "aiming": "Clique no mapa — o ataque cairá ali",
       "deploying": "Clique onde implantar: no verde pode, o MCV vai sozinho",
@@ -878,7 +911,9 @@
     "wells": "Poços",
     "bridges": "Pontes",
     "foundation": "Fundação",
-    "earthworks": "Terraplenagem"
+    "earthworks": "Terraplenagem",
+    "batteries": "Baterias",
+    "kerosene": "Querosene"
   },
   "researchInfo": {
     "science": "O primeiro laboratório: com ele começa toda a pesquisa",
@@ -928,7 +963,9 @@
     "wells": "Poços levam o tubo por baixo da terra: por cima se passa e se constrói",
     "bridges": "A ponte é uma estrada sobre o pântano",
     "foundation": "A fundação deixa a areia apta para qualquer edifício e acelera a obra",
-    "earthworks": "Construtores derrubam montanhas e suavizam penhascos"
+    "earthworks": "Construtores derrubam montanhas e suavizam penhascos",
+    "batteries": "Fabrica baterias com metal e silício",
+    "kerosene": "Refina combustível para produzir querosene"
   },
   "tech": {
     "title": "Pesquisa",

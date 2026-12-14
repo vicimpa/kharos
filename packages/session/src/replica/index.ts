@@ -1,7 +1,7 @@
 import { type GameView, boundsOf } from '@kharos/sim'
 import { createOccupancy } from '@kharos/sim/base'
 import { placeTurret } from '@kharos/sim/combat'
-import { Armed, Attached, Blast, Ghost, Position, SAVED, Shot, Turret, Unit } from '@kharos/sim/components'
+import { Armed, Attached, Blast, Ghost, Position, SAVED, Shot, Trade, Transfer, Turret, Unit } from '@kharos/sim/components'
 import type { EditOp } from '@kharos/sim/editor'
 import type { PlayerCommand } from '@kharos/sim/orders'
 import { DEFAULT_RULES } from '@kharos/sim/rules'
@@ -31,6 +31,10 @@ const initialTime = (step: number): Time => ({ tick: 0, step, elapsed: 0, delta:
 
 /** Сколько последних сообщений чата держит клиент. */
 const CHAT_KEPT = 50
+
+function ticksLeft(order: { total: number; until?: number }, tick: number) {
+  return Math.max(0, (order.until ?? 0) - tick)
+}
 
 /** Клиент получает видимый мир. Игрока для команд определяет хост по соединению. */
 export interface Replica extends GameView {
@@ -290,6 +294,9 @@ export function createReplica(welcome: Welcome, send: (text: string) => void, cl
         shot.age = last.tick - ((shot as typeof shot & { born?: number }).born ?? last.tick)
       }
       for (const [, blast] of world.query(Blast)) blast.age = last.tick - ((blast as typeof blast & { born?: number }).born ?? last.tick)
+      // Хост шлёт сроки один раз. В ожидании подвоза у продажи оба счётчика равны нулю.
+      for (const [, order] of world.query(Trade)) order.left = ticksLeft(order, last.tick)
+      for (const [, order] of world.query(Transfer)) order.left = ticksLeft(order, last.tick)
       // Перезарядку хост шлёт тиком её конца, см. wire.ts.
       for (const [, armed] of world.query(Armed)) {
         const wired = armed as typeof armed & { until?: number }

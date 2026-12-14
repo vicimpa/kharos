@@ -1,12 +1,12 @@
 import { round, stacksOf } from './format'
 import type { Entity } from '@kharos/engine/ecs'
 import { type GameView, isOwn } from '@kharos/sim'
-import { type BuildingType, awaitsMaterials } from '@kharos/sim/base'
+import { awaitsMaterials } from '@kharos/sim/base'
 import { ammoOf, canFight, isEmpty, magazineOf } from '@kharos/sim/combat'
-import { Building, Fetch, Hauler, Health, Inventory, Repair, Site, Tactics, Unit } from '@kharos/sim/components'
+import { Building, Fetch, Flight, Hauler, Health, Inventory, ManualSupply, Path, Repair, Site, Tactics, Unit } from '@kharos/sim/components'
 import { type Amounts, GOODS, type Good, amountOf, entriesOf, isPacked, loadOf, producibleBy } from '@kharos/sim/economy'
-import { airCargoAt, flowsOf, canHaul, canSupply, isCarryTarget, materialsFor, spareOf, unreachable } from '@kharos/sim/logistics'
-import { UNIT_TYPES, type UnitType, landingMode, stanceOf, unitSpec } from '@kharos/sim/units'
+import { airCargoAt, knownGood, flowsOf, canHaul, canSupply, isCarryTarget, materialsFor, spareOf, unreachable } from '@kharos/sim/logistics'
+import { UNIT_TYPES, type UnitType, fieldGoods, recallable, landingMode, stanceOf, unitSpec } from '@kharos/sim/units'
 import type { Scene } from '../scene'
 import type { HudState, TruckJob } from './state'
 
@@ -14,6 +14,7 @@ export function selectionHud(scene: Scene) {
   const { sim, player, selection } = scene
   const { world } = sim
   const counts = new Map<UnitType, number>()
+  let tender: HudState['tender'] = null
   let supplies: HudState['supplies'] = null
   let lastOrder: { entity: Entity; wanted: Amounts } | undefined
   let cargo: HudState['cargo'] = null
@@ -21,6 +22,7 @@ export function selectionHud(scene: Scene) {
   const truckGoods: Amounts = {}
   const builderGoods: Amounts = {}
   let haul: HudState['haul'] = null
+  const flights: HudState['flights'] = []
   let landing: HudState['landing'] = null
   let tactics: HudState['tactics'] = null
   let blocked = false
@@ -48,6 +50,15 @@ export function selectionHud(scene: Scene) {
     counts.set(unit.type, (counts.get(unit.type) ?? 0) + 1)
     unitHealth += world.get(entity, Health)?.value ?? 1
     unitCount++
+    const drive = unitSpec(unit.type).flight
+    if (drive && own && sim.rules.unitAmmo) {
+      const current = world.get(entity, Flight)
+      const seconds = Math.ceil(current?.seconds ?? drive.seconds)
+      const phase = current?.phase ?? 'flying'
+      const group = flights.find(one => one.good === drive.good && one.phase === phase)
+      if (!group) flights.push({ good: drive.good, seconds, capacity: drive.seconds, phase })
+      else if (seconds < group.seconds) Object.assign(group, { seconds, capacity: drive.seconds })
+    }
     const mode = landingMode(sim, player, entity)
     const parking = mode === 'approach' || mode === 'descending' || mode === 'landed'
     if (mode) {
@@ -80,15 +91,30 @@ export function selectionHud(scene: Scene) {
         bay.capacity += inventory.capacity
       }
     }
+    const field = unitSpec(unit.type).fieldService
+    if (field && own && inventory && sim.rules.unitAmmo) {
+      tender ??= {
+        bays: fieldGoods(sim, player, unit.type).map(resource => ({ resource, have: 0, capacity: 0, automatic: 0 })),
+        units: [], parked: 0, radius: field.radius,
+      }
+      tender.units.push(entity)
+      const manual = world.get(entity, ManualSupply)
+      if (!world.has(entity, Path)) tender.parked++
+      for (const bay of tender.bays) {
+        bay.have += amountOf(inventory, bay.resource)
+        bay.capacity += inventory.limits[bay.resource]!
+        if (!manual?.goods.includes(bay.resource)) bay.automatic++
+      }
+    }
     if (hauler && inventory) {
       cargo ??= { items: [], capacity: 0, bound: 0, busy: 0 }
       addGoods(truckGoods, inventory.items)
       cargo.capacity += inventory.capacity
       if (hauler.mine >= 0) cargo.bound++
-      else if (hauler.from >= 0 || hauler.to >= 0 || hauler.route.length || hauler.serve.length) cargo.busy++
+      else if (hauler.from >= 0 || hauler.to >= 0 || hauler.route.length || hauler.serve.length || hauler.salvage) cargo.busy++
       const job = jobOf(sim, hauler)
-      haul ??= { units: [], paused: false, routed: 0, served: 0, filter: [...hauler.filter], carrying: scene.targeting?.type === 'carry', job }
-      if (haul.job.kind !== job.kind) haul.job = { kind: 'mixed', buildings: [], resource: null, left: 0 }
+      haul ??= { units: [], paused: false, routed: 0, served: 0, filter: [...hauler.filter], goods: GOODS.filter(good => knownGood(sim, player, good) || hauler.filter.includes(good)), carrying: scene.targeting?.type === 'carry', job }
+      if (haul.job.kind !== job.kind) haul.job = { kind: 'mixed', targets: [], resource: null, left: 0 }
       else if (job.kind === 'carry' && haul.units.length) haul.job.left += job.left
       haul.units.push(entity)
       haul.paused ||= parking
@@ -121,7 +147,8 @@ export function selectionHud(scene: Scene) {
       units: UNIT_TYPES.filter(type => counts.has(type)).map(type => ({ type, count: counts.get(type)! })),
       groupable,
       army: unitCount ? { armed, health: round(unitHealth / unitCount), ammo: magazines ? round(filled / magazines) : null, empty } : null,
-      supplies, cargo, carry, haul, tactics, landing,
+      supplies, cargo, carry, haul, tactics, landing, flights, tender,
+      recall: flights.length ? recallable(sim, player, selection) : [],
       materials: lastOrder ? orderMaterials(sim, lastOrder.entity, lastOrder.wanted) : null,
     },
   }
@@ -143,14 +170,22 @@ function addGoods(total: Amounts, items: Amounts) {
 }
 
 function jobOf(sim: GameView, hauler: ReturnType<typeof Hauler.create>): TruckJob {
-  const typeOf = (entity: number) => sim.world.get(entity as Entity, Building)?.type ?? sim.world.get(entity as Entity, Site)?.type
-  const named = (entities: readonly number[]) => entities.map(typeOf).filter((type): type is BuildingType => type !== undefined)
-  const job = (kind: TruckJob['kind'], buildings: readonly number[] = [], resource: Good | null = null, left = 0): TruckJob => ({ kind, buildings: named(buildings), resource, left })
+  const job = (kind: TruckJob['kind'], ids: readonly number[] = [], resource: Good | null = null, left = 0): TruckJob => {
+    const targets: TruckJob['targets'] = []
+    for (const id of ids as readonly Entity[]) {
+      const building = sim.world.get(id, Building)?.type ?? sim.world.get(id, Site)?.type
+      const unit = sim.world.get(id, Unit)?.type
+      if (building) targets.push({ building })
+      else if (unit) targets.push({ unit })
+    }
+    return { kind, targets, resource, left }
+  }
   if (hauler.order) return job('carry', hauler.order.from >= 0 ? [hauler.order.from, hauler.order.to] : [hauler.order.to], hauler.order.resource, Math.ceil(hauler.order.left - 1e-6))
   if (hauler.route.length) return job('route', hauler.route)
   if (hauler.serve.length) return job('serve', hauler.serve)
   if (hauler.mine >= 0) return job('mine', [hauler.mine])
   if (hauler.supply >= 0) return job('supply', [hauler.supply])
+  if (hauler.salvage) return job('salvage')
   if (hauler.pickup >= 0) return job('pickup')
   return job('auto')
 }

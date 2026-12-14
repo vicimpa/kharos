@@ -2,7 +2,7 @@ import type { Entity } from '@kharos/engine/ecs'
 import { NONE, isOwn } from '@kharos/sim'
 import { isReady } from '@kharos/sim/base'
 import { Airlift, Building, Collection, Hauler, SupplyLine, Unit, Wanted } from '@kharos/sim/components'
-import { airCargoAt, airliftPlan, canLinkSupply, isCarrySource } from '@kharos/sim/logistics'
+import { airCargoAt, airliftPlan, canLinkSupply, isCarrySource, salvagePlan } from '@kharos/sim/logistics'
 import { sendCommand, type FreightPick, type Scene, type Targeting } from '../scene'
 import type { Point } from '../camera/view'
 import { unitUnder } from './orders'
@@ -20,6 +20,7 @@ export function canPickFreight({ selection, sim, player }: Pick<Scene, 'selectio
     case 'deliverOre': return pick.mines.some(selected)
     case 'supplyTo': return selected(pick.from)
     case 'assignLine': return selected(pick.from) && sim.world.has(pick.from as Entity, SupplyLine)
+    case 'salvage':
     case 'embark': return pick.units.some(selected)
     default: return selected(pick.plane) && !sim.world.has(pick.plane as Entity, Airlift)
   }
@@ -85,6 +86,12 @@ export function pickFreight(scene: Scene, pick: FreightPick, point: Point) {
       if (building === undefined || !canLinkSupply(sim, player, from, building, resource)) return scene.feedback?.denied()
       sendCommand(scene, { type: 'linkSupply', from, to: building, resource,
         keep: line?.keep, target: line?.target, trucks: line ? [...line.trucks] : [] })
+      break
+    }
+    case 'salvage': {
+      const units = pick.units.filter(id => scene.selection.has(id as Entity))
+      if (!salvagePlan(sim, player, units, x, y).piles.length) return scene.feedback?.denied()
+      sendCommand(scene, { type: 'salvage', units, x, y })
       break
     }
     case 'airSource':
