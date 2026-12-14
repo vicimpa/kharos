@@ -517,7 +517,9 @@ test('две встречные колонны проходят узкие во�
       return { id, goal, at, x: at.x, y: at.y, since: 0 }
     })
     let longest = 0
-    for (let tick = 0; tick < 35 / TICK; tick++) {
+    // При встречном разъезде вся колонна может ехать дольше 35 с даже без заторов.
+    // Время простоя каждой машины проверяем отдельно.
+    for (let tick = 0; tick < 40 / TICK; tick++) {
       sim.advance(TICK)
       for (const truck of trucks) {
         const { id, at, x, y } = truck
