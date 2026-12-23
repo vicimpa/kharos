@@ -287,7 +287,7 @@ export function createPowerPass(gl: WebGL2RenderingContext, scene: Scene, art: P
       }
 
       // Место рядом с магазином оставляем свободным, чтобы при возврате видеть обе причины простоя.
-      if (sim.rules.unitAmmo) for (const [entity, flight, unit, position, owner] of world.query(Flight, Unit, Position, Owner)) {
+      if (sim.rules.flightConsumption) for (const [entity, flight, unit, position, owner] of world.query(Flight, Unit, Position, Owner)) {
         if (owner.player !== scene.player || flight.phase === 'flying' || flight.phase === 'servicing') continue
         const waiting = flight.phase === 'waiting'
         if (waiting && !iconOn) continue

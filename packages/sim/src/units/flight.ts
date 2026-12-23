@@ -102,7 +102,7 @@ function resume(sim: Sim, id: Entity, flight: Tank) {
 export function recallable(sim: GameView, player: number, units: Iterable<Entity>) {
   const { world } = sim
   const ready: Entity[] = []
-  if (!sim.rules.unitAmmo) return ready
+  if (!sim.rules.flightConsumption) return ready
   let pads: Pad[] | undefined
   for (const id of units) {
     const flight = world.get(id, Flight)
@@ -130,10 +130,12 @@ export function recallFlights(sim: Sim, player: number, units: number[]) {
 export function serviceFlights(sim: Sim) {
   const { world, time } = sim
   if (!world.count(Flight)) return
-  if (!sim.rules.unitAmmo) {
+  if (!sim.rules.flightConsumption) {
     for (const [id, flight, unit] of world.query(Flight, Unit)) {
-      if (flight.phase !== 'flying') world.remove(id, Path)
-      flight.phase = 'flying'
+      if (flight.phase !== 'flying') {
+        world.remove(id, Path)
+        resume(sim, id, flight)
+      }
       flight.station = NONE
       flight.seconds = unitSpec(unit.type).flight!.seconds
     }

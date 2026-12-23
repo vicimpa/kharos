@@ -51,7 +51,7 @@ export function selectionHud(scene: Scene) {
     unitHealth += world.get(entity, Health)?.value ?? 1
     unitCount++
     const drive = unitSpec(unit.type).flight
-    if (drive && own && sim.rules.unitAmmo) {
+    if (drive && own && sim.rules.flightConsumption) {
       const current = world.get(entity, Flight)
       const seconds = Math.ceil(current?.seconds ?? drive.seconds)
       const phase = current?.phase ?? 'flying'

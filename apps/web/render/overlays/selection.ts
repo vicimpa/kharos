@@ -360,7 +360,7 @@ export function createSelectionPass(gl: WebGL2RenderingContext, scene: Scene, ar
         rect(bounds.x, top, bounds.width * Math.min(1, Math.max(0, value)), height, color)
       }
       // Цвет полосы совпадает с цветом отсека. Данные борта видит только своя сторона.
-      if (scene.sim.rules.unitAmmo) for (const [entity, flight, unit, owner] of world.query(Flight, Unit, Owner)) {
+      if (scene.sim.rules.flightConsumption) for (const [entity, flight, unit, owner] of world.query(Flight, Unit, Owner)) {
         if (owner.player !== scene.player || flight.phase !== 'servicing') continue
         const drive = unitSpec(unit.type).flight!
         bar(entity, flight.seconds / drive.seconds, drive.good === 'batteries' ? BAR_CHARGE : BAR_FUEL)

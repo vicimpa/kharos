@@ -73,9 +73,11 @@ export const DEFAULT_RULES = {
    * так в бою армий и сценках меню, где сетей нет.
    */
   unitAmmo: true,
+  /** Расходуют ли самолёты и вертолёты запас в полёте; сырьё и батареи всё равно нужны при производстве. */
+  flightConsumption: true,
 }
 
 export type Rules = typeof DEFAULT_RULES
 
 /** Стоимость дерева и уровней при этих множителях рассчитывает `bun run balance research`. */
-export const SESSION_RULES: Rules = { ...DEFAULT_RULES, researchGrowth: 3, researchSlow: 10, upgradeScale: 5 }
+export const SESSION_RULES: Rules = { ...DEFAULT_RULES, researchGrowth: 3, researchSlow: 10, upgradeScale: 5, flightConsumption: false }
