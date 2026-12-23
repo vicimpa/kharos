@@ -46,7 +46,7 @@ export function aviationTrial(generators: number, restore = false) {
     const tankRate = UNITS.gunship.materials!.kerosene! / previous
     const timings: number[] = []
     const round = (x: number) => Math.round(x * 100) / 100
-    while (time.tick < Math.round(180 / time.step)) {
+    while (time.tick < Math.round(240 / time.step)) {
       if (restore && time.tick === Math.round(60 / time.step)) {
         for (let i = generators; i < 3; i++) build('generator', -16 + 2 * i)
       }

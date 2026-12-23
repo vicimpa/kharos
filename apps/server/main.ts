@@ -17,6 +17,7 @@ const SAVE_TICK_SHARE = 0.6
 const settings = readSettings(process.env.SETTINGS || 'settings.json')
 await loadCatalog(settings.lang)
 const port = Number(process.env.PORT) || settings.port
+const hostname = process.env.HOST || undefined
 const savePath = process.env.SAVE || settings.save
 const loaded = await loadWorld(savePath)
 const saved = loaded?.state
@@ -37,7 +38,7 @@ if (saved) console.log(`мир загружен из ${savePath}: тик ${saved
 else console.log(`новый мир ${size}×${size}, seed ${generator.seed}`)
 
 let stopping = false
-const listen = createListener(host, port, settings.limits, settings.password, () => stopping)
+const listen = createListener(host, port, settings.limits, settings.password, () => stopping, hostname)
 const address = await startWithTls(settings.tls, listen)
 
 const saveRequests: Caller[] = []

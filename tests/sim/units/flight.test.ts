@@ -25,7 +25,7 @@ test('лёгкие борта делят мощность, после посад
     const plane = spawnUnit(sim, 'airTruck', 1, 20, 0)
     seconds(sim, 3)
     const flight = world.get(plane, Flight)!
-    expect(flight.seconds).toBeCloseTo(87)
+    expect(flight.seconds).toBeCloseTo(UNITS.airTruck.flight!.seconds - 3)
     sim.send(1, { type: 'land', units: [plane], landed: true })
     until(sim, () => world.get(plane, Landing)?.height === 0)
     const parked = flight.seconds
@@ -94,7 +94,7 @@ test('чужая станция недоступна, после потери п
     expect(flight.seconds).toBeCloseTo(12)
     put(world.get(other, Inventory)!, 'kerosene', 7)
     until(sim, () => flight.phase === 'flying', 10)
-    expect(flight.seconds).toBe(96)
+    expect(flight.seconds).toBe(UNITS.bomber.flight!.seconds)
     sim.advance(TICK)
     expect(amountOf(world.get(other, Inventory)!, 'kerosene')).toBeCloseTo(0)
   } finally { sim.destroy() }
